@@ -2,7 +2,7 @@
 
 ZMZAI Code 是一个基于开源组件构建的桌面 Agent 工作台，默认中文，使用 Muzhi 登录和 Relay 模型；不迁移历史会话。当前仅构建 Apple Silicon macOS 调试版。
 
-> GitHub Releases 中的历史 Lectern 安装包属于旧产品版本；当前 ZMZAI Code 仅通过下文的独立调试更新通道提供，请勿将旧版 Latest 当作 ZMZAI Code 安装包。
+首次安装请从 [ZMZAI Code 0.1.5 调试版](https://github.com/zmzai-cloud/zmzai-code/releases/tag/zmzai-code-v0.1.5) 下载 Apple Silicon 安装包。已安装的用户也可以在应用菜单中检查更新。GitHub Releases 中标记为 Latest 的 Lectern 属于历史产品线。
 
 ## 运行
 
