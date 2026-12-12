@@ -61,7 +61,7 @@ test("download stays explicit when auto update is off and install verifies again
   assert.match(source, /redirect: "error"/);
   assert.doesNotMatch(source, /quitAndInstall|autoUpdater|execSync|xattr|showMessageBox/);
   const pkg = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8"));
-  assert.deepEqual(pkg.build.publish, { provider: "generic", url: "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/harness/" });
+  assert.deepEqual(pkg.build.publish, { provider: "generic", url: "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/lectern-dsh/" });
 });
 
 test("mirror URLs are optional, validated per artifact, and never block updates", () => {
@@ -402,4 +402,30 @@ test("startup cleanup keeps fresh partial downloads for resume", async () => {
   h.updater.cleanupOnStartup();
   assert.equal(existsSync(join(dir, "Lectern-Setup-0.5.1.exe.partial")), true);
   assert.equal(existsSync(join(dir, "Lectern-Setup-0.5.1.exe")), false);
+});
+
+test('startup retains previous app for explicit rollback', async () => {
+  const work = await fs.mkdtemp(join(os.tmpdir(), 'lectern-retain-'));
+  const oldApp = join(work, 'Lectern.app.old');
+  await fs.mkdir(oldApp);
+  const h = await harness('darwin', { execPath: join(work, 'Lectern.app', 'Contents', 'MacOS', 'Lectern') });
+  h.updater.cleanupOnStartup();
+  assert.equal(existsSync(oldApp), true);
+});
+
+test('mac rollback restores previous app and preserves the replaced version', { skip: process.platform !== 'darwin' }, async () => {
+  const work = await fs.mkdtemp(join(os.tmpdir(), 'lectern-rollback-'));
+  const root = join(work, 'Lectern.app');
+  const execPath = join(root, 'Contents', 'MacOS', 'Lectern');
+  await fs.mkdir(join(root, 'Contents', 'MacOS'), { recursive: true }); await fs.writeFile(execPath, 'current');
+  await fs.mkdir(join(`${root}.old`, 'Contents', 'MacOS'), { recursive: true });
+  await fs.writeFile(join(`${root}.old`, 'Contents', 'MacOS', 'Lectern'), 'previous');
+  const h = await harness('darwin', { execPath, mockSpawn: false });
+  assert.equal(h.updater.rollback(), true);
+  assert.equal(h.calls.includes('quit'), true);
+  assert.equal(h.updater.rollbackOnQuitIfRequested(), true);
+  await waitFor(() => existsSync(execPath) && readFileSync(execPath, 'utf8') === 'previous', 5000);
+  const backups = (await fs.readdir(work)).filter(name => name.startsWith('Lectern.app.rollback-'));
+  assert.equal(backups.length, 1);
+  assert.equal(await fs.readFile(join(work, backups[0], 'Contents', 'MacOS', 'Lectern'), 'utf8'), 'current');
 });

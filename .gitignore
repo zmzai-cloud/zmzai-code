@@ -1,23 +1,10 @@
 node_modules/
-out/
 dist/
-.package-build/
-*.log
-.env
-.env.local
-.harness-data/
-.workspace/
-.superpowers/
-.worktrees/
 .DS_Store
-components.d.ts
 
-# Next.js
-.next/
-*.tsbuildinfo
-# 会话数据（JSONL）
-data/
-.env.release
-.fw-revisions.json
-test-results/
-.impeccable/
+assets/keychain-helper
+.env
+.env.*
+*.pem
+*.p12
+*.pfx

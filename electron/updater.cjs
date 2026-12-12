@@ -6,7 +6,7 @@ const { spawn } = require("node:child_process");
 const { dirname, join, resolve } = require("node:path");
 const { selectRelease } = require("./update-contract.cjs");
 
-const RELEASE_HOST = "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/harness";
+const RELEASE_HOST = "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/lectern-dsh";
 const MANIFEST_ATTEMPTS = 3;
 const DOWNLOAD_ATTEMPTS = 3;
 const RETRY_BASE_MS = Math.max(1, Number(process.env?.LECTERN_UPDATE_RETRY_MS) || 600);
@@ -20,6 +20,7 @@ let installing = false;
 let installRequested = false;
 /** 本次进程已拉起替换脚本：防止手动安装与退出安装各拉一次（双脚本互相 rm/mv）。 */
 let installStarted = false;
+let rollbackRequested = false;
 let dataDir = null;
 let paused = false;
 let downloadAbort = null;
@@ -265,8 +266,8 @@ function installErrorMessage(code) {
   const detail = {
     1: "安装未完成",
     2: "安装程序未找到",
-    5: "没有权限写入安装目录，请以管理员身份运行 Lectern 后重试",
-    32: "安装目录被占用，请先完全退出 Lectern 再重试",
+    5: "没有权限写入安装目录，请以管理员身份运行 ZMZAI Code 后重试",
+    32: "安装目录被占用，请先完全退出 ZMZAI Code 再重试",
     112: "磁盘空间不足",
     1223: "你取消了系统安装确认",
   }[code];
@@ -295,14 +296,7 @@ function readInstallResult() {
 function cleanupOnStartup() {
   if (!app.isPackaged) return;
   readInstallResult();
-  if (process.platform === "darwin") {
-    try {
-      const backup = `${macAppRoot()}.old`;
-      if (existsSync(backup)) rmSync(backup, { recursive: true, force: true });
-    } catch (error) {
-      console.warn(`[updater] 清理旧版备份失败（不影响使用）：${error?.message ?? error}`);
-    }
-  }
+  // Preserve the last known version until the next successful upgrade or an explicit rollback.
   const root = updatesRoot();
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -321,6 +315,42 @@ function cleanupOnStartup() {
 
 function shq(value) { return `'${String(value).replace(/'/g, `'\\''`)}'`; }
 function winq(value) { return `"${String(value)}"`; }
+
+function canRollback() {
+  return configure() && process.platform === 'darwin' && existsSync(`${macAppRoot()}.old`);
+}
+
+function rollback() {
+  if (!canRollback() || rollbackRequested || installRequested || installing) return false;
+  rollbackRequested = true;
+  app.quit();
+  return true;
+}
+
+function rollbackOnQuitIfRequested() {
+  if (!rollbackRequested || !canRollback() || installStarted) return false;
+  installStarted = true;
+  const root = macAppRoot(), backup = `${root}.old`, current = `${root}.rollback-${Date.now()}`;
+  mkdirSync(updatesRoot(), { recursive: true });
+  mkdirSync(dirname(installLogPath()), { recursive: true });
+  const steps = [
+    'set -e',
+    `test -d ${shq(backup)} || exit 1`,
+    `test ! -e ${shq(current)} || exit 1`,
+    `mv ${shq(root)} ${shq(current)} || exit 1`,
+    `if ! mv ${shq(backup)} ${shq(root)}; then mv ${shq(current)} ${shq(root)}; exit 1; fi`,
+  ];
+  const script = [
+    'sleep 1',
+    `( ${steps.join('; ')} ) >> ${shq(installLogPath())} 2>&1`,
+    'code=$?',
+    `if [ "$code" -ne 0 ]; then echo "fail rollback $code" > ${shq(installResultPath())}; exit "$code"; fi`,
+    `open ${shq(root)} >> ${shq(installLogPath())} 2>&1`,
+  ].join('\n');
+  const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' });
+  child.unref();
+  return true;
+}
 
 /** 执行替换（detached，宿主进程随后退出）。relaunch=true 仅用于用户确认过的
  *  「重启并更新」；用户主动退出触发的后台安装不重启应用，下次打开即新版。
@@ -409,5 +439,5 @@ async function installOnQuitIfReady() {
 function getState() { return state; }
 module.exports = {
   configure, check, download, pause, install, installOnQuitIfReady, cleanupOnStartup,
-  macAppRoot, setDataDir, getState, RELEASE_HOST,
+  macAppRoot, setDataDir, getState, RELEASE_HOST, canRollback, rollback, rollbackOnQuitIfRequested,
 };
