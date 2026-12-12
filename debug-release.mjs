@@ -44,6 +44,9 @@ export async function rollbackDebug({storage,backupKey,expectedVersion,verify}) 
   const older=parseManifest(previous);if(!newer(expectedVersion,older.version))throw Error('回滚版本无效');
   const asset=older.platforms['darwin-arm64'];
   if(typeof verify!=='function'||!await verify({key:`${prefix}/${asset.path}`,size:asset.size,sha512:asset.sha512})) throw Error('回滚安装包核验失败');
+  // Verification streams a large ZIP. A channel or snapshot may change while it downloads.
+  const [head, snapshot] = await Promise.all([storage.get(stable), storage.get(backupKey)]);
+  if (!head?.equals(current) || !snapshot?.equals(previous)) throw Error('更新通道或回滚快照已变化');
   await storage.put(stable,previous);const checked=await storage.get(stable);if(!checked||!previous.equals(checked))throw Error('回滚清单回读不一致');return older.version;
 }
 export async function withdrawDebug({storage,expectedVersion}) {
@@ -52,4 +55,17 @@ export async function withdrawDebug({storage,expectedVersion}) {
   if(!current||parseManifest(current).version!==expectedVersion) throw Error('更新通道已变化');
   await storage.delete(stable);
   if(await storage.get(stable)) throw Error('撤下清单后回读失败');
+}
+
+// Public download URLs are independent of the legacy in-app updater contract.
+export async function publishDownload({ version, artifactPath, storage, verify }) {
+  versionParts(version);
+  if (basename(artifactPath) !== `Lectern-${version}-arm64-mac.zip`) throw Error('安装包名称无效');
+  const file = await stat(artifactPath);
+  if (!file.isFile() || !file.size || file.size > 2 ** 31) throw Error('安装包大小无效');
+  const key = `releases/zmzai-code/v${version}/ZMZAI-Code-${version}-macOS-arm64.zip`;
+  const sha512 = await digest(artifactPath);
+  if (!(storage.exists ? await storage.exists(key) : await storage.get(key))) await storage.putFile(key, artifactPath);
+  if (!await verify({ key, size: file.size, sha512 })) throw Error('公开下载包核验失败');
+  return key;
 }

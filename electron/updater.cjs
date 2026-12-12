@@ -1,7 +1,7 @@
 const { app, BrowserWindow } = require("electron");
 const { mkdir, open, rename, rm, stat, unlink } = require("node:fs/promises");
-const { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require("node:fs");
-const { createHash } = require("node:crypto");
+const { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { createHash, randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { dirname, join, resolve } = require("node:path");
 const { selectRelease } = require("./update-contract.cjs");
@@ -52,6 +52,27 @@ function autoUpdateEnabled() {
   } catch { return true; }
 }
 
+// 先写入同目录临时文件，回滚时只在应用替换成功后切换设置。旧客户端也识别 autoUpdate。
+function stagePreference(enabled) {
+  if (!dataDir || typeof enabled !== "boolean") throw new Error("自动更新设置无效");
+  const path = join(dataDir, "settings.json");
+  let settings = {};
+  try { settings = JSON.parse(readFileSync(path, "utf8")); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("设置文件无效");
+  const temp = path + "." + randomUUID();
+  writeFileSync(temp, JSON.stringify({ ...settings, autoUpdate: enabled }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  return { temp, path };
+}
+
+function setAutoUpdateEnabled(enabled) {
+  try {
+    const { temp, path } = stagePreference(enabled);
+    try { renameSync(temp, path); } finally { rmSync(temp, { force: true }); }
+    return true;
+  } catch { return false; }
+}
+
 function updatesRoot() { return join(app.getPath("userData"), "updates"); }
 function installResultPath() { return join(updatesRoot(), "last-install.txt"); }
 function installLogPath() { return join(app.getPath("userData"), "logs", "update-install.log"); }
@@ -82,19 +103,36 @@ async function request(url, timeout) {
   throw lastError;
 }
 
-async function check() {
+async function parseResponse(result) {
+  const chunks = []; let size = 0;
+  for await (const chunk of result.body) {
+    size += chunk.length;
+    if (size > 65536) throw new Error("更新清单过大");
+    chunks.push(Buffer.from(chunk));
+  }
+  return selectRelease(JSON.parse(Buffer.concat(chunks).toString("utf8")), app.getVersion(), process.platform, process.arch);
+}
+
+// Check again at the point of installation. A cached ZIP may have been withdrawn
+// hours after it finished downloading. Do not hold quit open for network retries.
+async function confirmRelease() {
+  const result = await fetch(RELEASE_HOST + "/latest-desktop.json", {
+    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(4500),
+  });
+  if (!result.ok || !result.body) throw Error("更新通道暂不可用，请稍后重新检查更新");
+  const current = await parseResponse(result);
+  if (!current || ["version", "path", "size", "sha512"].some(k => current[k] !== release[k])) {
+    throw Error("此版本已撤回或更新，请重新检查更新");
+  }
+}
+
+async function check({ manual = false } = {}) {
   if (!configure()) return publish({ status: "unavailable", error: "当前运行环境不支持更新" });
   if (["checking", "downloading", "paused", "ready"].includes(state.status)) return state;
   publish({ status: "checking", error: null });
   try {
     const result = await request(`${RELEASE_HOST}/latest-desktop.json`, 30000);
-    const chunks = []; let size = 0;
-    for await (const chunk of result.body) {
-      size += chunk.length;
-      if (size > 65536) throw new Error("更新清单过大");
-      chunks.push(Buffer.from(chunk));
-    }
-    release = selectRelease(JSON.parse(Buffer.concat(chunks).toString("utf8")), app.getVersion(), process.platform, process.arch);
+    release = await parseResponse(result);
     const next = publish({
       status: release ? "available" : "current",
       version: release?.version ?? app.getVersion(),
@@ -104,7 +142,7 @@ async function check() {
     });
     // 自动更新第一级：检查到新版即静默后台下载（不打扰；下载不中止任务，
     // 重启安装才需要用户确认/空闲）。关闭偏好时退回手动下载。
-    if (release && autoUpdateEnabled()) void download();
+    if (release && (manual || autoUpdateEnabled())) void download();
     return next;
   } catch (error) { return fail(error); }
 }
@@ -271,7 +309,7 @@ function installErrorMessage(code) {
     112: "磁盘空间不足",
     1223: "你取消了系统安装确认",
   }[code];
-  const suffix = `诊断日志：${installLogPath()}`;
+  const suffix = "诊断日志位于应用数据目录的 logs/update-install.log";
   return detail ? `${detail}（退出码 ${code}）。${suffix}` : `更新安装失败（退出码 ${code}）。${suffix}`;
 }
 
@@ -283,14 +321,16 @@ function readInstallResult() {
   rmSync(file, { force: true });
   const [status, version, code] = raw.split(/\s+/);
   if (status === "fail") {
-    state.installError = installErrorMessage(Number(code));
+    state.installError = version === "rollback"
+      ? "无法回滚上一版本。请检查应用数据目录中的 logs/update-install.log。"
+      : installErrorMessage(Number(code));
   } else if (status === "ok" && version && app.getVersion() !== version) {
     state.installError = `更新 v${version} 已下载，但当前仍运行 v${app.getVersion()}。${installErrorMessage(1)}`;
   }
 }
 
 /** 启动清理：
- *  - mac 旧版备份：能运行到这里即新版确认成功；新版起不来时备份仍在，可手动改回原名。
+ *  - mac 旧版备份：始终保留，直到下一次成功升级或手工回滚。
  *  - 下载目录：保留 7 天内的 .partial 供断点续传，删除已完整的包（进程内状态不跨启动，
  *    没有清单指纹的完整包无法安全复用）与过期残留。 */
 function cleanupOnStartup() {
@@ -300,11 +340,11 @@ function cleanupOnStartup() {
   const root = updatesRoot();
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || !/^v\d+\.\d+\.\d+$/.test(entry.name)) continue;
       const dir = join(root, entry.name);
       const age = Date.now() - statSync(dir).mtimeMs;
       for (const file of readdirSync(dir)) {
-        if (!file.endsWith(".partial")) rmSync(join(dir, file), { force: true });
+        if (!file.endsWith(".partial")) rmSync(join(dir, file), { force: true, recursive: true });
       }
       if (age > PARTIAL_MAX_AGE_MS || readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true });
     }
@@ -317,7 +357,9 @@ function shq(value) { return `'${String(value).replace(/'/g, `'\\''`)}'`; }
 function winq(value) { return `"${String(value)}"`; }
 
 function canRollback() {
-  return configure() && process.platform === 'darwin' && existsSync(`${macAppRoot()}.old`);
+  if (!configure() || process.platform !== 'darwin') return false;
+  const backup = macAppRoot() + ".old";
+  return existsSync(join(backup, "Contents/Info.plist")) && existsSync(join(backup, "Contents/MacOS/Lectern"));
 }
 
 function rollback() {
@@ -333,18 +375,27 @@ function rollbackOnQuitIfRequested() {
   const root = macAppRoot(), backup = `${root}.old`, current = `${root}.rollback-${Date.now()}`;
   mkdirSync(updatesRoot(), { recursive: true });
   mkdirSync(dirname(installLogPath()), { recursive: true });
+  let preference;
+  try { preference = stagePreference(false); }
+  catch {
+    writeFileSync(installResultPath(), "fail rollback 1\n");
+    return false;
+  }
   const steps = [
     'set -e',
     `test -d ${shq(backup)} || exit 1`,
     `test ! -e ${shq(current)} || exit 1`,
+    `test ! -L ${shq(backup)} && test -x ${shq(join(backup, 'Contents/MacOS/Lectern'))} || exit 1`,
+    `/usr/bin/codesign --verify --deep --strict ${shq(backup)}`,
     `mv ${shq(root)} ${shq(current)} || exit 1`,
     `if ! mv ${shq(backup)} ${shq(root)}; then mv ${shq(current)} ${shq(root)}; exit 1; fi`,
+    `if ! mv ${shq(preference.temp)} ${shq(preference.path)}; then mv ${shq(root)} ${shq(backup)} && mv ${shq(current)} ${shq(root)}; exit 1; fi`,
   ];
   const script = [
     'sleep 1',
     `( ${steps.join('; ')} ) >> ${shq(installLogPath())} 2>&1`,
     'code=$?',
-    `if [ "$code" -ne 0 ]; then echo "fail rollback $code" > ${shq(installResultPath())}; exit "$code"; fi`,
+    `if [ "$code" -ne 0 ]; then rm -f ${shq(preference.temp)}; echo "fail rollback $code" > ${shq(installResultPath())}; exit "$code"; fi`,
     `open ${shq(root)} >> ${shq(installLogPath())} 2>&1`,
   ].join('\n');
   const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' });
@@ -364,15 +415,27 @@ function performInstall({ relaunch = false } = {}) {
   mkdirSync(dirname(installLogPath()), { recursive: true });
   if (process.platform === "darwin") {
     const root = macAppRoot();
+    const backup = shq(root + ".old");
+    const previous = shq(root + ".old.previous-" + randomUUID());
+    // 在安装目录所在卷解压，所有替换均为同卷重命名。先验证签名、版本和辅助进程，再移动当前应用。
     const steps = [
       "set -e",
-      `rm -rf ${shq(`${downloaded}.extract`)}`,
-      `mkdir -p ${shq(`${downloaded}.extract`)}`,
-      `ditto -x -k ${shq(downloaded)} ${shq(`${downloaded}.extract`)}`,
-      `test -d ${shq(`${downloaded}.extract/Lectern.app`)}`,
-      `rm -rf ${shq(`${root}.old`)}`,
-      `mv ${shq(root)} ${shq(`${root}.old`)}`,
-      `if ! mv ${shq(`${downloaded}.extract/Lectern.app`)} ${shq(root)}; then mv ${shq(`${root}.old`)} ${shq(root)}; exit 1; fi`,
+      `stage=$(mktemp -d ${shq(root + ".install.XXXXXXXX")})`,
+      `trap 'rm -rf "$stage"' EXIT`,
+      `ditto -x -k ${shq(downloaded)} "$stage"`,
+      'candidate="$stage/Lectern.app"',
+      'test ! -L "$candidate"',
+      'test -x "$candidate/Contents/MacOS/Lectern"',
+      'test -x "$candidate/Contents/Frameworks/Lectern Helper (Renderer).app/Contents/MacOS/Lectern Helper (Renderer)"',
+      'plist="$candidate/Contents/Info.plist"',
+      'test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$plist")" = cloud.zmzai.dsh',
+      'test "$(/usr/bin/plutil -extract CFBundleName raw "$plist")" = Lectern',
+      `test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$plist")" = ${shq(release.version)}`,
+      '/usr/bin/codesign --verify --deep --strict "$candidate"',
+      `if [ -e ${backup} ]; then mv ${backup} ${previous}; fi`,
+      `if ! mv ${shq(root)} ${backup}; then if [ -e ${previous} ]; then mv ${previous} ${backup}; fi; exit 1; fi`,
+      `if ! mv "$candidate" ${shq(root)}; then mv ${backup} ${shq(root)}; if [ -e ${previous} ]; then mv ${previous} ${backup}; fi; exit 1; fi`,
+      `rm -rf ${previous} || true`,
     ];
     const script = [
       "sleep 1",
@@ -409,6 +472,7 @@ async function install() {
   installing = true;
   try {
     await verify(downloaded, release);
+    await confirmRelease();
     installRequested = true;
     app.quit();
     return true;
@@ -420,12 +484,13 @@ async function install() {
  *  由 main 的收尾链在子进程全部停止后调用；失败不阻塞退出。
  *  只拉起一次替换脚本；手动更新时脚本负责重启，自动更新不重启（下次打开即新版）。 */
 async function installOnQuitIfReady() {
-  if (installStarted) return false;
+  if (installStarted || rollbackRequested) return false;
   if (state.status !== "ready" || !downloaded || installing) return false;
   if (!installRequested && !autoUpdateEnabled()) return false;
   installing = true;
   try {
     await verify(downloaded, release);
+    await confirmRelease();
     installStarted = true;
     performInstall({ relaunch: installRequested });
     return true;
@@ -439,5 +504,5 @@ async function installOnQuitIfReady() {
 function getState() { return state; }
 module.exports = {
   configure, check, download, pause, install, installOnQuitIfReady, cleanupOnStartup,
-  macAppRoot, setDataDir, getState, RELEASE_HOST, canRollback, rollback, rollbackOnQuitIfRequested,
+  macAppRoot, setDataDir, autoUpdateEnabled, setAutoUpdateEnabled, getState, RELEASE_HOST, canRollback, rollback, rollbackOnQuitIfRequested,
 };

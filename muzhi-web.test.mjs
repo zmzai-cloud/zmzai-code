@@ -31,3 +31,14 @@ test('浏览器登录只接受本地来源和一次性令牌，返回启动入�
   assert.equal(response.headers.get('set-cookie'), null);
   assert.equal(started, 1);
 });
+
+test('会话过期重新签发一次性票据，旧票据不可重用',async t=>{
+  const handler=createLoginHandler({token:'first',start:async()=>'ok'});
+  const g=await createMuzhiGateway({muzhiUrl:'https://example.test',relayUrl:'https://example.test/api/v1',onHttp:handler});
+  t.after(()=>g.close());
+  const ticket=handler.renew();
+  assert.notEqual(ticket,'first');assert.ok(ticket.length>=40);
+  const send=key=>fetch(g.url+'/login',{method:'POST',headers:{origin:g.url,'x-login-token':key,'content-type':'application/json'},body:'{}'});
+  assert.equal((await send('first')).status,403);
+  assert.equal((await send(ticket)).status,502);
+});

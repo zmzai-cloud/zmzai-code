@@ -2,9 +2,9 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { selectRelease, assertReleaseNotes } = require("./update-contract.cjs");
 const { createHash } = require("node:crypto");
-const { existsSync, readFileSync } = require("node:fs");
-const { spawnSync } = require("node:child_process");
-const { join } = require("node:path");
+const { createReadStream, existsSync, readFileSync } = require("node:fs");
+const { spawn, spawnSync } = require("node:child_process");
+const { basename, dirname, join } = require("node:path");
 const hash = createHash("sha512").update("fixture").digest("base64");
 const notes = { date: "2026-10-19", sections: [{ title: "新功能", items: ["本地项目支持一次选择多个文件夹"] }] };
 function manifest() { return { schema: 1, version: "0.5.1", releaseNotes: notes, platforms: {
@@ -87,21 +87,22 @@ test("mirror URLs are optional, validated per artifact, and never block updates"
 const vm = require("node:vm");
 const fs = require("node:fs/promises");
 const os = require("node:os");
-async function harness(platform, { body = "fixture", autoUpdate = false, execPath: execPathOption, manifest: manifestOption, mockSpawn = true, fetch: fetchOption } = {}) {
-  const root = await fs.mkdtemp(join(os.tmpdir(), "lectern-update-test-"));
+async function harness(platform, { body = "fixture", autoUpdate = false, execPath: execPathOption, manifest: manifestOption, profile, current = "0.5.0", spawn: spawnOption, fetch: fetchOption } = {}) {
+  const root = profile ?? await fs.mkdtemp(join(os.tmpdir(), "lectern-update-test-"));
   const calls = [];
   const spawnCalls = [];
   const execPath = execPathOption ?? (platform === "darwin"
     ? "/Applications/Lectern.app/Contents/MacOS/Lectern"
     : "C:\\Program Files\\Lectern\\Lectern.exe");
   const electron = {
-    app: { isPackaged: true, getVersion: () => "0.5.0", getPath: () => root, quit: () => calls.push("quit") },
+    app: { isPackaged: true, getVersion: () => current, getPath: () => root, quit: () => calls.push("quit") },
     BrowserWindow: { getAllWindows: () => [] },
   };
   const context = { module: { exports: {} },
     require: (name) => {
       if (name === "electron") return electron;
-      if (name === "node:child_process" && mockSpawn) {
+      if (name === "node:child_process") {
+        if (spawnOption) return { spawn: spawnOption };
         return { spawn: (cmd, args, options) => { spawnCalls.push({ cmd, args, options }); return { unref() {} }; } };
       }
       return require(name);
@@ -117,7 +118,7 @@ async function harness(platform, { body = "fixture", autoUpdate = false, execPat
   };
   vm.runInNewContext(readFileSync(join(__dirname, "updater.cjs"), "utf8"), context);
   const updater = context.module.exports;
-  await fs.writeFile(join(root, "settings.json"), JSON.stringify({ autoUpdate: autoUpdate === true }) + "\n", { mode: 0o600 });
+  if (!profile) await fs.writeFile(join(root, "settings.json"), JSON.stringify({ autoUpdate: autoUpdate === true }) + "\n", { mode: 0o600 });
   updater.setDataDir(root);
   return { updater, calls, spawnCalls, root };
 }
@@ -138,37 +139,173 @@ test("mac app root climbs out of Contents/MacOS (regression: three levels)", asy
   assert.equal(h.updater.macAppRoot("/Users/a/Applications/Lectern.app/Contents/MacOS/Lectern"), "/Users/a/Applications/Lectern.app");
 });
 
-test("mac installer really replaces the bundle and keeps a backup", { skip: process.platform !== "darwin" }, async () => {
-  const work = await fs.mkdtemp(join(os.tmpdir(), "lectern-install-e2e-"));
-  const oldApp = join(work, "Applications", "Lectern.app");
-  const oldExec = join(oldApp, "Contents", "MacOS", "Lectern");
-  await fs.mkdir(join(oldApp, "Contents", "MacOS"), { recursive: true });
-  await fs.writeFile(oldExec, "old");
-  const newApp = join(work, "stage", "Lectern.app");
-  const newExec = join(newApp, "Contents", "MacOS", "Lectern");
-  await fs.mkdir(join(newApp, "Contents", "MacOS"), { recursive: true });
-  await fs.writeFile(newExec, "new");
-  const zipPath = join(work, "update.zip");
-  const zipped = spawnSync("ditto", ["-c", "-k", "--keepParent", newApp, zipPath]);
-  assert.equal(zipped.status, 0);
-  const zip = await fs.readFile(zipPath);
+function run(cmd, args) {
+  const result = spawnSync(cmd, args, { encoding: "utf8", timeout: 180000 });
+  assert.equal(result.status, 0, result.error?.message || result.stderr);
+  return result.stdout.trim();
+}
 
-  const h = await harness("darwin", {
-    autoUpdate: true,
-    body: zip,
-    mockSpawn: false,
-    execPath: oldExec,
-    manifest: { schema: 1, version: "0.5.1", platforms: { "darwin-arm64": {
-      path: "v0.5.1/Lectern-0.5.1-arm64-mac.zip", size: zip.length,
-      sha512: createHash("sha512").update(zip).digest("base64"),
-    } } },
-  });
-  await h.updater.check();
+function bundleVersion(app) {
+  return run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", join(app, "Contents/Info.plist")]);
+}
+
+async function signedBundle(app, version, wrongName = false) {
+  const helper = "Lectern Helper (Renderer)";
+  for (const [dir, name] of [[app, "Lectern"], [join(app, "Contents/Frameworks/" + helper + ".app"), helper]]) {
+    const contents = join(dir, "Contents");
+    await fs.mkdir(join(contents, "MacOS"), { recursive: true });
+    await fs.copyFile("/usr/bin/true", join(contents, "MacOS", name));
+    const plist = {
+      CFBundleExecutable: name, CFBundleName: wrongName && dir === app ? "ZMZAI Code" : name, CFBundleIdentifier: "cloud.zmzai.dsh",
+      CFBundleShortVersionString: version, CFBundlePackageType: "APPL",
+    };
+    const file = join(contents, "Info.plist");
+    await fs.writeFile(file, JSON.stringify(plist));
+    run("/usr/bin/plutil", ["-convert", "xml1", file]);
+  }
+  run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app]);
+}
+
+// 只将网络源和最后的系统 open 重定向到测试夹具。执行实际下载、校验、解压、签名验证和替换脚本。
+// 可指定 PACKAGED_UPDATE_ZIP、PACKAGED_PREVIOUS_ZIP，用实际 ZIP 替代小型签名夹具。
+async function macScenario(t, { badSignature, wrongName, failMove, failRollback, archive, previous } = {}) {
+  const work = await fs.mkdtemp(join(os.tmpdir(), "zmzai-mac-"));
+  t.after(() => fs.rm(work, { recursive: true, force: true }));
+  const root = join(work, "用户的 Mac's Apps", "Lectern.app");
+  const executable = join(root, "Contents/MacOS/Lectern");
+  const bin = join(work, "bin");
+  const opened = join(work, "opened");
+  await fs.mkdir(bin);
+  await fs.writeFile(join(bin, "open"), '#!/bin/sh\nprintf "%s" "$1" > "$OPENED"\n', { mode: 0o700 });
+  if (failMove) {
+    await fs.writeFile(join(bin, "mv"), '#!/bin/sh\ncase "$1" in *.install.*/Lectern.app) echo "injected rename failure" >&2; exit 1;; esac\nexec /bin/mv "$@"\n', { mode: 0o700 });
+  }
+  if (previous) run("/usr/bin/ditto", ["-x", "-k", previous, dirname(root)]);
+  else await signedBundle(root, archive ? "0.0.1" : "0.5.0");
+  const from = bundleVersion(root);
+  const version = archive ? /^Lectern-(\d+\.\d+\.\d+)-arm64-mac\.zip$/.exec(basename(archive))?.[1] : "0.5.1";
+  assert.ok(version, "需要原始升级 ZIP 文件名");
+  if (!archive) {
+    const candidate = join(work, "source", "Lectern.app");
+    await signedBundle(candidate, version, wrongName);
+    if (badSignature) await fs.appendFile(join(candidate, "Contents/MacOS/Lectern"), "tampered");
+    archive = join(work, "update.zip");
+    run("/usr/bin/ditto", ["-c", "-k", "--keepParent", candidate, archive]);
+  }
+  const hash = createHash("sha512");
+  for await (const block of createReadStream(archive)) hash.update(block);
+  const manifest = { schema: 1, version, platforms: { "darwin-arm64": {
+    path: "v" + version + "/Lectern-" + version + "-arm64-mac.zip",
+    size: (await fs.stat(archive)).size, sha512: hash.digest("base64"),
+  } } };
+  const profile = join(work, "profile");
+  let job;
+  async function boot() {
+    const h = await harness("darwin", {
+      execPath: executable, current: bundleVersion(root), profile,
+      fetch: async url => new Response(url.endsWith(".json") ? JSON.stringify(manifest) : createReadStream(archive)),
+      spawn: (cmd, args) => {
+        assert.equal(cmd, "/bin/sh");
+        assert.ok(args[1].includes(work));
+        const child = spawn(cmd, args, { stdio: "ignore", env: { PATH: bin + ":/usr/bin:/bin", OPENED: opened } });
+        job = new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
+        return { unref() {} };
+      },
+    });
+    h.updater.cleanupOnStartup();
+    return h.updater;
+  }
+  await fs.mkdir(profile);
+  const settings = join(profile, "settings.json");
+  await fs.writeFile(settings, JSON.stringify({ autoUpdate: true, theme: "light" }));
+  await signedBundle(root + ".old", "0.0.0");
+  const first = await boot();
+  assert.equal((await first.check()).status, "available");
+  await waitFor(() => ["ready", "error"].includes(first.getState().status), 180000);
+  assert.equal(first.getState().status, "ready", first.getState().error);
+  assert.equal(await first.installOnQuitIfReady(), true);
+  const status = await job;
+  const log = await fs.readFile(join(profile, "logs/update-install.log"), "utf8");
+  assert.equal(existsSync(opened), false, "后台更新不应自动拉起用户应用");
+  const next = await boot();
+  if (badSignature || wrongName || failMove) {
+    assert.notEqual(status, 0, log);
+    assert.match(next.getState().installError, /安装未完成|更新安装失败/);
+    if (failMove) assert.match(log, /injected rename failure/);
+    assert.equal(bundleVersion(root), from);
+    assert.equal(bundleVersion(root + ".old"), "0.0.0");
+    assert.equal(next.autoUpdateEnabled(), true);
+    return;
+  }
+  assert.equal(status, 0, log);
+  assert.equal(next.getState().installError, null);
+  assert.equal(bundleVersion(root), version);
+  assert.equal(bundleVersion(root + ".old"), from);
+  run("/usr/bin/codesign", ["--verify", "--deep", "--strict", root]);
+  if (process.env.PACKAGED_SMOKE === "1" && process.env.PACKAGED_UPDATE_ZIP === archive) {
+    // 直接启动本次更新器安装的那份应用，避免已构建目录正确而 ZIP 产物有问题。
+    const smoke = spawnSync(process.execPath, [join(__dirname, "../scripts/packaged-smoke.cjs")], {
+      encoding: "utf8", timeout: 180000, env: { ...process.env, PACKAGED_EXEC: executable },
+    });
+    assert.equal(smoke.status, 0, smoke.error?.message || smoke.stderr);
+    t.diagnostic(smoke.stdout.trim());
+  }
+  if (failRollback) {
+    await fs.writeFile(join(bin, "mv"), '#!/bin/sh\ncase "$1" in *.app.old) exit 1;; esac\nexec /bin/mv "$@"\n', { mode: 0o700 });
+  }
+  assert.equal(next.rollback(), true);
+  assert.equal(next.rollbackOnQuitIfRequested(), true);
+  if (failRollback) {
+    assert.equal(await job, 1);
+    assert.equal(existsSync(opened), false);
+    assert.equal(bundleVersion(root), version);
+    assert.equal(bundleVersion(root + ".old"), from);
+    assert.deepEqual(JSON.parse(await fs.readFile(settings)), { autoUpdate: true, theme: "light" });
+    assert.match((await boot()).getState().installError, /无法回滚/);
+    return;
+  }
+  assert.equal(await job, 0);
+  assert.equal(await fs.readFile(opened, "utf8"), root);
+  assert.equal(bundleVersion(root), from);
+  run("/usr/bin/codesign", ["--verify", "--deep", "--strict", root]);
+  const backups = (await fs.readdir(dirname(root))).filter(name => name.startsWith("Lectern.app.rollback-"));
+  assert.equal(backups.length, 1);
+  assert.equal(bundleVersion(join(dirname(root), backups[0])), version);
+  assert.deepEqual(JSON.parse(await fs.readFile(settings)), { autoUpdate: false, theme: "light" });
+  const restored = await boot();
+  assert.equal(restored.autoUpdateEnabled(), false);
+  assert.equal((await restored.check()).status, "available");
+  assert.equal(await restored.installOnQuitIfReady(), false);
+  t.diagnostic("自动更新 " + from + " → " + version + "，手工回滚至 " + from + "，两个应用签名完整");
+}
+
+const mac = { skip: process.platform !== "darwin", timeout: 600000 };
+test("macOS 自动更新并手工回滚后，保留设置并暂停重新安装", mac, t => macScenario(t));
+test("macOS 落位失败时恢复正在使用的版本与上一版备份", mac, t => macScenario(t, { failMove: true }));
+test("macOS 手工回滚失败后仍能使用当前版本和原有设置", mac, t => macScenario(t, { failRollback: true }));
+test("macOS 拒绝会导致 Electron 找不到辅助进程的主包名称", mac, t => macScenario(t, { wrongName: true }));
+test("macOS 签名被破坏的 ZIP 即使散列正确也不能替换当前应用", mac, t => macScenario(t, { badSignature: true }));
+if (process.env.PACKAGED_UPDATE_ZIP) {
+  test("macOS 真机安装包升级与回滚", mac, t => macScenario(t, {
+    archive: process.env.PACKAGED_UPDATE_ZIP, previous: process.env.PACKAGED_PREVIOUS_ZIP,
+  }));
+}
+
+test("关闭自动更新仍允许手动下载，不破坏其他设置", async t => {
+  const h = await harness("darwin", { autoUpdate: true });
+  t.after(() => fs.rm(h.root, { recursive: true, force: true }));
+  const path = join(h.root, "settings.json");
+  await fs.writeFile(path, JSON.stringify({ theme: "light" }));
+  assert.equal(h.updater.setAutoUpdateEnabled(false), true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path)), { theme: "light", autoUpdate: false });
+  assert.equal((await h.updater.check({ manual: true })).status, "available");
   await waitFor(() => h.updater.getState().status === "ready");
-  assert.equal(await h.updater.installOnQuitIfReady(), true);
-  await waitFor(() => existsSync(`${oldApp}.old`), 5000);
-  await waitFor(() => existsSync(oldExec) && readFileSync(oldExec, "utf8") === "new", 5000);
-  assert.equal(readFileSync(join(`${oldApp}.old`, "Contents", "MacOS", "Lectern"), "utf8"), "old");
+  assert.equal(await h.updater.installOnQuitIfReady(), false);
+  assert.equal(h.updater.setAutoUpdateEnabled(true), true);
+  assert.equal(h.updater.autoUpdateEnabled(), true);
+  await fs.writeFile(path, "{invalid");
+  assert.equal(h.updater.setAutoUpdateEnabled(false), false);
+  assert.equal(await fs.readFile(path, "utf8"), "{invalid");
 });
 
 for (const platform of ["darwin", "win32"]) {
@@ -413,19 +550,24 @@ test('startup retains previous app for explicit rollback', async () => {
   assert.equal(existsSync(oldApp), true);
 });
 
-test('mac rollback restores previous app and preserves the replaced version', { skip: process.platform !== 'darwin' }, async () => {
-  const work = await fs.mkdtemp(join(os.tmpdir(), 'lectern-rollback-'));
-  const root = join(work, 'Lectern.app');
-  const execPath = join(root, 'Contents', 'MacOS', 'Lectern');
-  await fs.mkdir(join(root, 'Contents', 'MacOS'), { recursive: true }); await fs.writeFile(execPath, 'current');
-  await fs.mkdir(join(`${root}.old`, 'Contents', 'MacOS'), { recursive: true });
-  await fs.writeFile(join(`${root}.old`, 'Contents', 'MacOS', 'Lectern'), 'previous');
-  const h = await harness('darwin', { execPath, mockSpawn: false });
-  assert.equal(h.updater.rollback(), true);
-  assert.equal(h.calls.includes('quit'), true);
-  assert.equal(h.updater.rollbackOnQuitIfRequested(), true);
-  await waitFor(() => existsSync(execPath) && readFileSync(execPath, 'utf8') === 'previous', 5000);
-  const backups = (await fs.readdir(work)).filter(name => name.startsWith('Lectern.app.rollback-'));
-  assert.equal(backups.length, 1);
-  assert.equal(await fs.readFile(join(work, backups[0], 'Contents', 'MacOS', 'Lectern'), 'utf8'), 'current');
-});
+for (const mode of ["withdrawn", "changed", "offline"]) {
+  test("安装前重新核对通道，拒绝旧下载 " + mode, async t => {
+    let first = true;
+    const h = await harness("darwin", { autoUpdate: true, fetch: async url => {
+      if (!url.endsWith(".json")) return new Response("fixture");
+      const data = manifest();
+      if (!first) {
+        if (mode === "withdrawn") return new Response("", {status: 404});
+        if (mode === "offline") throw Error("offline");
+        data.platforms["darwin-arm64"].size++;
+      }
+      first = false;
+      return new Response(JSON.stringify(data));
+    }});
+    t.after(() => fs.rm(h.root, { recursive: true, force: true }));
+    await h.updater.check();
+    await waitFor(() => h.updater.getState().status === "ready");
+    assert.equal(await h.updater.installOnQuitIfReady(), false);
+    assert.equal(h.spawnCalls.length, 0);
+  });
+}

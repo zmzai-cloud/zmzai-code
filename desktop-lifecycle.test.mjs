@@ -15,3 +15,16 @@ test('没有回滚时安装更新，安装异常也不阻止退出', async () =>
   await shutdown();
   assert.deepEqual(calls, ['stop', 'install', 'exit']);
 });
+
+test('并发关闭只报告一次原始错误，报告回调抛错也要正常退出', async () => {
+  const original = Error('停止失败');
+  const calls = [];
+  const shutdown = createShutdown({
+    stopBackend: async () => { calls.push('stop'); throw original; },
+    updater: {},
+    onError: error => { calls.push(error); throw Error('处理失败'); },
+    exit: () => calls.push('exit'),
+  });
+  await Promise.all([shutdown(), shutdown()]);
+  assert.deepEqual(calls, ['stop', original, 'exit']);
+});

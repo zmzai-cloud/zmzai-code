@@ -40,3 +40,79 @@ test('普通浏览器的打包入口加载共享品牌主题和图标', async t 
   assert.equal(manifest.name, 'ZMZAI Code');
   assert.ok(manifest.icons.some(icon => icon.src === './zmzai-icon.png' && icon.sizes === '1024x1024'));
 });
+
+const { customizeWorkbench, effortName, commandSummary } = createRequire(import.meta.url)('./scripts/rebrand-client.cjs');
+
+test('推理强度只在中文模式翻译已知等级，自定义等级及模型标识保持不变', () => {
+  for (const [key, text] of Object.entries({ minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '极高' })) {
+    assert.equal(effortName(key, key, true), text);
+    assert.equal(effortName(key, key, false), key);
+  }
+  assert.equal(effortName('custom', 'my-model', true), 'my-model');
+  assert.equal(effortName('constructor', 'my-model', true), 'my-model');
+});
+
+test('仅依据实际前台 Node 测试命令的完整终端汇总展示各项测试结果', () => {
+  const ok = {
+    command: 'node --test task.test.mjs', exitCode: 0,
+    output: 'ℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 99.1\n',
+  };
+  assert.equal(commandSummary(ok, 'ok'), '通过 3/3');
+  const tap = ok.output.replaceAll('ℹ', '#').replaceAll('\n', '\r\n');
+  assert.equal(commandSummary({ ...ok, output: tap }, 'ok'), '通过 3/3');
+  assert.equal(commandSummary({ ...ok, output: tap.replaceAll('3', '0') }, 'ok'), '未发现测试');
+  const failure = tap.replace('pass 3', 'pass 1').replace('fail 0', 'fail 1').replace('skipped 0', 'skipped 1');
+  assert.equal(commandSummary({ ...ok, output: failure, exitCode: 1 }, 'error'), '通过 1/3 · 失败 1 · 跳过或待办 1');
+  assert.equal(commandSummary({ ...ok, output: tap.replace('pass 3', 'pass 1') }, 'ok'), '退出码 0');
+  for (const command of ['echo "通过 3/3"', 'node --test; echo ok', 'node --test || true', 'cat log.txt']) {
+    assert.equal(commandSummary({ ...ok, command }, 'ok'), '退出码 0');
+  }
+  assert.equal(commandSummary({ ...ok, output: '通过 3/3' }, 'ok'), '退出码 0');
+  assert.equal(commandSummary({ ...ok, output: tap + '… truncated' }, 'ok'), '退出码 0');
+  for (const overrides of [{ running: true }, { background: true }, { signal: 'SIGTERM' }, { exitCode: null }]) {
+    assert.equal(commandSummary({ ...ok, ...overrides }, 'ok'), null);
+  }
+  assert.equal(commandSummary(ok, 'stopped'), null);
+  assert.equal(commandSummary(ok, 'running'), null);
+});
+
+test('构建时校验真实客户端的集成点，重复执行仍可解析，版本与应用一致', async () => {
+  const { Script } = await import('node:vm');
+  const pkg = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
+  for (const unit of ['chat', 'tool', 'model-selection', 'conversation', 'settings-account', 'settings-general']) {
+    const name = 'dsh-client-ui-' + unit;
+    const src = await readFile(new URL('./node_modules/@deepseek-ai/' + name + '/lib/client.js', import.meta.url), 'utf8');
+    const output = customizeWorkbench(name, src);
+    assert.doesNotThrow(() => new Script(output));
+    assert.equal(customizeWorkbench(name, output), output);
+    assert.throws(() => customizeWorkbench(name, 'const upstreamChanged=true'), /接口发生变化|版本栏/);
+    if (unit === 'settings-general') assert.ok(output.includes('t(`general.currentVersion`,{version:`' + pkg.version + '`})'));
+    if (unit === 'settings-account') {
+      assert.ok(output.includes('https://github.com/zmzai-cloud/zmzai-code'));
+      assert.ok(output.includes('noopener,noreferrer'));
+      assert.ok(!output.includes('id:`signin`'));
+      assert.ok(output.includes('id:`signout`'));
+    }
+    if (unit === 'conversation') assert.ok(output.includes('running&&!primaryStops&&(continuable||subagent===null)'));
+    if (unit === 'tool') assert.ok(output.includes('data-command-summary'));
+    if (unit === 'chat') assert.ok(output.includes('data-zmzai-mark'));
+  }
+});
+
+test('本地化运行进度、重试提示和模型介绍，同时保留传入消息和翻译中的占位符', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'zmzai-copy-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const p = join(root, 'node_modules', '@deepseek-ai', 'dsh-fixture');
+  await mkdir(join(p, 'src', 'client'), {recursive:true});
+  await mkdir(join(p, 'lib'));
+  const dict = "const zh={'chat.deepDivingFor':'深度求索中，用时 {duration} ···','message.retry.status':'{label}（{retry}/{maximum}） · {seconds}s',intro:'填入各提供商的 API 密钥即可使用其模型。'};";
+  await writeFile(join(p, 'src', 'client', 'locales.ts'), dict);
+  await writeFile(join(p, 'lib', 'client.js'), dict + "const ja={'chat.deepDivingFor':'深掘り中 {duration}'};const content='深度求索中，用时 {duration} ···';");
+  rebrandClientAssets(root, { requireMarkers:false });
+  const output = await readFile(join(p, 'lib', 'client.js'), 'utf8');
+  assert.ok(output.includes('正在执行 · {duration}'));
+  assert.ok(output.includes('{label}（{retry}/{maximum}） · {seconds} 秒'));
+  assert.ok(output.includes('登录后即可使用 ZMZAI Relay 模型'));
+  assert.ok(output.includes("'深掘り中 {duration}'"));
+  assert.ok(output.includes("const content='深度求索中，用时 {duration} ···';"));
+});

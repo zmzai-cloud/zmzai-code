@@ -8,6 +8,7 @@ permissions:
 jobs:
   test:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,3 +17,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: 验证工作区首次启动与升级
+        run: |
+          test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || npx playwright install chrome
+          npm run test:web
+      - name: 构建 Apple Silicon 调试包
+        run: npm run build:mac -- --publish never
+      - name: 验证 ZIP 安装、签名、桌面渲染、登录页与回滚
+        run: |
+          test "$(uname -m)" = arm64
+          export PACKAGED_UPDATE_ZIP="dist/Lectern-$(node -p 'require("./package.json").version')-arm64-mac.zip"
+          test -s "$PACKAGED_UPDATE_ZIP"
+          PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs

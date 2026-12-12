@@ -26,6 +26,17 @@ test('拒绝覆盖已发布版本或回滚过期通道',async t=>{
  await assert.rejects(rollbackDebug({storage:s,backupKey:'releases/lectern-dsh/history/20261212T000000Z.json',expectedVersion:'0.2.0',verify:async()=>true}),/变化/);
 });
 
+test('回滚到相同版本被拒绝，且清单内容保持不变',async()=>{
+  const s=storage();const key='releases/lectern-dsh/latest-desktop.json';
+  const backup='releases/lectern-dsh/history/20261212T010000Z.json';
+  const current=Buffer.from(JSON.stringify(fixtureManifest('0.2.0')));
+  const snapshot=Buffer.from(JSON.stringify(fixtureManifest('0.2.0')));
+  await s.put(key,current);await s.put(backup,snapshot);
+  await assert.rejects(rollbackDebug({storage:s,backupKey:backup,expectedVersion:'0.2.0',verify:async()=>true}),/回滚版本无效/);
+  assert.deepEqual(await s.get(key),current);
+  assert.deepEqual(await s.get(backup),snapshot);
+});
+
 test('回滚前必须验证旧安装包仍可下载且内容未损坏',async()=>{
  const s=storage();const key='releases/lectern-dsh/latest-desktop.json';const backup='releases/lectern-dsh/history/20261212T000000Z.json';
  const current=Buffer.from(JSON.stringify(fixtureManifest('0.2.0')));await s.put(key,current);await s.put(backup,Buffer.from(JSON.stringify(fixtureManifest('0.1.0'))));
@@ -39,4 +50,39 @@ test('首次发布可撤下调试通道清单，版本不符时不改变通道',
  await assert.rejects(withdrawDebug({storage:s,expectedVersion:'0.2.0'}),/变化/);
  assert.notEqual(await s.get(key),null);
  await withdrawDebug({storage:s,expectedVersion:'0.1.0'});assert.equal(await s.get(key),null);
+});
+
+for (const target of ['通道', '快照']) for (const mutation of ['替换', '删除']) {
+  test('核验期间' + target + '被' + mutation + '，拒绝写入过期的回滚结果', async () => {
+    const s=storage(), current='releases/lectern-dsh/latest-desktop.json';
+    const backupKey='releases/lectern-dsh/history/20261212T000000Z.json';
+    await s.put(current,JSON.stringify(fixtureManifest('1.0.0')));
+    await s.put(backupKey,JSON.stringify(fixtureManifest('0.1.5')));
+    const key=target==='通道'?current:backupKey;
+    let expected;
+    await assert.rejects(rollbackDebug({storage:s,backupKey,expectedVersion:'1.0.0',verify:async()=>{
+      if(mutation==='删除') s.data.delete(key);
+      else await s.put(key, Buffer.concat([await s.get(key),Buffer.from('\n')]));
+      expected=await s.get(current);
+      return true;
+    }}));
+    assert.deepEqual(await s.get(current),expected);
+  });
+}
+
+test('独立品牌下载地址只允许固定通道，已发布的文件不能被覆盖', async t => {
+  const { publishDownload }=await import('./debug-release.mjs');
+  const dir=await mkdtemp(join(tmpdir(),'code-download-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const artifactPath=join(dir,'Lectern-1.0.0-arm64-mac.zip');
+  await writeFile(artifactPath,'content');
+  const s=storage(), key='releases/zmzai-code/v1.0.0/ZMZAI-Code-1.0.0-macOS-arm64.zip';
+  let uploads=0;
+  s.putFile=async (dest, file)=>{assert.equal(dest,key);assert.equal(file,artifactPath);uploads++;await s.put(dest,'content');};
+  const args={storage:s,version:'1.0.0',artifactPath,verify:async asset=>asset.key===key&&asset.size===7&&asset.sha512.length===88};
+  await assert.rejects(publishDownload({...args, version:'../test'}));
+  assert.equal(await publishDownload(args),key);
+  assert.equal(await publishDownload(args),key);
+  await assert.rejects(publishDownload({...args,verify:async()=>false}),/核验/);
+  assert.equal(uploads,1);
 });

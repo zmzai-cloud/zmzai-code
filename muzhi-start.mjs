@@ -21,7 +21,16 @@ const home = resolveDshHome();
 const runtimeFile = join(home, 'runtime.json');
 const freePort = () => new Promise((resolve, reject) => { const s = createServer(); s.once('error', reject); s.listen(0, '127.0.0.1', () => { const port = s.address().port; s.close(() => resolve(port)); }); });
 
-export async function startDsh(catalog, gateway, { modelId, homeDir = home, executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, onChild = () => {} } = {}) {
+export function defaultEffort(model, requested) {
+  if (requested === 'auto') return undefined;
+  if (requested) {
+    if (!Object.hasOwn(model.reasoningEfforts ?? {}, requested)) throw Error('模型不支持指定的推理强度');
+    return requested;
+  }
+  if (/^glm-5\.3(?:-flash)?$/.test(model.id) && model.reasoningEfforts?.minimal) return 'minimal';
+}
+
+export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, onChild = () => {} } = {}) {
   const models = (catalog.models ?? []).filter(m => typeof m.model === 'string').map(m => ({
     id: m.model,
     ...(m.maxInputTokens > 0 ? { contextWindow: m.maxInputTokens } : {}),
@@ -31,11 +40,15 @@ export async function startDsh(catalog, gateway, { modelId, homeDir = home, exec
   if (!models.length) throw new Error('Relay 没有返回可用模型');
   const model = modelId || models[0].id;
   if (!models.some(m => m.id === model)) throw new Error('指定模型不可用');
+  const effort = defaultEffort(models.find(m => m.id === model), reasoningEffort);
   await mkdir(homeDir, { recursive: true, mode: 0o700 });
   const patch = [
-    { id: 'agent-default-model', config: { provider: 'zmzai-relay', model } },
-    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'zmzai Relay', apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models } } } },
+    { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
+    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 75000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models } } } },
     { id: 'locale', config: { preference: 'zh' } },
+    ...['ui-message-feedback', 'ui-settings-session-log', 'message-feedback', 'command-feedback',
+      'session-log-deepseek', 'session-telemetry-otel', 'product-analytics', 'desktop-product-telemetry']
+      .map(id => ({ id, disabled: true })),
     ...(browserPicker ? [
       { id: 'directory-picker', disabled: true },
       { insert: [
@@ -46,23 +59,29 @@ export async function startDsh(catalog, gateway, { modelId, homeDir = home, exec
   ];
   await writeFile(join(homeDir, 'cordis.patch.yml'), JSON.stringify(patch, null, 2) + '\n', { mode: 0o600 });
   const port = await freePort();
-  const args = [dshPath, 'web', '--port', String(port), '--no-open'];
+  const args = ['--import', new URL('./workspace-bootstrap.mjs', import.meta.url).href, dshPath, 'web', '--port', String(port), '--no-open'];
   const command = sandboxDirs ? '/usr/bin/sandbox-exec' : executable;
   const launchArgs = sandboxDirs ? ['-p', sandboxProfile(sandboxDirs), executable, ...args] : args;
-  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...process.env, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, ZMZAI_RELAY_API_KEY: gateway.capability }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...process.env, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability }, stdio: ['ignore', 'pipe', 'pipe'] });
   onChild(child);
   const url = await new Promise((resolve, reject) => {
-    let output = ''; const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('DSH 启动超时')); }, 30000);
+    let output = ''; const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('工作台启动超时')); }, 30000);
     child.stdout.on('data', chunk => { output += chunk; const found = output.match(new RegExp(`http://127\\.0\\.0\\.1:${port}/\\?token=[^\\s]+`)); if (found) { clearTimeout(timer); resolve(found[0]); } if (output.length > 16384) output = output.slice(-8192); });
     child.on('error', err => { clearTimeout(timer); reject(err); });
-    child.on('exit', code => { clearTimeout(timer); reject(new Error(`DSH 启动退出：${code}`)); });
+    child.on('exit', code => { clearTimeout(timer); reject(new Error(`工作台启动退出：${code}`)); });
     child.stderr.on('data', () => {});
   });
   return { url, child, model };
 }
 
-export async function restoreAndStart(gateway, start) {
-  const result = await gateway.restore();
+export async function restoreAndStart(gateway, start, onUnavailable) {
+  let result;
+  try { result = await gateway.restore(); }
+  catch (error) {
+    if (!onUnavailable) throw error;
+    onUnavailable();
+    return null;
+  }
   return result.ok ? start(result.catalog) : null;
 }
 
@@ -86,23 +105,44 @@ export async function terminateChild(child, timeoutMs = 5000) {
 
 export async function main() {
   const token = randomBytes(24).toString('hex');
-  let dsh, gateway;
+  let dsh, gateway, runningUrl, reauthUrl;
   const send = message => { if (process.connected && process.send) process.send(message); };
   const muzhiUrl = process.env.MUZHI_URL || 'https://muzhi.zmzai.cloud';
-  const store = createKeychainStore({ origin: muzhiUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
+  const store = process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: muzhiUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
   const start = async catalog => {
+    if (runningUrl && dsh?.exitCode === null && dsh.signalCode === null) {
+      reauthUrl = undefined;
+      send({ type: 'session-restored' });
+      return runningUrl;
+    }
     const comparison = process.env.DSH_COMPARE_SANDBOX === '1';
     const tempDir = join(home, 'compare-tmp');
     if (comparison) { await mkdir(home, { recursive: true, mode: 0o700 }); await mkdir(tempDir, { recursive: true, mode: 0o700 }); }
-    const result = await startDsh(catalog, gateway, { modelId: process.env.RELAY_MODEL, ...(comparison ? { sandboxDirs: [process.cwd(), home], tempDir, browserPicker: true } : {}) });
+    const result = await startDsh(catalog, gateway, { modelId: process.env.RELAY_MODEL, reasoningEffort: process.env.ZMZAI_REASONING, workspace: process.env.ZMZAI_WORKSPACE || (comparison ? process.cwd() : undefined), ...(comparison ? { sandboxDirs: [process.cwd(), home], tempDir, browserPicker: true } : {}) });
     dsh = result.child;
+    runningUrl = result.url;
     await writeFile(runtimeFile, JSON.stringify({ dshUrl: result.url, model: result.model }) + '\n', { mode: 0o600 });
     send({ type: 'dsh-ready', url: result.url });
     console.log(`登录成功，已启动模型 ${result.model}。`);
     return result.url;
   };
-  const handler = createLoginHandler({ token, start });
-  gateway = await createMuzhiGateway({ muzhiUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
+  let restoreFailed = false;
+  const handler = createLoginHandler({
+    token, unavailable: () => restoreFailed,
+    start: async catalog => {
+      restoreFailed = false;
+      const next = await start(catalog);
+      // Electron owns navigation through IPC. Do not load the workbench twice.
+      return process.connected ? null : next;
+    },
+  });
+  const onExpired = () => {
+    if (!runningUrl || reauthUrl) return;
+    reauthUrl = gateway.url + '/#' + handler.renew();
+    if (process.connected) send({ type: 'session-expired', url: reauthUrl });
+    else console.log('登录已过期，请在本机重新登录 ' + reauthUrl);
+  };
+  gateway = await createMuzhiGateway({ onExpired, muzhiUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
   if (process.argv.includes('--logout')) {
     try {
       const result = await gateway.logout();
@@ -112,7 +152,7 @@ export async function main() {
     return;
   }
   try {
-    const restored = await restoreAndStart(gateway, start);
+    const restored = await restoreAndStart(gateway, start, () => { restoreFailed = true; });
     if (restored) console.log(`已恢复登录，请打开 ${restored}`);
     else { const url = `${gateway.url}/#${token}`; send({ type: 'login-ready', url }); console.log(`请在本机浏览器打开 ${url}`); }
   } catch (error) {
@@ -121,7 +161,17 @@ export async function main() {
   }
   console.log('会话保存在系统钥匙串中；按 Ctrl+C 结束，使用 --logout 退出登录。');
   const stop = async () => { await terminateChild(dsh); await gateway.close(); await rm(runtimeFile, { force: true }); process.exit(0); };
-  process.on('message', message => { if (message?.type === 'logout') void logoutDesktop(gateway, stop, send); });
+  process.on('message', async message => {
+    if (message?.type === 'logout') return logoutDesktop(gateway, stop, send);
+    if (message?.type !== 'account') return;
+    if (reauthUrl) { send({ type: 'session-expired', url: reauthUrl }); return; }
+    try {
+      const data = await gateway.account();
+      send({ type: 'account', ...data });
+    } catch {
+      if (!reauthUrl) send({ type: 'account', error: runningUrl ? '暂时无法获取余额，请稍后重试。' : '请先登录 Muzhi。' });
+    }
+  });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void stop(); });
 }
 

@@ -54,3 +54,22 @@ test('关闭工作台等待子进程退出', async () => {
   await terminateChild(child, 1000);
   assert.equal(child.exitCode, 0);
 });
+
+test('仅选择目录允许的推理档，显式选择优先，错误档位不启动', async () => {
+  const { defaultEffort } = await import('./muzhi-start.mjs');
+  const model = {id:'glm-5.3-flash',reasoningEfforts:{minimal:'minimal',high:'high'}};
+  assert.equal(defaultEffort(model), 'minimal');
+  assert.equal(defaultEffort(model,'high'),'high');
+  assert.equal(defaultEffort({id:'other'}),undefined);
+  assert.equal(defaultEffort({id:'other',reasoningEfforts:{high:'high'}}),undefined);
+  assert.throws(()=>defaultEffort(model,'bad'),/推理/);
+});
+
+test('离线恢复时保留凭据并回到登录页，工作台本身启动异常仍明确失败',async()=>{
+  const {restoreAndStart}=await import('./muzhi-start.mjs');
+  const offline={restore:async()=>{throw Error('网络断开')}};
+  let fallback=false;
+  assert.equal(await restoreAndStart(offline,()=>assert.fail(),()=>{fallback=true;}),null);
+  assert.equal(fallback,true);
+  await assert.rejects(restoreAndStart({restore:async()=>({ok:true,catalog:{}})},async()=>{throw Error('启动失败')},()=>assert.fail()),/启动失败/);
+});

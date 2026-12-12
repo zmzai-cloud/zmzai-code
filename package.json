@@ -1,6 +1,6 @@
 {
   "name": "zmzai-dsh",
-  "version": "0.1.5",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -14,7 +14,10 @@
     "build:mac:dir": "electron-builder --mac --dir --arm64",
     "build:mac": "electron-builder --mac zip --arm64",
     "prebuild:mac": "swiftc -O keychain-helper.swift -o assets/keychain-helper",
-    "prebuild:mac:dir": "swiftc -O keychain-helper.swift -o assets/keychain-helper"
+    "prebuild:mac:dir": "swiftc -O keychain-helper.swift -o assets/keychain-helper",
+    "test:web": "WEB_SMOKE=1 node --test workspace.test.mjs",
+    "predesktop": "node scripts/prepare-web.cjs",
+    "prestart": "node scripts/prepare-web.cjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis-plugin-group": "1.1.0",
@@ -38,7 +41,9 @@
     "@deepseek-ai/dsh-shell": "0.2.2-rc.5",
     "@deepseek-ai/dsh-spill": "0.2.2-rc.5",
     "@deepseek-ai/dsh-util-workspace-path": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-workflow": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-workflow": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-workspace": "0.2.2-rc.5",
+    "@deepseek-ai/cordis": "4.1.0"
   },
   "devDependencies": {
     "ali-oss": "6.23.0",
@@ -73,7 +78,8 @@
       "assets/**",
       "electron/updater.cjs",
       "electron/update-contract.cjs",
-      "desktop-lifecycle.mjs"
+      "desktop-lifecycle.mjs",
+      "workspace-bootstrap.mjs"
     ],
     "mac": {
       "extendInfo": {

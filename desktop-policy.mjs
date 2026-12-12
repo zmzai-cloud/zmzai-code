@@ -8,9 +8,14 @@ export function createDesktopPolicy() {
         origins.add(url.origin); return true;
       } catch { return false; }
     },
-    allows(value) { try { return origins.has(new URL(value).origin); } catch { return false; } },
+    allows(value) {
+      try {
+        const url = new URL(value);
+        return url.protocol === 'http:' && !url.username && !url.password && origins.has(url.origin);
+      } catch { return false; }
+    },
     external(value) {
-      try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; }
+      try { const url = new URL(value); return url.protocol === 'https:' && !url.port && !url.username && !url.password; } catch { return false; }
     },
     reset() { origins.clear(); },
   };

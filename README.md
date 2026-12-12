@@ -1,42 +1,64 @@
-# ZMZAI Code（macOS 调试版）
+# ZMZAI Code
 
-ZMZAI Code 是一个基于开源组件构建的桌面 Agent 工作台，默认中文，使用 Muzhi 登录和 Relay 模型；不迁移历史会话。当前仅构建 Apple Silicon macOS 调试版。
+中文桌面编程工作台。通过 Muzhi 登录，使用现有 Relay 模型，在项目目录里读代码、改文件、查看差异和运行测试。
 
-首次安装请从 [ZMZAI Code 0.1.5 调试版](https://github.com/zmzai-cloud/zmzai-code/releases/tag/zmzai-code-v0.1.5) 下载 Apple Silicon 安装包。已安装的用户也可以在应用菜单中检查更新。GitHub Releases 中标记为 Latest 的 Lectern 属于历史产品线。
+[下载 macOS Apple Silicon 版](https://github.com/zmzai-cloud/zmzai-code/releases/tag/zmzai-code-v1.0.0) · [使用指南](https://lectern.zmzai.cloud/features.html) · [四轮项目验证](docs/evaluation-1.0.0.md) · [反馈问题](https://github.com/zmzai-cloud/zmzai-code/issues)
 
-## 运行
+**1.0.0 为 ad-hoc 调试版，尚未通过 Apple Developer ID 签名和公证。** 仅验证了 Apple Silicon Mac。macOS 可能阻止首次打开。下载前请确认来源，解压前可将 ZIP 的 SHA-256 与发布页核对。
 
-兼容旧版更新器的本地产物位于 `dist/mac-arm64/Lectern.app`，应用显示名为 ZMZAI Code；打开后使用 Muzhi 账号登录。账号密码不保存，登录会话存储在 macOS 钥匙串中。应用菜单提供退出登录、检查更新、重启并更新和回滚上一版本。工作台数据保存在 `~/Library/Application Support/zmzai-dsh`，Electron 自身数据位于 `~/Library/Application Support/zmzai-dsh-desktop`，与旧版 Lectern 分离。运行中会话过期时，需重启并重新登录。
+## 开始使用
 
-调试包使用 ad-hoc 签名，**未通过 Apple Developer ID 签名和公证**，首次打开可能被 macOS 拦截，不应当被描述为可信的正式发行版。只验证了 Apple Silicon，不支持将此包作为 Windows 版本。
+1. 解压后将应用拖入「应用程序」。为兼容已安装客户端和 Electron 子进程，磁盘文件名仍为 `Lectern.app`，应用显示为 ZMZAI Code。
+2. 登录 Muzhi。会话存放在系统钥匙串，应用不保存密码。使用「账户与用量」查看可用余额和请求数，费用以 Relay 账单为准。
+3. 打开自己的项目，或使用 `~/ZMZAI Code/default-workspace`。升级会保留旧文件和原项目的路径，不导入旧产品的历史会话。
+4. 可先发「阅读这个项目，列出入口和测试命令，先别改文件」。发送前核对模型、推理强度和访问模式。支持该档位的 GLM 5.3 与 Flash 新会话初始使用「最小」，需要时从输入框切换。
+5. 运行中登录过期会弹出登录窗口。重新登录后，核对已经完成的修改，再继续任务。关闭了登录窗口时，可从「账户与用量」重新打开。独立 Web 模式会在启动终端打印新的本机登录入口。
 
-## 开发与构建
+模型流连续 75 秒无响应时中止该次等待，可重试的错误最多自动重试一次。点击停止会取消向 Relay 发出的请求。操作已写入磁盘的修改或已启动的后台作业时，先检查差异和任务状态。测试统计取自可识别的前台 Node 测试输出，验收时建议独立复跑。
 
-构建需要 macOS、Node.js 24.9 或更新版本和 Swift 编译工具；运行打包后的应用不需要 Swift 编译器。
+## 更新和回滚
+
+默认自动检查、下载更新，退出时验证并安装。可在应用菜单关闭「自动更新」，也可以手动「检查更新」后选择「重启并更新」。安装前再次核对线上清单、文件长度和 SHA-512。断网或版本撤回时跳过安装。
+
+「回滚上一版本」会在退出后恢复上一份安装包，并暂停自动更新。若回滚到没有开关的旧版，请从发布页重新下载安装。回滚不会撤销项目改动。
+
+## 开发与验证
+
+需要 macOS、Node.js 24.9 或更新版本、Swift 编译器和 Chrome。打包后使用应用无需单独安装 Swift。
 
 ```sh
 npm ci
 npm test
+npm run test:web
+npm start
 npm run desktop
-npm run build:mac
+npm run build:mac -- --publish never
+node scripts/packaged-smoke.cjs
 ```
 
-构建使用本地 `node_modules/electron/dist` 中的 Electron 运行时，预编译钥匙串助手，并在生成 ZIP 前执行 ad-hoc 签名和严格签名验证。Web 调试入口为 `npm start`，其退出登录命令为 `npm run logout`。
+Web 和桌面开发入口会预处理已安装的客户端资源。运行 `npm ci` 可恢复依赖。应用使用独立的数据目录，开发和测试可以通过 `ZMZAI_DSH_HOME`、`ZMZAI_DESKTOP_HOME`、`ZMZAI_WORKSPACE` 指定隔离目录。设置 `ZMZAI_SESSION_EPHEMERAL=1` 可跳过钥匙串读写。不要把带本机令牌的网址复制到公开记录。
 
-macOS 的显示名由 `CFBundleDisplayName` 设置为 ZMZAI Code。`productName` 和 `CFBundleName` 使用 Lectern，供 Electron 定位 `Lectern Helper.app` 及其 Renderer 等子进程。安装和更新脚本使用 `/Applications/Lectern.app`。
-
-## 调试更新与回滚
-
-调试版只检查 `releases/lectern-dsh/`，不读取或覆盖旧版稳定更新通道。客户端下载并验证 SHA-512 和长度，应用退出后安装，并保留上一版应用；菜单可手动回滚上一版。发布脚本先上传版本文件并从公网回读校验，备份旧清单后才更新通道清单。
+真机升级测试在临时目录用指定的 ZIP 演练，重定向网络和最后的系统打开命令，避免更换本机已安装应用。
 
 ```sh
+PACKAGED_PREVIOUS_ZIP=dist/Lectern-0.1.5-arm64-mac.zip \
+PACKAGED_UPDATE_ZIP=dist/Lectern-1.0.0-arm64-mac.zip \
+PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs
+```
+
+## 发布维护
+
+通过 `LECTERN_RELEASE_CONFIG` 指定本机 OSS 配置文件，默认沿用相邻旧项目的配置。不要将凭据写入仓库。确认安装和回滚通过后，先上传并回读独立品牌下载包，再发布兼容更新清单。清单维护应串行进行。
+
+```sh
+node scripts/publish-debug.mjs download --debug
 node scripts/publish-debug.mjs publish --debug
 node scripts/publish-debug.mjs rollback <备份对象键> <当前版本> --debug
 node scripts/publish-debug.mjs withdraw <当前版本> --debug
 ```
 
-脚本默认读取旧项目中本机的 `.env.release`，也可使用 `LECTERN_RELEASE_CONFIG` 指定配置文件；不要把凭据写入仓库。首次发布没有旧清单时可撤下当前清单。清单回退或撤下只影响尚未更新的客户端；已经安装新版的用户需要使用应用菜单中的本地回滚。调试通道不具备 Developer ID 或公证保障，也不替代多平台正式发布验收。
+公开 ZIP 与旧客户端的调试更新清单分开保存。撤回版本时还需同步调整官网和 GitHub 下载入口。已安装的用户可从本机菜单回滚。旧版客户端可能仍会安装已缓存的更新。历史稳定更新通道保持独立。
 
 ## 开源说明
 
-本项目使用 DeepSeek Harness 等开源组件，相关许可和版权声明以各依赖包附带的文件为准。
+本项目使用 DeepSeek Harness 等开源组件，相关许可和版权声明以各依赖包附带的文件为准。历史实现保留在 [legacy-lectern](https://github.com/zmzai-cloud/zmzai-code/tree/legacy-lectern) 分支。

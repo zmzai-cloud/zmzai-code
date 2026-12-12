@@ -1,6 +1,6 @@
 import { app, BrowserWindow, Menu, dialog, shell } from 'electron';
 import { spawn } from 'node:child_process';
-import { dirname, join } from 'node:path';
+import { dirname, join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDesktopPolicy } from './desktop-policy.mjs';
 import { buildLecternTheme } from './lectern-theme.mjs';
@@ -10,8 +10,10 @@ import updater from './electron/updater.cjs';
 app.setName('ZMZAI Code');
 const root = dirname(fileURLToPath(import.meta.url));
 const policy = createDesktopPolicy();
-let window, backend, quitting = false, loggingOut = false, logoutResult, dshOrigin;
-app.setPath('userData', join(app.getPath('appData'), 'zmzai-dsh-desktop'));
+let window, loginWindow, backend, quitting = false, loggingOut = false, logoutResult, dshOrigin;
+const alternateHome = process.env.ZMZAI_DESKTOP_HOME;
+if (alternateHome && !isAbsolute(alternateHome)) throw Error('桌面数据目录必须是绝对路径');
+app.setPath('userData', alternateHome || join(app.getPath('appData'), 'zmzai-dsh-desktop'));
 
 async function stopBackend() {
   const child = backend;
@@ -24,11 +26,16 @@ async function stopBackend() {
     if (!child.kill('SIGTERM')) done();
   });
 }
-const shutdown = createShutdown({ stopBackend, updater, exit: () => app.exit(0) });
+const shutdown = createShutdown({ stopBackend, updater, exit: () => app.exit(0),
+  onError: () => dialog.showErrorBox('退出收尾失败', '更新或回滚未能完成。请重新启动后检查当前版本。'),
+});
 
 async function checkUpdates() {
-  const state = await updater.check();
+  const state = await updater.check({ manual: true });
   const text = state.status === 'available' ? `发现版本 ${state.version}，正在后台下载。`
+    : state.status === 'checking' ? '正在检查更新…'
+    : state.status === 'downloading' ? `正在下载版本 ${state.version}，已完成 ${Math.floor(state.percent)}%。`
+    : state.status === 'paused' ? '更新下载已暂停。'
     : state.status === 'current' ? '当前已是最新版本。'
       : state.status === 'ready' ? `版本 ${state.version} 已准备好，可重启安装。`
         : state.error || '暂时无法检查更新。';
@@ -36,13 +43,47 @@ async function checkUpdates() {
 }
 
 async function installUpdate() {
-  if (updater.getState().status === 'ready') { await updater.install(); return; }
+  if (updater.getState().status === 'ready') {
+    if (!await updater.install() && window && !window.isDestroyed()) {
+      await dialog.showMessageBox(window, { type: 'warning', message: '更新未安装', detail: '请检查网络并重新检查更新，确认下载的版本仍可用。' });
+    }
+    return;
+  }
   if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: 'info', message: '暂无可安装的更新' });
 }
 
 async function rollbackUpdate() {
-  if (updater.rollback()) return;
+  if (updater.canRollback() && window && !window.isDestroyed()) {
+    const result = await dialog.showMessageBox(window, { type: 'question', message: '回滚到上一版本并退出？',
+      detail: '请先保存工作。回滚后将暂停自动更新，避免再次安装当前版本。旧版没有自动更新开关时，可从官网获取新版本。',
+      buttons: ['取消', '回滚并退出'], defaultId: 0, cancelId: 0 });
+    if (result.response !== 1 || updater.rollback()) return;
+  }
   if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: 'info', message: '没有可回滚的上一版本' });
+}
+
+function reauthenticate(url) {
+  if (!window || window.isDestroyed() || !policy.add(url)) return;
+  if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return; }
+  const login = loginWindow = new BrowserWindow({ parent: window, modal: true, width: 460, height: 600,
+    title: '登录已过期，请重新登录', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  login.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  login.webContents.on('will-navigate', (event, value) => {
+    if (!policy.allows(value) || new URL(value).origin !== new URL(url).origin) event.preventDefault();
+  });
+  login.on('closed', () => { if (loginWindow === login) loginWindow = null; });
+  void login.loadURL(url);
+}
+
+async function showAccount(info) {
+  if (!window || window.isDestroyed()) return;
+  // Same unit conversion used by the Relay dashboard.
+  const detail = info.error || '可用余额  ¥' + (info.availableMicros * 8 / 1e6).toFixed(2)
+    + '\n本次登录已成功发起 ' + info.requests + ' 次模型请求，含自动生成标题等请求。'
+    + '\n每轮 Token 用量可在消息底部查看，实际费用以 Relay 账单为准。';
+  const result = await dialog.showMessageBox(window, { type: 'info', message: '账户与用量', detail,
+    buttons: info.error ? ['知道了'] : ['完成','查看用量明细','充值'], cancelId: 0, defaultId: 0 });
+  if (result.response > 0) await shell.openExternal('https://relay.zmzai.cloud/dashboard/' + (result.response === 1 ? 'activity' : 'billing'));
 }
 
 function startBackend() {
@@ -59,6 +100,11 @@ function startBackend() {
     if ((message?.type === 'login-ready' || message?.type === 'dsh-ready') && typeof message.url === 'string' && policy.add(message.url)) {
       if (message.type === 'dsh-ready') dshOrigin = new URL(message.url).origin;
       if (window && !window.isDestroyed()) void window.loadURL(message.url);
+    } else if (message?.type === 'account') void showAccount(message);
+    else if (message?.type === 'session-expired' && !loggingOut) reauthenticate(message.url);
+    else if (message?.type === 'session-restored') {
+      loginWindow?.close();
+      if (window && !window.isDestroyed()) void dialog.showMessageBox(window, { message: '登录已恢复', detail: '原工作台已保留，可在当前会话中重试未完成的任务。' });
     } else if (message?.type === 'logout-result') logoutResult = message.ok === true;
   });
   backend.on('error', () => { if (!quitting) dialog.showErrorBox('启动失败', '无法启动本地服务，请重试。'); });
@@ -79,6 +125,7 @@ function startBackend() {
 
 function logout() {
   if (!backend?.connected || loggingOut) return;
+  loginWindow?.close();
   loggingOut = true; logoutResult = undefined;
   backend.send({ type: 'logout' });
 }
@@ -97,21 +144,26 @@ function createWindow() {
   });
   void window.loadURL('data:text/html;charset=utf-8,%3Cmeta%20charset%3Dutf-8%3E%3Ctitle%3E%E5%90%AF%E5%8A%A8%E4%B8%AD%3C%2Ftitle%3E%3Cp%3E%E6%AD%A3%E5%9C%A8%E5%90%AF%E5%8A%A8%E5%B7%A5%E4%BD%9C%E5%8F%B0%E2%80%A6%3C%2Fp%3E');
   window.on('closed', () => { window = null; });
+  updater.setDataDir(app.getPath('userData'));
   const template = [
-    { label: 'ZMZAI Code', submenu: [{ id: 'logout', label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
-    { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
-    { label: '视图', submenu: [{ role: 'reload' }, { role: 'togglefullscreen' }] },
-    { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'close' }] },
+    { label: 'ZMZAI Code', submenu: [
+      { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
+      { id: 'account', label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
+      { id: 'logout', label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
+        if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
+      } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
+    { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] },
+    { label: '视图', submenu: [{ role: 'reload', label: '重新加载' }, { role: 'togglefullscreen', label: '切换全屏' }] },
+    { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭窗口' }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-  updater.setDataDir(app.getPath('userData'));
   updater.cleanupOnStartup();
   const installError = updater.getState().installError;
   if (installError) {
     const showInstallError = () => { if (window && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'warning', message: '上次更新未完成', detail: installError }); };
     if (window.isVisible()) showInstallError(); else window.once('show', showInstallError);
   }
-  if (updater.configure()) {
+  if (!alternateHome && updater.configure()) {
     const initial = setTimeout(() => { void updater.check(); }, 5000); initial.unref();
     const periodic = setInterval(() => { void updater.check(); }, 6 * 60 * 60 * 1000); periodic.unref();
   }

@@ -9,7 +9,8 @@ function brandWebEntry(dist) {
   let html = fs.readFileSync(entry, 'utf8');
   if (!html.includes('</head>')) throw Error('Web 入口缺少 head，无法加载品牌主题');
   if (!html.includes(stylesheet)) html = html.replace('</head>', stylesheet + '\n  </head>');
-  html = html.replace(/<title>[^<]*<\/title>/, '<title>ZMZAI Code</title>')
+  html = html.replace('<html lang="en">', '<html lang="zh-CN">')
+    .replace(/<title>[^<]*<\/title>/, '<title>ZMZAI Code</title>')
     .replace(/(<meta name="apple-mobile-web-app-title" content=")[^"]+/, '$1ZMZAI Code')
     .replace(/(<link rel="apple-touch-icon" href=")[^"]+/, '$1./zmzai-icon.png')
     .replace(/(<link rel="icon") type="image\/svg\+xml" href="\.\/favicon(?:-dark)?\.svg"/g,
@@ -22,6 +23,130 @@ function brandWebEntry(dist) {
   manifest.name = manifest.short_name = 'ZMZAI Code';
   manifest.icons = [{ src: './zmzai-icon.png', sizes: '1024x1024', type: 'image/png', purpose: 'any maskable' }];
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+}
+
+const appVersion = require('../package.json').version;
+const zhLabels = new Map(Object.entries({
+  welcomeTitle: '欢迎使用 ZMZAI Code',
+  'chat.deepDiving': '正在执行',
+  'chat.deepDivingFor': '正在执行 · {duration}',
+  'message.contextInjection': '载入上下文',
+  'message.turnProcess.worked': '本轮结束',
+  'message.turnProcess.took': '本轮结束 · ',
+  'message.turnProcess.failed': '本轮失败，请检查执行记录',
+  'message.turnProcess.subagents.one': '{count} 个子任务',
+  'message.turnProcess.subagents.other': '{count} 个子任务',
+  'message.failure.accountSignedOut': '账号已退出，本轮任务已停止。',
+  'message.failure.accountSignInRequired': '请重新登录并确认模型访问权限。',
+  'message.failure.auth': '模型认证失败，请检查登录状态或模型密钥。',
+  'message.failure.interrupted': '工作台意外关闭，本轮已中断。请先检查文件改动与后台任务，再继续执行。',
+  'message.failure.quota': '当前模型额度不足，请检查账号余额或切换模型。',
+  'message.retry.scheduled': '等待自动重试',
+  'message.retry.status': '{label}（{retry}/{maximum}） · {seconds} 秒',
+  'message.stopped': '已停止，可发送新指令继续',
+  'message.turnError': '本轮执行失败，请检查下方原因后重试',
+  'input.continue': '继续执行',
+  'placeholder.default': '补充要求，输入 @ 引用文件，输入 / 调用指令',
+  'placeholder.hero': '描述要完成的任务，输入 @ 引用文件，输入 / 调用指令',
+  'menu.effort': '推理强度',
+  'menu.aria': '模型与推理强度',
+  'trigger.ariaEffort': '选择模型，当前 {model}，推理强度 {effort}',
+  'row.inspect': '查看调用详情',
+  'stats.dialog.ttft': '平均首字响应时间（TTFT）',
+  'stats.dialog.speed': '每秒输出 Token（TPS）',
+  'message.unknownSurface': '未识别的界面事件 {type}',
+  'shortcut.complementary': '切换排队或插话发送',
+}));
+
+// These pure formatters are embedded at build time. They never receive chat
+// contents, edit model IDs, or dispatch an action on the user's behalf.
+function effortName(id, label, chinese) {
+  if (!chinese) return label;
+  const names = { off: '关闭', none: '关闭', minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };
+  const key = String(id).toLowerCase();
+  return Object.hasOwn(names, key) ? names[key] : label;
+}
+
+function commandSummary(card, state) {
+  if (!card || card.running || card.background || card.signal || !Number.isInteger(card.exitCode)
+    || !['ok', 'error'].includes(state)) return null;
+  // Only summarize a single, direct Node test invocation with a complete
+  // reporter footer. Neither an assistant's claim nor exit 0 is a test count.
+  if (/^node[ \t]+--test(?:[ \t]+[\w./*=-]+)*$/.test(card.command?.trim())
+    && typeof card.output === 'string') {
+    const footer = card.output.slice(-2048).replace(/\x1b\[[\d;]*m/g, '').trim()
+      .match(/^[#ℹ] tests (\d+)\r?\n[#ℹ] suites \d+\r?\n[#ℹ] pass (\d+)\r?\n[#ℹ] fail (\d+)\r?\n[#ℹ] cancelled (\d+)\r?\n[#ℹ] skipped (\d+)\r?\n[#ℹ] todo (\d+)\r?\n[#ℹ] duration_ms [\d.]+(?![\s\S])/m);
+    if (footer) {
+      const [total, pass, fail, cancelled, skipped, todo] = footer.slice(1).map(Number);
+      if (total === pass + fail + cancelled + skipped + todo && Number.isSafeInteger(total)
+        && (card.exitCode === 0 ? fail + cancelled === 0 : fail + cancelled > 0)) {
+        if (!total) return '未发现测试';
+        return '通过 ' + pass + '/' + total + (fail ? ' · 失败 ' + fail : '')
+          + (skipped + todo ? ' · 跳过或待办 ' + (skipped + todo) : '') + (cancelled ? ' · 取消 ' + cancelled : '');
+      }
+    }
+  }
+  // The built-in failure badge already names non-zero exit codes.
+  return state === 'ok' && card.exitCode === 0 ? '退出码 0' : null;
+}
+
+// Scope every integration point to one component of the pinned client. Fail
+// the build on upstream drift rather than silently changing unrelated code.
+function customizeWorkbench(name, source, { required = true } = {}) {
+  const tag = '/* zmzai-code:workbench */';
+  if (name === 'dsh-client-ui-settings-general') {
+    const field = /t\(`general\.currentVersion`,\{version:`[\w.+-]+`\}\)/g;
+    if (required && source.match(field)?.length !== 1) throw Error('无法确认工作台版本栏');
+    return source.replace(field, () => 't(`general.currentVersion`,{version:`' + appVersion + '`})');
+  }
+  if (source.includes(tag)) return source;
+  let output = source;
+  function edit(from, to) {
+    if (!output.includes(from) || output.indexOf(from) !== output.lastIndexOf(from)) {
+      if (required) throw Error('工作台接口发生变化，请检查 ' + name + ' 中的 ' + from.slice(0, 42));
+      return;
+    }
+    output = output.replace(from, () => to);
+  }
+  if (name === 'dsh-client-ui-model-selection') {
+    // This label is identical in en and zh in the upstream dictionary.
+    edit('const effortLabel=currentChoice', 'const isZh=t(`menu.model`)===`模型`;const localEffort=' + effortName.toString() + ';const effortLabel=currentChoice');
+    edit('reasoning.efforts.find(level=>level.id===effectiveEffort)?.name??effectiveEffort',
+      'localEffort(effectiveEffort,reasoning.efforts.find(level=>level.id===effectiveEffort)?.name??effectiveEffort,isZh)');
+    edit('label:effort.name', 'label:localEffort(effort.id,effort.name,isZh)');
+    edit('t(`effort.providerDefault`):localEffort', '(isZh?`默认`:t(`effort.providerDefault`)):localEffort');
+    edit('label:t(`effort.providerDefault`)', 'label:isZh?`默认`:t(`effort.providerDefault`)');
+  } else if (name === 'dsh-client-ui-chat') {
+    edit('"data-context-source":true,children:producer.label',
+      '"data-context-source":true,children:t(`view.chat`)===`对话`?(new Map([[`runtime-context`,`运行环境`],[`skill-catalog`,`可用技能`],[`time-context`,`当前时间`]]).get(producer.label)??producer.label):producer.label');
+    edit('const label=startTime===void 0?', 'const isZh=t(`view.chat`)===`对话`;const label=paused&&isZh?`连接中断，等待恢复`:startTime===void 0?');
+    edit('"data-chat-running":true', '"data-chat-running":true,"data-paused":paused||void 0');
+    edit('(0,react_jsx_runtime.jsx)(RunningWhaleTail,{})', '(0,react_jsx_runtime.jsx)(`span`,{"data-zmzai-mark":true,"aria-hidden":true})');
+    edit('className:ChatView_module_css_default.runningText,children:label',
+      'className:ChatView_module_css_default.runningText,children:label+(isZh&&!paused&&now-startTime>=60000?` · 可展开步骤查看进度`:``)');
+    edit('"data-turn-process":node.data.turn', '"data-turn-process":node.data.turn,"data-end-reason":reason');
+    edit('children:part.text},index))]}),canCollapse',
+      'children:part.text},index)),node.data.toolCallCount>0&&` · `+t(`message.turnProcess.toolCalls.other`,{count:node.data.toolCallCount}),node.data.subagentCount>0&&` · `+t(`message.turnProcess.subagents.other`,{count:node.data.subagentCount})]}),canCollapse');
+  } else if (name === 'dsh-client-ui-conversation') {
+    // Keep the native cancel action reachable even with an unsent draft.
+    edit('const interruptible=running&&(continuable||sending&&subagent===null)',
+      'const interruptible=running&&!primaryStops&&(continuable||subagent===null)');
+    edit('"aria-label":primaryLabel,"aria-busy":sending', '"aria-label":primaryLabel,"data-retry":primaryRetries||void 0,"aria-busy":sending');
+  } else if (name === 'dsh-client-ui-settings-account') {
+    // Muzhi owns sign-in. Preserve the upstream sign-out action if a user
+    // already has a separate provider session, and never attach diagnostics.
+    edit('children:signedIn?label:t(`more`)', 'children:signedIn?label:t(`settings`)===`设置`?`工作台`:t(`more`)');
+    edit('id:`signin`,label:t(`signIn`),icon:(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconUserOutlineMedium,{size:16})',
+      'id:`help`,label:t(`settings`)===`设置`?`使用指南`:`User guide`');
+    edit('else if(id===`contact`){setOpen(false);contactUs()}else if(id===`signin`)beginSignIn();',
+      'else if(id===`contact`||id===`help`){setOpen(false);window.open(`https://github.com/zmzai-cloud/zmzai-code`+(id===`contact`?`/issues`:`#readme`),`_blank`,`noopener,noreferrer`)}');
+  } else if (name === 'dsh-client-ui-tool') {
+    edit('const exitLabel=terminalExitLabel(terminalModel,t);',
+      'const exitLabel=terminalExitLabel(terminalModel,t);const summaryText=t(`row.running`)===`运行中`?(' + commandSummary.toString() + ')(terminal?.card,state):null;');
+    edit('children:settlementLine??normalSummary})}),exitLabel!==null',
+      'children:settlementLine??normalSummary})}),summaryText&&(0,react_jsx_runtime.jsx)(`span`,{"data-command-summary":true,children:summaryText}),exitLabel!==null');
+  }
+  return output === source ? source : output + '\n' + tag + '\n';
 }
 
 function brandedText(value) {
@@ -68,13 +193,18 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
   const packages = fs.readdirSync(scope).filter(name => name.startsWith('dsh-'));
   replacements.set('__productTitle\u0000DeepSeek Harness', 'ZMZAI Code');
   replacements.set('message\u0000The DSH process exited before this turn finished.', 'The ZMZAI Code process exited before this turn finished.');
-  for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-chat']) if (packages.includes(name)) activePackages.add(name);
+  for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account']) if (packages.includes(name)) activePackages.add(name);
   for (const name of packages) {
     const src = path.join(scope, name, 'src');
     const locales = walkFiles(src, file => /(?:locale|locales|i18n)[^/]*\.(?:ts|tsx)$/.test(path.basename(file)) || /\/locales?\/[^/]+\.(?:ts|tsx)$/.test(file));
-    for (const file of locales) stringsIn(fs.readFileSync(file, 'utf8'), file, (key, value) => {
-      let next = brandedText(value);
-      if (key === 'welcomeBody' && /DeepSeek Harness/.test(value) && /[\u3400-\u9fff]/.test(value)) next = 'ZMZAI Code 当前仍处于测试阶段，功能和插件接口会持续完善。请根据任务需要选择权限，并留意重要操作的结果。';
+    for (const file of locales) stringsIn(fs.readFileSync(file, 'utf8'), file, (key, value, node) => {
+      const dictionary = ts.findAncestor(node, ts.isVariableDeclaration)?.name;
+      const isZh = dictionary && ts.isIdentifier(dictionary) && dictionary.text === 'zh';
+      let next = isZh && zhLabels.has(key) ? zhLabels.get(key) : brandedText(value);
+      if (key === 'intro' && value === '填入各提供商的 API 密钥即可使用其模型。') next = '登录后即可使用 ZMZAI Relay 模型。也可以添加其他提供商，单独配置 API 密钥。';
+      if (key === 'menu' && value === '账号菜单') next = '工作台菜单';
+      if (key === 'contactUs' && value === '意见反馈') next = '在 GitHub 反馈';
+      if (isZh && key === 'welcomeBody' && /DeepSeek Harness/.test(value)) next = 'ZMZAI Code 当前仍处于测试阶段，功能和插件接口会持续完善。请根据任务需要选择权限，并留意重要操作的结果。';
       if (key === 'hero.headline' && value === '探索未至之境') next = '让想法落地';
       if (key === 'hero.preview' && value === '预览版') next = '测试版';
       if (key === 'hero.preview' && value === 'Preview') next = 'Beta';
@@ -106,18 +236,21 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
     for (const file of files) {
       const content = fs.readFileSync(file, 'utf8'), edits = [];
       stringsIn(content, file, (key, value, node) => {
+        if ((key === 'welcomeBody' && value.startsWith('ZMZAI Code 当前仍处于测试阶段')) || (key === 'hero.preview' && value === '测试版')) markers.add(key);
         const next = replacements.get(`${key}\u0000${value}`);
         if (next === undefined) return;
         edits.push({ start: node.getStart(), end: node.end, text: JSON.stringify(next) }); markers.add(key);
       });
-      if (!edits.length) continue;
+
       let output = content;
       for (const edit of edits.sort((a,b) => b.start-a.start)) output = output.slice(0,edit.start)+edit.text+output.slice(edit.end);
-      fs.writeFileSync(file, output); count += edits.length;
+      if (path.basename(file) === 'client.js') output = customizeWorkbench(name, output, { required: requireMarkers });
+      if (content !== output) fs.writeFileSync(file, output);
+      count += edits.length;
     }
   }
   if (requireMarkers && (!markers.has('welcomeBody') || !markers.has('hero.preview'))) throw Error('品牌文案校验失败：上游版本或打包内容发生变化');
   if (requireMarkers || packages.includes('dsh-web-frontend')) brandWebEntry(path.join(scope, 'dsh-web-frontend', 'dist'));
   return { replacements: count, markers: [...markers] };
 }
-module.exports = { brandedText, rebrandClientAssets };
+module.exports = { brandedText, rebrandClientAssets, customizeWorkbench, effortName, commandSummary };

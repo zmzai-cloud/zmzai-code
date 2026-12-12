@@ -1,39 +1,125 @@
+// 无参数仅检查隔离的桌面登录页。需要真实模型时，显式传 --live，并从 stdin 输入一行 JSON。
+const assert = require('node:assert/strict');
 const { _electron } = require('playwright');
 const { createInterface } = require('node:readline');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, realpath, rm } = require('node:fs/promises');
 const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
-const { randomBytes } = require('node:crypto');
-const { spawnSync } = require('node:child_process');
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-(async () => {
-  const input = JSON.parse(await new Promise(r => rl.once('line', r))); rl.close();
-  const dir = await mkdtemp(join(tmpdir(), 'lectern-packaged-smoke-'));
-  const namespace = 'cloud.zmzai.dsh.test.' + randomBytes(12).toString('hex');
+const { randomUUID } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+
+async function runLive(page, electronApp) {
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let input;
+  try {
+    const { value } = await rl[Symbol.asyncIterator]().next();
+    input = JSON.parse(value);
+  } finally { rl.close(); }
+  await page.locator('#email').fill(input.email);
+  await page.locator('#password').fill(input.password);
+  input = null;
+  await page.locator('#submit').click();
+  const continueButton = page.getByRole('button', { name: '继续', exact: true }).first();
+  const editor = page.locator('[data-composer-input="true"]').last();
+  await continueButton.or(editor).first().waitFor({ timeout: 60000 });
+  if (await continueButton.isVisible()) {
+    assert.doesNotMatch(await page.locator('body').innerText(), /DeepSeek Harness|\bDSH\b/i);
+    await continueButton.click();
+  }
+  await editor.waitFor({ timeout: 30000 });
+  const brand = await page.locator('[class*="_brandName"]').first().evaluate(el =>
+    [el.innerText, getComputedStyle(el, '::after').content].join(' '));
+  assert.match(brand, /ZMZAI Code/);
+  await editor.fill('计算 2+2，只回复计算结果。');
+  await editor.press('End');
+  await editor.press('Space');
+  await page.getByRole('button', { name: '发送消息' }).first().click();
+  await page.getByText('4', { exact: true }).first().waitFor({ timeout: 90000 });
+  await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('logout').click());
+  await page.locator('#email').waitFor({ timeout: 60000 });
+  console.log('已验证工作台、真实模型和菜单退出登录');
+}
+
+async function smoke() {
+  const live = process.argv.includes('--live');
+  const executablePath = resolve(process.env.PACKAGED_EXEC || 'dist/mac-arm64/Lectern.app/Contents/MacOS/Lectern');
+  const bundle = resolve(executablePath, '../../..');
+  const resources = join(bundle, 'Contents/Resources/app');
+  const read = name => readFile(join(resources, name), 'utf8');
+  // 旧包会无条件覆盖 userData 并读取钥匙串，在启动任何子进程之前拒绝。
+  assert.ok((await read('desktop.mjs')).includes('ZMZAI_DESKTOP_HOME'), '此安装包尚不支持隔离桌面数据');
+  assert.ok((await read('muzhi-start.mjs')).includes('ZMZAI_SESSION_EPHEMERAL'), '此安装包尚不支持临时登录');
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 120000 });
+  const version = JSON.parse(await read('package.json')).version;
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-desktop-')));
+  const desktop = join(home, 'desktop');
   let electronApp;
   try {
-    const executablePath = process.env.PACKAGED_EXEC || resolve('dist/mac-arm64/Lectern.app/Contents/MacOS/Lectern');
-    electronApp = await _electron.launch({ executablePath, args: [], cwd: process.cwd(), env: { ...process.env, ZMZAI_DSH_HOME: dir, ZMZAI_KEYCHAIN_NAMESPACE: namespace, RELAY_MODEL: 'glm-5.3-flash' }, timeout: 60000 });
-    const page = await electronApp.firstWindow();
-    await page.locator('#email').waitFor({ timeout: 60000 });
-    if (!(await page.getByRole('heading', { name: '用户登录' }).count())) throw Error('登录页文案错误');
-    await page.locator('#email').fill(input.email); await page.locator('#password').fill(input.password); input.password = '';
-    await page.locator('#submit').click();
-    await page.getByText('让想法落地', { exact: true }).waitFor({ timeout: 30000 }).catch(async error => { console.log('登录后状态：', (await page.locator('body').innerText()).slice(-700)); throw error; });
-    const continueButton = page.getByRole('button', { name: '继续', exact: true }); if (await continueButton.count()) { const notice = await page.locator('body').innerText(); if (/DeepSeek Harness|\bDSH\b/.test(notice)) throw Error('首次提示仍含上游产品名称'); await continueButton.first().click(); }
-    await page.waitForTimeout(1200);
-    const brand = await page.locator('[class*="_brandName"]').first().evaluate(el => getComputedStyle(el, '::after').content);
-    if (!brand.includes('ZMZAI Code')) throw Error('ZMZAI Code 样式未生效');
-    const editor = page.locator('[data-composer-input="true"]').last();
-    await editor.click(); await editor.fill('计算 2+2，只回复计算结果。'); await editor.press('End'); await editor.press('Space');
-    await page.getByRole('button', { name: '发送消息' }).first().click();
-    await page.getByText('4', { exact: true }).first().waitFor({ timeout: 90000 });
-    await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('logout').click());
-    await page.locator('#email').waitFor({ timeout: 60000 });
-    console.log('通过：中文登录、ZMZAI Code 样式、真实模型、菜单退出。');
+    await mkdir(desktop, { mode: 0o700 });
+    electronApp = await _electron.launch({
+      executablePath,
+      args: ['--use-mock-keychain', '--user-data-dir=' + desktop],
+      cwd: home, timeout: 60000,
+      env: {
+        PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, CFFIXED_USER_HOME: home,
+        TMPDIR: home, LANG: 'zh_CN.UTF-8',
+        ZMZAI_DSH_HOME: join(home, 'workspace'), ZMZAI_DESKTOP_HOME: desktop,
+        ZMZAI_SESSION_EPHEMERAL: '1', ZMZAI_KEYCHAIN_NAMESPACE: 'cloud.zmzai.test.' + randomUUID(),
+        ...(live ? { RELAY_MODEL: process.env.RELAY_MODEL || 'glm-5.3-flash' }
+          : { MUZHI_URL: 'https://127.0.0.1:1', RELAY_URL: 'https://127.0.0.1:1/api/v1' }),
+      },
+    });
+    const page = await electronApp.firstWindow({ timeout: 30000 });
+    await page.locator('#email').waitFor({ timeout: 30000 });
+    const details = await electronApp.evaluate(({ app, Menu, BrowserWindow }) => ({
+      version: app.getVersion(), packaged: app.isPackaged, profile: app.getPath('userData'),
+      ready: BrowserWindow.getAllWindows().some(win => win.isVisible() && !win.webContents.isCrashed()),
+      menu: ['account', 'check-updates', 'automatic-update', 'install-update', 'rollback'].map(id => Menu.getApplicationMenu().getMenuItemById(id)?.label),
+    }));
+    assert.deepEqual(details, { version, packaged: true, profile: desktop, ready: true, menu: ['账户与用量', '检查更新', '自动更新', '重启并更新', '回滚上一版本'] });
+    for (const expected of [false, true]) {
+      const checked = await electronApp.evaluate(({ Menu }) => {
+        const item = Menu.getApplicationMenu().getMenuItemById('automatic-update');
+        item.click();
+        return item.checked;
+      });
+      assert.equal(checked, expected);
+      assert.equal(JSON.parse(await readFile(join(desktop, 'settings.json'), 'utf8')).autoUpdate, expected);
+    }
+    assert.equal(new URL(page.url()).hostname, '127.0.0.1');
+    assert.match(await page.title(), /ZMZAI Code/);
+    const body = await page.locator('body').innerText();
+    assert.match(body, /Muzhi/);
+    assert.doesNotMatch(body, /DeepSeek Harness|\bDSH\b|Lectern/i);
+    assert.equal(await page.locator('#password[type="password"]').isVisible(), true);
+    assert.equal(await page.locator('#submit').isEnabled(), true);
+    assert.equal(await page.locator('form').evaluate(form => form.checkValidity()), false);
+    if (process.env.SMOKE_SCREENSHOT) await page.screenshot({ path: resolve(process.env.SMOKE_SCREENSHOT) });
+    console.log('已验证 ZMZAI Code ' + version + ' 的签名完整性、桌面窗口、中文登录页和更新菜单');
+    if (live) await runLive(page, electronApp);
+    else {
+      // 认证服务指向不可用的本地端口，确认失败后仍能重试，完全不使用真实账户。
+      await page.locator('#email').fill('offline@example.invalid');
+      await page.locator('#password').fill('fixture');
+      await page.locator('#submit').click();
+      await page.locator('[role="alert"]').filter({ hasText: /[\u4e00-\u9fff]/ }).waitFor({ timeout: 20000 });
+      assert.equal(await page.locator('#submit').isEnabled(), true);
+      console.log('已验证离线登录失败后的重试入口');
+    }
   } finally {
-    await electronApp?.close(); await rm(dir, { recursive: true, force: true });
-    const cleanup = spawnSync(process.execPath, ['muzhi-start.mjs', '--logout'], { cwd: process.cwd(), env: { ...process.env, ZMZAI_KEYCHAIN_NAMESPACE: namespace }, stdio: 'ignore', timeout: 30000 });
-    if (cleanup.status !== 0) { console.error('隔离测试会话的退出未确认'); process.exitCode = 1; }
+    try {
+      if (electronApp) {
+        const child = electronApp.process();
+        const timer = setTimeout(() => { if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL'); }, 15000);
+        try { await electronApp.close(); } finally { clearTimeout(timer); }
+        assert.equal(child.exitCode, 0, '应用未正常退出');
+      }
+    } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }); }
   }
-})().catch(error => { console.error(error.message); process.exitCode = 1; });
+}
+
+smoke().catch(error => {
+  // 不将 live 模式的登录信息或带令牌的 URL 写进日志。
+  console.error(process.argv.includes('--live') ? '真实任务验收未通过' : error.message);
+  process.exitCode = 1;
+});

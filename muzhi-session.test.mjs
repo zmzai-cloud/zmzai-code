@@ -56,3 +56,51 @@ test('远端登出失败仍清除本地并返回未确认', async t => {
   assert.equal((await gateway.logout()).ok, false);
   assert.equal(await store.get(), null);
 });
+
+test('请求失效仅触发一次重新登录，旧请求迟到的 401 不能清除新登录', async t => {
+  let expire = 0, generation = 0, release, arrived;
+  const received = new Promise(done => { arrived=done; });
+  const upstream = createServer(async (req,res) => {
+    if(req.url==='/api/auth/login'){res.setHeader('set-cookie','muzhi_session=live'+(++generation));res.end('{}');return;}
+    if(req.url==='/api/me/balance'){res.end('{"availableMicros":250000,"private":"discard"}');return;}
+    if(req.headers.cookie==='muzhi_session=live1'){
+      if(!release)await new Promise(resolve=>{release=resolve;arrived();});
+      res.writeHead(401).end();return;
+    }
+    res.end('ok');
+  });
+  const origin=await listen(upstream);
+  t.after(()=>new Promise(r=>{upstream.closeAllConnections();upstream.close(r);}));
+  const store=memoryStore();
+  const g=await createMuzhiGateway({muzhiUrl:origin,relayUrl:origin+'/api/v1',allowLoopbackHttp:true,sessionStore:store,onExpired:()=>{expire++;}});
+  t.after(()=>g.close());
+  const chat=()=>fetch(g.url+'/relay/chat/completions',{method:'POST',headers:{authorization:'Bearer '+g.capability},body:'{}'});
+  await g.login('user','test');
+  const first=chat();await received;
+  assert.equal((await chat()).status,401);
+  await g.login('user','test');
+  release(); await first;
+  assert.equal(expire,1);
+  assert.equal((await chat()).status,200);
+  assert.equal(await store.get(),'muzhi_session=live2');
+  assert.deepEqual(await g.account(),{availableMicros:250000,requests:1});
+});
+
+test('客户端取消未返回首包的请求时立即停止 Relay 请求',async t=>{
+  let arrive,close;
+  const started=new Promise(done=>{arrive=done;});
+  const closed=new Promise(done=>{close=done;});
+  const upstream=createServer((req,res)=>{
+    if(req.url==='/api/auth/login'){res.setHeader('set-cookie','muzhi_session=live');res.end('{}');return;}
+    res.on('close',()=>close(true));req.resume();arrive();
+  });
+  const origin=await listen(upstream);
+  t.after(()=>new Promise(r=>{upstream.closeAllConnections();upstream.close(r);}));
+  const g=await createMuzhiGateway({muzhiUrl:origin,relayUrl:origin+'/api/v1',allowLoopbackHttp:true});
+  t.after(()=>g.close());
+  await g.login('user','test');
+  const controller=new AbortController();
+  const req=fetch(g.url+'/relay/chat/completions',{method:'POST',headers:{authorization:'Bearer '+g.capability},body:'{}',signal:controller.signal});
+  await started;controller.abort();await assert.rejects(req,/abort/i);
+  assert.equal(await Promise.race([closed,new Promise(r=>setTimeout(()=>r(false),1500).unref())]),true);
+});
