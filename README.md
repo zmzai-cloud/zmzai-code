@@ -2,7 +2,7 @@
 
 中文桌面编程工作台。通过 Muzhi 登录，使用现有 Relay 模型，在项目目录里读代码、改文件、查看差异和运行测试。
 
-[下载 macOS Apple Silicon 版](https://github.com/zmzai-cloud/zmzai-code/releases/tag/zmzai-code-v1.0.0) · [使用指南](https://lectern.zmzai.cloud/features.html) · [四轮项目验证](docs/evaluation-1.0.0.md) · [反馈问题](https://github.com/zmzai-cloud/zmzai-code/issues)
+[下载 macOS Apple Silicon 版](https://github.com/zmzai-cloud/zmzai-code/releases/tag/zmzai-code-v1.0.0) · [使用指南](https://lectern.zmzai.cloud/features.html) · [四轮项目验证](docs/evaluation-1.0.0.md) · [官网维护](website/README.md) · [反馈问题](https://github.com/zmzai-cloud/zmzai-code/issues)
 
 **1.0.0 为 ad-hoc 调试版，尚未通过 Apple Developer ID 签名和公证。** 仅验证了 Apple Silicon Mac。macOS 可能阻止首次打开。下载前请确认来源，解压前可将 ZIP 的 SHA-256 与发布页核对。
 

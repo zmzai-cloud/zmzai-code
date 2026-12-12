@@ -1,0 +1,86 @@
+name: Code website
+on:
+  push:
+    branches: [main]
+    paths: ['website/**', '.github/workflows/website.yml']
+  pull_request:
+    paths: ['website/**', '.github/workflows/website.yml']
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: '回滚时填写 main 历史中的完整提交 SHA，留空部署当前版本'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: website
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.select.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 选择官网版本
+        id: select
+        working-directory: .
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          revision="${REVISION:-$GITHUB_SHA}"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$revision" HEAD
+          git cat-file -e "$revision:website/index.html"
+          git restore --source="$revision" --worktree -- website/
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: 检查页面、下载链接和部署包
+        run: |
+          ./scripts/guard-pollution.sh --check
+          node --check theme.js
+          python3 scripts/check-release.py --live
+          ./scripts/package.sh
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: website-production
+      url: https://lectern.zmzai.cloud
+    concurrency:
+      group: code-website-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.check.outputs.revision }}
+          persist-credentials: false
+      - run: ./scripts/package.sh
+      - name: 通过受限静态站点接收器发布
+        env:
+          HOST: ${{ vars.WEBSITE_HOST }}
+          DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WEBSITE_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          test -n "$HOST" && test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS" || exit 1
+          umask 077
+          dir=$(mktemp -d "$RUNNER_TEMP/website.XXXXXX")
+          trap 'rm -f "$dir/key" "$dir/known_hosts"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            -o ConnectTimeout=20 "root@$HOST" < site.tgz
+      - name: 验证线上文件、缓存和错误页
+        run: ./scripts/check-live.sh

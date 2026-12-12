@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "release_date": "2026-12-12",
+  "release_note": "更新中文工作台，调整默认工作区和任务重试提示。新增「账户与用量」及「自动更新」开关。登录过期后可在原工作台重新登录，手动回滚后会暂停自动更新。",
+  "asset_rev": "20261212b",
+  "site_url": "https://lectern.zmzai.cloud",
+  "oss_base": "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code",
+  "sha256": "cbb163da8af3a9a017e46cc7f323b9c5b5a914b3112c34715710f3d28b36af4f",
+  "size": 315773520
+}

@@ -1,0 +1,17 @@
+# 历史/预览/备份目录(不入仓)
+_archive/
+
+# 系统/编辑器
+.DS_Store
+.idea/
+.vscode/
+
+# 本地预览服务产生的缓存
+*.log
+
+# 字体源文件与临时 venv（16MB+24MB，仓里只留子集产物 fonts/）
+.ops/fonts/
+.ops/venv/
+.ops/charset.txt
+scripts/guard.log
+site.tgz

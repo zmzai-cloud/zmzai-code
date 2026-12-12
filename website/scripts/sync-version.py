@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""将 pages/ 与 release.json 渲染到站点根目录。--check 只检查差异。"""
+import argparse
+import hashlib
+import json
+import sys
+import plistlib
+import zipfile
+from html import escape
+from pathlib import Path
+from string import Template
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGES = ROOT / 'pages'
+REPO = 'https://github.com/zmzai-cloud/zmzai-code'
+META = {
+    'index': ('Mac 上的 AI 编程工作台', '用中文描述需求，让 ZMZAI Code 在你的本地项目中查找实现、修改代码、运行测试。查看交互示例和工作台实拍，下载 Apple Silicon 版。'),
+    'why': ('功能介绍', '在 ZMZAI Code 工作台里阅读代码、修改文件并独立验证结果，了解数据如何在本机和模型服务间流转。'),
+    'features': ('快速上手', '下载安装 ZMZAI Code，登录 Muzhi 账号，选择模型和工作区，检查文件变更、测试结果，更新或回滚应用。'),
+    'roadmap': ('常见问题', '排查 ZMZAI Code 安装、登录、模型、工作区访问、任务超时和版本回滚问题。'),
+    'changelog': ('更新日志', '查看 ZMZAI Code 的当前版本、变更说明及历史发布记录。'),
+    'download': ('下载与安装', '下载 ZMZAI Code macOS Apple Silicon 调试版 ZIP，核对文件大小和 SHA-256，了解签名状态和安装步骤。'),
+    '404': ('页面未找到', '返回 ZMZAI Code 首页或查看安装指南。'),
+}
+ICON = '''<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>'''
+
+
+def read(name):
+    return (PAGES / name).read_text(encoding='utf-8').strip()
+
+
+def history():
+    for line in read('archive.txt').splitlines():
+        version, note = line.split(' ', 1)
+        anchor = version.replace('.', '-')
+        path = 'tree' if version == '0.10.0' else 'releases/tag'
+        yield (f'      <a id="v{anchor}" href="{REPO}/{path}/v{version}">'
+               f'<code>v{version}</code>{escape(note)}<span>↗</span></a>')
+
+
+def render():
+    rel = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))
+    version, site = rel['version'], rel['site_url']
+    filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
+    download = f'{rel["oss_base"]}/v{version}/{filename}'
+    layout = Template(read('layout.html'))
+    shared = dict(**rel, repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
+                  filename=filename, download=download, download_icon=ICON,
+                  bytes=f'{rel["size"]:,}', mb=f'{rel["size"] / 1e6:.1f}', history='\n'.join(history()))
+    shared['release_note'] = escape(rel['release_note'])
+    shared['artifact'] = Template(read('artifact.html')).substitute(**shared)
+    links = []
+    for key, (heading, desc) in META.items():
+        home = key == 'index'
+        title = 'ZMZAI Code · ' + heading if home else heading + ' · ZMZAI Code'
+        url = site + ('/' if home else f'/{key}.html')
+        if key == '404':
+            canonical = '<meta name="robots" content="noindex">'
+        else:
+            canonical = f'<link rel="canonical" href="{url}">'
+            links.append(f'  <url><loc>{url}</loc><lastmod>{rel["release_date"]}</lastmod></url>')
+        nav = []
+        for item, (label, _) in META.items():
+            if item in ('404', 'index', 'download'):
+                continue
+            active = ' aria-current="page"' if key == item else ''
+            nav.append(f'      <a href="/{item}.html"{active}>{label}</a>')
+        schema = ''
+        if home:
+            schema = '<script type="application/ld+json">\n' + json.dumps({
+                '@context': 'https://schema.org', '@type': 'SoftwareApplication',
+                'name': 'ZMZAI Code', 'applicationCategory': 'DeveloperApplication',
+                'operatingSystem': 'macOS (Apple Silicon)', 'url': url, 'description': desc,
+                'softwareVersion': version, 'datePublished': rel['release_date'],
+                'downloadUrl': download, 'sameAs': [REPO],
+            }, indent=2, ensure_ascii=False) + '\n</script>'
+        yield f'{key}.html', layout.substitute(
+            **shared, page=key, title=title, description=desc, url=url, schema=schema, canonical=canonical,
+            nav='\n'.join(nav), active_home=' aria-current="page"' if home else '',
+            active_download=' aria-current="page"' if key == 'download' else '',
+            body=Template(read(f'{key}.html')).substitute(**shared)) + '\n'
+    yield 'sitemap.xml', '\n'.join(['<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', *links, '</urlset>', ''])
+    yield 'robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {site}/sitemap.xml\n'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--artifact', type=Path, help='从对应的发布 ZIP 写入校验值及大小')
+    args = parser.parse_args()
+    check = args.check
+    if args.artifact:
+        if check:
+            parser.error('--check 不能与 --artifact 同时使用')
+        data = ROOT / 'release.json'
+        rel = json.loads(data.read_text(encoding='utf-8'))
+        version = rel['version']
+        if args.artifact.name not in (f'ZMZAI-Code-{version}-macOS-arm64.zip',
+                                      f'Lectern-{version}-arm64-mac.zip'):
+            parser.error('包名与 release.json 中的当前版本不一致')
+        try:
+            with zipfile.ZipFile(args.artifact) as package:
+                info = plistlib.loads(package.read('Lectern.app/Contents/Info.plist'))
+        except (OSError, KeyError, zipfile.BadZipFile, plistlib.InvalidFileException):
+            parser.error('安装包不完整或缺少应用信息')
+        if info.get('CFBundleShortVersionString') != version or info.get('CFBundleDisplayName') != 'ZMZAI Code':
+            parser.error('应用版本或显示名与发布说明不一致')
+        with args.artifact.open('rb') as stream:
+            sha256 = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                sha256.update(chunk)
+            rel.update(sha256=sha256.hexdigest(), size=stream.tell())
+        data.write_text(json.dumps(rel, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    changed = False
+    for filename, result in render():
+        target = ROOT / filename
+        if target.exists() and target.read_text(encoding='utf-8') == result:
+            continue
+        changed = True
+        print('需要更新' if check else '更新', filename)
+        if not check:
+            target.write_text(result, encoding='utf-8')
+    return int(check and changed)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

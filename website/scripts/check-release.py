@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""校验生成内容、站内链接与下载包。--live 额外核对线上包长度和 GitHub 发布页。"""
+import argparse
+import json
+import re
+import struct
+import subprocess
+import sys
+from datetime import date
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGES = ['index.html', 'features.html', 'roadmap.html', 'why.html', 'changelog.html', 'download.html', '404.html']
+REPO = 'https://github.com/zmzai-cloud/zmzai-code'
+errors = []
+
+
+class Links(HTMLParser):
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.ids = set()
+        self.urls = []
+        self.refs = []
+        self.feed((ROOT / page).read_text(encoding='utf-8'))
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if 'id' in attrs:
+            if attrs['id'] in self.ids:
+                errors.append(f'{self.page} 重复 id {attrs["id"]}')
+            self.ids.add(attrs['id'])
+        for key in ('href', 'src'):
+            if key in attrs:
+                self.urls.append(attrs[key])
+        for key in ('aria-controls', 'data-copy'):
+            if key in attrs:
+                self.refs.append(attrs[key])
+
+
+def require(valid, message):
+    if not valid:
+        errors.append(message)
+
+
+def live(url, size=None):
+    result = subprocess.run(
+        ['curl', '-fsSI', '--retry', '2', '--max-time', '25', '--proto', '=https', '-w', '%{http_code}', url],
+        capture_output=True, text=True)
+    if result.returncode or not result.stdout.endswith('200'):
+        errors.append(f'线上链接不可用 {url} {result.stdout[-3:]} {result.stderr.strip()}')
+        return
+    if size is not None:
+        require(re.search(rf'^content-length:\s*{size}\s*$', result.stdout, re.I | re.M),
+                f'线上包长度与 release.json 不匹配 {url}')
+    print('200', url)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--live', action='store_true')
+    args = parser.parse_args()
+    subprocess.run([sys.executable, str(ROOT / 'scripts/sync-version.py'), '--check'], check=True)
+    rel = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))
+    version = rel['version']
+    require(re.fullmatch(r'\d+\.\d+\.\d+', version), '版本号格式不正确')
+    require(date.fromisoformat(rel['release_date']), '发布日期格式不正确')
+    require(re.fullmatch(r'[a-f0-9]{64}', rel['sha256']), '缺少有效的 SHA-256')
+    require(type(rel['size']) is int and 0 < rel['size'] <= 2**31, '缺少有效的 ZIP 文件长度')
+    require(rel['oss_base'] == 'https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code',
+            '下载路径未对齐新品牌')
+    filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
+    download = f'{rel["oss_base"]}/v{version}/{filename}'
+    tag = f'{REPO}/releases/tag/zmzai-code-v{version}'
+    pages = {name: Links(name) for name in PAGES}
+    for name, page in pages.items():
+        text = (ROOT / name).read_text(encoding='utf-8')
+        for must in ('ZMZAI Code', '调试版', 'name="description"', 'og:image', 'apple-touch-icon',
+                     f'/theme.css?v={rel["asset_rev"]}', f'/theme.js?v={rel["asset_rev"]}',
+                     'name="robots" content="noindex"' if name == '404.html' else 'rel="canonical"',
+                     '没有内容' if name == '404.html' else 'aria-current="page"'):
+            require(must in text, f'{name} 缺少 {must}')
+        for unwanted in ('data-page-node-id', 'zmzai-lectern', 'lectern-dsh', 'deepseek', '.exe', '.dmg'):
+            require(unwanted not in text.lower(), f'{name} 仍有旧内容 {unwanted}')
+        for ref in page.refs:
+            require(ref in page.ids, f'{name} 引用不存在的控件 {ref}')
+        for value in page.urls:
+            target = urlsplit(value)
+            if target.scheme or target.netloc:
+                require(value in {download, 'https://zmzai.cloud', REPO, REPO + '/issues'}
+                        or value.startswith((rel['site_url']+'/', REPO + '/releases/tag/', REPO + '/tree/')),
+                        f'{name} 未登记的站外链接 {value}')
+                continue
+            require(value.startswith(('/', '#')), f'{name} 站内链接须从根路径开始 {value}')
+            path = target.path.removeprefix('/') or ('index.html' if target.path else name)
+            require((ROOT / path).is_file(), f'{name} 缺失本地资源 {value}')
+            if target.fragment:
+                require(path in pages and target.fragment in pages[path].ids, f'{name} 锚点不存在 {value}')
+    home = pages['index.html']
+    require(home.urls.count(download) == 2, '首屏与下载区应各有一个可用 ZIP 直链')
+    require(pages['download.html'].urls.count(download) == 1, '下载页 ZIP 直链缺失')
+    require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
+    require('checksum' in home.ids and 'download' in home.ids, '缺少校验值或下载入口')
+    guide = (ROOT / 'features.html').read_text(encoding='utf-8')
+    for must in (filename, '回滚上一版本', 'Muzhi', 'Relay', '重启并更新', 'Apple Developer ID'):
+        require(must in guide, f'使用文档缺少 {must}')
+    for asset in re.findall(r'url\(/(fonts/[^)]+)\)', (ROOT / 'theme.css').read_text(encoding='utf-8')):
+        require((ROOT / asset).is_file(), f'缺失字体 {asset}')
+    og = (ROOT / 'og-image.png').read_bytes()
+    require(struct.unpack('>II', og[16:24]) == (1200, 630), '分享图尺寸应为 1200 × 630')
+    if args.live and not errors:
+        live(download, rel['size'])
+        live(tag)
+    for error in errors:
+        print('✗', error, file=sys.stderr)
+    print(f'ZMZAI Code v{version} · {len(pages)} 页 · {len(errors)} 个问题')
+    return int(bool(errors))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

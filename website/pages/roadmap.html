@@ -1,0 +1,47 @@
+<div class="wrap inner prose" id="roadmap">
+  <h1>常见问题</h1>
+  <p class="lead">从安装、模型用量到任务中断，了解遇到问题时如何继续。</p>
+  <div class="faq" id="faq">
+    <details>
+      <summary>能在 Intel Mac 或 Windows 电脑上安装吗？</summary>
+      <p>当前下载只适用于 Apple Silicon Mac。旧版安装包与当前产品的功能和更新通道不同。</p>
+    </details>
+    <details>
+      <summary>macOS 拦截了首次打开，怎么办？</summary>
+      <p>当前调试包只有 ad-hoc 签名，尚未经 Apple Developer ID 签名和公证。先核对<a href="/download.html">官网来源和校验值</a>。如果设备要求已公证应用，请等待符合要求的版本。</p>
+    </details>
+    <details>
+      <summary>登录后为什么没有可用模型？</summary>
+      <p>确认网络正常，通过「账户与用量」检查余额，并确认账号有可用的 Relay 模型。登录过期时按提示重新登录。如果仍然为空，请记录时间和页面提示，反馈时遮住账号信息。</p>
+    </details>
+    <details>
+      <summary>如何查看模型费用和剩余额度？</summary>
+      <p>每轮回复下方可以看到 Token 用量。在「ZMZAI Code」菜单中选择「账户与用量」查看余额和明细，实际费用以 Relay 账单为准。</p>
+    </details>
+    <details>
+      <summary>本地项目的代码会发给模型吗？</summary>
+      <p>会。模型请求可能包含任务所需的代码片段和工具输出。打开工作区前请确认项目允许使用外部模型。详情见<a href="/why.html#local-first">项目文件与模型请求</a>。</p>
+    </details>
+    <details>
+      <summary>工作区读取超时，或任务一直停在等待中？</summary>
+      <p>先查看是否有待确认的权限请求。核实项目目录可以正常访问、文件已下载到本机，并检查网络。停止当前任务后检查已写入的文件，再从出错的步骤重试。可使用单个文件的只读任务缩小问题范围。</p>
+    </details>
+    <details>
+      <summary>停止或回滚后，项目文件会恢复吗？</summary>
+      <p>停止任务会保留已完成的文件写入。应用菜单里的回滚只适用于应用版本。开始修改前先保留 Git 提交或项目备份。</p>
+    </details>
+    <details>
+      <summary>如何手动更新，或退回上一个版本？</summary>
+      <p>在应用菜单里选择「检查更新」，下载完成后点「重启并更新」。本机有上一版备份时，可使用「回滚上一版本」。参见<a href="/features.html#update">更新和回滚说明</a>。</p>
+    </details>
+    <details>
+      <summary>旧版会话会出现在新工作台里吗？</summary>
+      <p>历史会话不自动迁移。建议自行保留需要的旧数据和项目备份。</p>
+    </details>
+  </div>
+  <section>
+    <h2>反馈问题</h2>
+    <p>在 GitHub 提交问题时，附上应用版本、macOS 版本、复现步骤、预期与实际结果。请移除日志和截图里的密钥、账号、私有路径及项目内容。</p>
+    <a class="link" href="${repo}/issues">前往 GitHub Issues <span>↗</span></a>
+  </section>
+</div>
