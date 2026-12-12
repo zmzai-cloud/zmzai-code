@@ -13,8 +13,8 @@
     "desktop": "electron .",
     "build:mac:dir": "electron-builder --mac --dir --arm64",
     "build:mac": "electron-builder --mac zip --arm64",
-    "prebuild:mac": "swiftc -O keychain-helper.swift -o assets/keychain-helper",
-    "prebuild:mac:dir": "swiftc -O keychain-helper.swift -o assets/keychain-helper",
+    "prebuild:mac": "node node_modules/electron/install.js && swiftc -O keychain-helper.swift -o assets/keychain-helper",
+    "prebuild:mac:dir": "node node_modules/electron/install.js && swiftc -O keychain-helper.swift -o assets/keychain-helper",
     "test:web": "WEB_SMOKE=1 node --test workspace.test.mjs",
     "predesktop": "node scripts/prepare-web.cjs",
     "prestart": "node scripts/prepare-web.cjs"
