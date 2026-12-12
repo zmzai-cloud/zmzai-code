@@ -18,7 +18,7 @@ test('浏览器登录只接受本地来源和一次性令牌，返回启动入�
   const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, onHttp: handler });
   t.after(() => gateway.close());
   const loginPage = await (await fetch(gateway.url)).text();
-  assert.match(loginPage, /Lectern/);
+  assert.match(loginPage, /ZMZAI Code/);
   assert.match(loginPage, /用户登录/);
   const options = { method: 'POST', headers: { 'content-type': 'application/json', origin: gateway.url, 'x-login-token': 'test-token' }, body: JSON.stringify({ email: 'a@example.test', password: 'secret' }) };
   assert.equal((await fetch(`${gateway.url}/login`, { ...options, headers: { ...options.headers, origin: 'http://evil.test' } })).status, 403);

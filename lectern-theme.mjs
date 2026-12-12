@@ -26,10 +26,14 @@ body[data-ds-dark-theme] {
 [class*="_brandMark"]::before { content: ""; display: block; width: 23px; height: 23px; background: center / contain no-repeat url("data:image/png;base64,${logo}"); }
 body[data-ds-dark-theme] [class*="_brandMark"]::before { filter: invert(1); }
 [class*="_brandName"] > * { display: none !important; }
-[class*="_brandName"]::after { content: "Lectern"; font-size: 17px; font-weight: 680; letter-spacing: -.035em; }
+[class*="_brandName"]::after { content: "ZMZAI Code"; font-size: 17px; font-weight: 680; letter-spacing: -.035em; }
 [class*="_fishHitbox"] > * { display: none !important; }
 [class*="_fishHitbox"]::before { content: ""; display: block; width: 32px; height: 32px; background: center / contain no-repeat url("data:image/png;base64,${logo}"); }
 body[data-ds-dark-theme] [class*="_fishHitbox"]::before { filter: invert(1); }
 [class*="_newSession"] { border-radius: 5px; }
+/* Internal npm identifiers are implementation details; leave the plugin itself usable. */
+[data-plugin-detail^="@deepseek-ai/"] [data-plugin-name],
+[data-plugin-detail^="@deepseek-ai/"] [data-plugin-source],
+[data-market-detail^="@deepseek-ai/"] [class*="_meta"] { display: none !important; }
 `;
 }

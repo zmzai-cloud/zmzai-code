@@ -1,6 +1,6 @@
 {
   "name": "zmzai-dsh",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "engines": {
@@ -44,7 +44,8 @@
     "ali-oss": "6.23.0",
     "electron": "44.0.0",
     "electron-builder": "26.0.12",
-    "playwright": "1.58.2"
+    "playwright": "1.58.2",
+    "typescript": "5.9.3"
   },
   "main": "desktop.mjs",
   "build": {
@@ -75,6 +76,10 @@
       "desktop-lifecycle.mjs"
     ],
     "mac": {
+      "extendInfo": {
+        "CFBundleDisplayName": "ZMZAI Code",
+        "CFBundleName": "ZMZAI Code"
+      },
       "category": "public.app-category.developer-tools",
       "target": [
         {

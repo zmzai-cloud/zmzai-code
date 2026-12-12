@@ -19,18 +19,18 @@ const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
     if (!(await page.getByRole('heading', { name: '用户登录' }).count())) throw Error('登录页文案错误');
     await page.locator('#email').fill(input.email); await page.locator('#password').fill(input.password); input.password = '';
     await page.locator('#submit').click();
-    await page.getByText('探索未至之境', { exact: true }).waitFor({ timeout: 30000 }).catch(async error => { console.log('登录后状态：', (await page.locator('body').innerText()).slice(-700)); throw error; });
-    const continueButton = page.getByRole('button', { name: '继续', exact: true }); if (await continueButton.count()) await continueButton.first().click();
+    await page.getByText('让想法落地', { exact: true }).waitFor({ timeout: 30000 }).catch(async error => { console.log('登录后状态：', (await page.locator('body').innerText()).slice(-700)); throw error; });
+    const continueButton = page.getByRole('button', { name: '继续', exact: true }); if (await continueButton.count()) { const notice = await page.locator('body').innerText(); if (/DeepSeek Harness|\bDSH\b/.test(notice)) throw Error('首次提示仍含上游产品名称'); await continueButton.first().click(); }
     await page.waitForTimeout(1200);
     const brand = await page.locator('[class*="_brandName"]').first().evaluate(el => getComputedStyle(el, '::after').content);
-    if (!brand.includes('Lectern')) throw Error('Lectern 样式未生效');
+    if (!brand.includes('ZMZAI Code')) throw Error('ZMZAI Code 样式未生效');
     const editor = page.locator('[data-composer-input="true"]').last();
     await editor.click(); await editor.fill('计算 2+2，只回复计算结果。'); await editor.press('End'); await editor.press('Space');
     await page.getByRole('button', { name: '发送消息' }).first().click();
     await page.getByText('4', { exact: true }).first().waitFor({ timeout: 90000 });
     await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('logout').click());
     await page.locator('#email').waitFor({ timeout: 60000 });
-    console.log('通过：中文登录、Lectern 样式、真实模型、菜单退出。');
+    console.log('通过：中文登录、ZMZAI Code 样式、真实模型、菜单退出。');
   } finally {
     await electronApp?.close(); await rm(dir, { recursive: true, force: true });
     const cleanup = spawnSync(process.execPath, ['muzhi-start.mjs', '--logout'], { cwd: process.cwd(), env: { ...process.env, ZMZAI_KEYCHAIN_NAMESPACE: namespace }, stdio: 'ignore', timeout: 30000 });

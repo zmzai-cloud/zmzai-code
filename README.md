@@ -1,10 +1,10 @@
-# Lectern（DSH 调试版）
+# ZMZAI Code（macOS 调试版）
 
-基于 DeepSeek Harness 的 Lectern 桌面工作台，默认中文，使用 Muzhi 登录和 Relay 模型；不迁移历史会话。当前仅构建 Apple Silicon macOS 调试版。
+ZMZAI Code 是一个基于开源组件构建的桌面 Agent 工作台，默认中文，使用 Muzhi 登录和 Relay 模型；不迁移历史会话。当前仅构建 Apple Silicon macOS 调试版。
 
 ## 运行
 
-本地产物位于 `dist/mac-arm64/Lectern.app`；打开后使用 Muzhi 账号登录。账号密码不保存，登录会话存储在 macOS 钥匙串中。应用菜单提供退出登录、检查更新、重启并更新和回滚上一版本。工作台数据保存在 `~/Library/Application Support/zmzai-dsh`，Electron 自身数据位于 `~/Library/Application Support/zmzai-dsh-desktop`，与旧版 Lectern 分离。运行中会话过期时，需重启并重新登录。
+兼容旧版更新器的本地产物位于 `dist/mac-arm64/Lectern.app`，应用显示名为 ZMZAI Code；打开后使用 Muzhi 账号登录。账号密码不保存，登录会话存储在 macOS 钥匙串中。应用菜单提供退出登录、检查更新、重启并更新和回滚上一版本。工作台数据保存在 `~/Library/Application Support/zmzai-dsh`，Electron 自身数据位于 `~/Library/Application Support/zmzai-dsh-desktop`，与旧版 Lectern 分离。运行中会话过期时，需重启并重新登录。
 
 调试包使用 ad-hoc 签名，**未通过 Apple Developer ID 签名和公证**，首次打开可能被 macOS 拦截，不应当被描述为可信的正式发行版。只验证了 Apple Silicon，不支持将此包作为 Windows 版本。
 
@@ -32,3 +32,7 @@ node scripts/publish-debug.mjs withdraw <当前版本> --debug
 ```
 
 脚本默认读取旧项目中本机的 `.env.release`，也可使用 `LECTERN_RELEASE_CONFIG` 指定配置文件；不要把凭据写入仓库。首次发布没有旧清单时可撤下当前清单。清单回退或撤下只影响尚未更新的客户端；已经安装新版的用户需要使用应用菜单中的本地回滚。调试通道不具备 Developer ID 或公证保障，也不替代多平台正式发布验收。
+
+## 开源说明
+
+本项目使用 DeepSeek Harness 等开源组件，相关许可和版权声明以各依赖包附带的文件为准。

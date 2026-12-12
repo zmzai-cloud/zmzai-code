@@ -7,6 +7,7 @@ import { buildLecternTheme } from './lectern-theme.mjs';
 import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
 
+app.setName('ZMZAI Code');
 const root = dirname(fileURLToPath(import.meta.url));
 const policy = createDesktopPolicy();
 let window, backend, quitting = false, loggingOut = false, logoutResult, dshOrigin;
@@ -84,7 +85,7 @@ function logout() {
 
 function createWindow() {
   window = new BrowserWindow({ width: 1320, height: 880, minWidth: 820, minHeight: 600, show: false,
-    title: 'Lectern', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+    title: 'ZMZAI Code', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
   window.once('ready-to-show', () => window.show());
   window.webContents.on('will-navigate', (event, url) => { if (!policy.allows(url)) event.preventDefault(); });
   window.webContents.on('dom-ready', () => {
@@ -97,7 +98,7 @@ function createWindow() {
   void window.loadURL('data:text/html;charset=utf-8,%3Cmeta%20charset%3Dutf-8%3E%3Ctitle%3E%E5%90%AF%E5%8A%A8%E4%B8%AD%3C%2Ftitle%3E%3Cp%3E%E6%AD%A3%E5%9C%A8%E5%90%AF%E5%8A%A8%E5%B7%A5%E4%BD%9C%E5%8F%B0%E2%80%A6%3C%2Fp%3E');
   window.on('closed', () => { window = null; });
   const template = [
-    { label: 'Lectern', submenu: [{ id: 'logout', label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
+    { label: 'ZMZAI Code', submenu: [{ id: 'logout', label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
     { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     { label: '视图', submenu: [{ role: 'reload' }, { role: 'togglefullscreen' }] },
     { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'close' }] },

@@ -3,3 +3,8 @@ dist/
 .DS_Store
 
 assets/keychain-helper
+.env
+.env.*
+*.pem
+*.p12
+*.pfx

@@ -19,3 +19,19 @@ export async function installLocal({ source, target, isRunning, verify, copy = (
   }
   return {backup, target};
 }
+
+export async function updateLocal({ source, target, isRunning, verify, copy, rename = fsRename }) {
+  if (await isRunning()) throw Error('Lectern 正在运行');
+  const backup = `${target}.old`;
+  const retained = await exists(backup) ? `${backup}.retained-${randomBytes(8).toString('hex')}` : null;
+  if (retained) await rename(backup, retained);
+  try {
+    const result = await installLocal({ source, target, isRunning, verify, ...(copy ? { copy } : {}), rename });
+    return { ...result, retained };
+  } catch (error) {
+    if (retained && !await exists(backup)) {
+      try { await rename(retained, backup); } catch { throw Error(`更新失败且原回滚点未恢复，备份位于 ${retained}`); }
+    }
+    throw error;
+  }
+}
