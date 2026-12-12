@@ -23,6 +23,8 @@ npm run build:mac
 
 构建使用本地 `node_modules/electron/dist` 中的 Electron 运行时，预编译钥匙串助手，并在生成 ZIP 前执行 ad-hoc 签名和严格签名验证。Web 调试入口为 `npm start`，其退出登录命令为 `npm run logout`。
 
+macOS 的显示名由 `CFBundleDisplayName` 设置为 ZMZAI Code。`productName` 和 `CFBundleName` 使用 Lectern，供 Electron 定位 `Lectern Helper.app` 及其 Renderer 等子进程。安装和更新脚本使用 `/Applications/Lectern.app`。
+
 ## 调试更新与回滚
 
 调试版只检查 `releases/lectern-dsh/`，不读取或覆盖旧版稳定更新通道。客户端下载并验证 SHA-512 和长度，应用退出后安装，并保留上一版应用；菜单可手动回滚上一版。发布脚本先上传版本文件并从公网回读校验，备份旧清单后才更新通道清单。
