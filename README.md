@@ -2,6 +2,8 @@
 
 ZMZAI Code 是一个基于开源组件构建的桌面 Agent 工作台，默认中文，使用 Muzhi 登录和 Relay 模型；不迁移历史会话。当前仅构建 Apple Silicon macOS 调试版。
 
+> GitHub Releases 中的历史 Lectern 安装包属于旧产品版本；当前 ZMZAI Code 仅通过下文的独立调试更新通道提供，请勿将旧版 Latest 当作 ZMZAI Code 安装包。
+
 ## 运行
 
 兼容旧版更新器的本地产物位于 `dist/mac-arm64/Lectern.app`，应用显示名为 ZMZAI Code；打开后使用 Muzhi 账号登录。账号密码不保存，登录会话存储在 macOS 钥匙串中。应用菜单提供退出登录、检查更新、重启并更新和回滚上一版本。工作台数据保存在 `~/Library/Application Support/zmzai-dsh`，Electron 自身数据位于 `~/Library/Application Support/zmzai-dsh-desktop`，与旧版 Lectern 分离。运行中会话过期时，需重启并重新登录。
