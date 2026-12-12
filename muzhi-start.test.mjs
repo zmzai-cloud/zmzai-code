@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startDsh } from './muzhi-start.mjs';
+
+test('DSH 启动配置映射模型并只传入临时令牌', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'muzhi-start-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const childFile = join(dir, 'fake-dsh.cjs');
+  await writeFile(childFile, `const fs=require('fs'); const i=process.argv.indexOf('--port'); fs.writeFileSync(${JSON.stringify(join(dir, 'env.json'))}, JSON.stringify({ key: process.env.ZMZAI_RELAY_API_KEY, home: process.env.DSH_HOME })); console.log('dsh web: http://127.0.0.1:'+process.argv[i+1]+'/?token=fake'); setInterval(()=>{},1000);`);
+  const result = await startDsh({ models: [{ model: 'demo', maxInputTokens: 1000, maxOutputTokens: 500, allowedReasoningEfforts: ['low', 'high'] }] }, { url: 'http://127.0.0.1:1234', capability: 'temporary-capability' }, { homeDir: join(dir, 'home'), dshPath: childFile });
+  t.after(() => result.child.kill('SIGTERM'));
+  const patch = await readFile(join(dir, 'home/cordis.patch.yml'), 'utf8');
+  const config = JSON.parse(patch);
+  assert.equal(config[0].config.model, 'demo');
+  assert.equal(config[1].config.providers['zmzai-relay'].models[0].contextWindow, 1000);
+  assert.equal(config.find(entry => entry.id === 'locale').config.preference, 'zh');
+  assert.equal(patch.includes('temporary-capability'), false);
+  assert.equal((JSON.parse(await readFile(join(dir, 'env.json'), 'utf8'))).key, 'temporary-capability');
+  assert.match(result.url, /^http:\/\/127\.0\.0\.1:\d+\/\?token=fake$/);
+});
+
+test('启动时先验证已保存会话，再启动工作台', async () => {
+  const { restoreAndStart } = await import('./muzhi-start.mjs');
+  let started = false;
+  const result = await restoreAndStart({ restore: async () => ({ ok: true, catalog: { models: [{ model: 'demo' }] } }) }, async catalog => { started = true; assert.equal(catalog.models[0].model, 'demo'); return 'http://localhost/'; });
+  assert.equal(started, true);
+  assert.equal(result, 'http://localhost/');
+  assert.equal(await restoreAndStart({ restore: async () => ({ ok: false }) }, () => { throw Error('不能启动'); }), null);
+});
+
+test('默认数据目录独立于源码，允许显式指定原验证目录', async () => {
+  const { resolveDshHome } = await import('./muzhi-start.mjs');
+  assert.equal(resolveDshHome({ platform: 'darwin', homeDir: '/Users/example', env: {} }), '/Users/example/Library/Application Support/zmzai-dsh');
+  assert.equal(resolveDshHome({ platform: 'linux', homeDir: '/home/example', env: { XDG_DATA_HOME: '/data' } }), '/data/zmzai-dsh');
+  assert.equal(resolveDshHome({ platform: 'darwin', homeDir: '/Users/example', env: { ZMZAI_DSH_HOME: '/tmp/existing' } }), '/tmp/existing');
+});
+
+test('桌面退出完成后通知窗口并停止服务，远端失败不得伪报成功', async () => {
+  const { logoutDesktop } = await import('./muzhi-start.mjs');
+  const messages = []; let stopped = 0;
+  await logoutDesktop({ logout: async () => ({ ok: false }) }, () => { stopped++; }, message => messages.push(message));
+  assert.deepEqual(messages, [{ type: 'logout-result', ok: false }]);
+  assert.equal(stopped, 1);
+});
+
+test('关闭工作台等待子进程退出', async () => {
+  const { terminateChild } = await import('./muzhi-start.mjs');
+  const { EventEmitter } = await import('node:events');
+  const child = new EventEmitter(); child.exitCode = null; child.signalCode = null;
+  child.kill = () => { setTimeout(() => { child.exitCode = 0; child.emit('exit', 0); }, 10); return true; };
+  await terminateChild(child, 1000);
+  assert.equal(child.exitCode, 0);
+});

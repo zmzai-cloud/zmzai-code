@@ -1,0 +1,33 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createMuzhiGateway } from './muzhi-gateway.mjs';
+import { createLoginHandler } from './muzhi-web.mjs';
+
+test('浏览器登录只接受本地来源和一次性令牌，返回启动入口而不暴露会话', async t => {
+  const upstream = createServer((req, res) => {
+    if (req.url === '/api/auth/login') { res.setHeader('set-cookie', 'muzhi_session=private-cookie; Path=/; HttpOnly'); res.end('{}'); return; }
+    if (req.url === '/api/v1/models') { res.setHeader('content-type', 'application/json'); res.end('{"models":[{"model":"demo"}]}'); return; }
+    res.writeHead(404).end();
+  });
+  await new Promise(r => upstream.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => { upstream.closeAllConnections(); upstream.close(r); }));
+  const origin = `http://127.0.0.1:${upstream.address().port}`;
+  let started = 0;
+  const handler = createLoginHandler({ token: 'test-token', start: async catalog => { started++; assert.equal(catalog.models[0].model, 'demo'); return 'http://127.0.0.1:9999/?token=example'; } });
+  const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, onHttp: handler });
+  t.after(() => gateway.close());
+  const loginPage = await (await fetch(gateway.url)).text();
+  assert.match(loginPage, /Lectern/);
+  assert.match(loginPage, /用户登录/);
+  const options = { method: 'POST', headers: { 'content-type': 'application/json', origin: gateway.url, 'x-login-token': 'test-token' }, body: JSON.stringify({ email: 'a@example.test', password: 'secret' }) };
+  assert.equal((await fetch(`${gateway.url}/login`, { ...options, headers: { ...options.headers, origin: 'http://evil.test' } })).status, 403);
+  assert.equal((await fetch(`${gateway.url}/login`, { ...options, headers: { ...options.headers, 'x-login-token': 'wrong' } })).status, 403);
+  const response = await fetch(`${gateway.url}/login`, options);
+  assert.equal(response.status, 200);
+  const result = await response.text();
+  assert.equal(JSON.parse(result).nextUrl, 'http://127.0.0.1:9999/?token=example');
+  assert.equal(result.includes('private-cookie'), false);
+  assert.equal(response.headers.get('set-cookie'), null);
+  assert.equal(started, 1);
+});
