@@ -17,3 +17,26 @@ test('处理嵌套语言文件、指南段落和窗口标题，保留用户消�
  const root=await mkdtemp(join(tmpdir(),'lectern-brand-nested-'));t.after(()=>rm(root,{recursive:true,force:true}));const scope=join(root,'node_modules','@deepseek-ai');const p=join(scope,'dsh-fixture');await mkdir(join(p,'src','client','locales'),{recursive:true});await mkdir(join(p,'lib'),{recursive:true});await writeFile(join(p,'src','client','locales','onboarding.ts'),"export const zh={onboardingBrand:'DeepSeek Harness', guide:['关于 DSH 的指南','保持原样'].join(' ')};");await writeFile(join(p,'lib','client.js'),"const zh={onboardingBrand:`DeepSeek Harness`,guide:[`关于 DSH 的指南`,`保持原样`].join(' ')};const userText=`关于 DSH 的指南`;");const layout=join(scope,'dsh-client-ui-layout','lib');await mkdir(layout,{recursive:true});await writeFile(join(layout,'client.js'),'const productTitle=`DeepSeek Harness`;');
  rebrandClientAssets(root,{requireMarkers:false});const output=await readFile(join(p,'lib','client.js'),'utf8');assert.match(output,/onboardingBrand:"ZMZAI Code"/);assert.match(output,/关于 ZMZAI Code 的指南/);assert.match(output,/const userText=`关于 DSH 的指南`/);assert.match(await readFile(join(layout,'client.js'),'utf8'),/productTitle="ZMZAI Code"/);
 });
+
+test('普通浏览器的打包入口加载共享品牌主题和图标', async t => {
+  const { cp } = await import('node:fs/promises');
+  const { buildLecternTheme } = await import('./lectern-theme.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'zmzai-web-brand-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const relative = join('node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist');
+  const dist = join(root, relative);
+  await mkdir(dist, { recursive: true });
+  for (const name of ['index.html', 'manifest.webmanifest']) {
+    await cp(new URL('./' + relative + '/' + name, import.meta.url), join(dist, name));
+  }
+  rebrandClientAssets(root, { requireMarkers: false });
+  const html = await readFile(join(dist, 'index.html'), 'utf8');
+  assert.match(html, /<title>ZMZAI Code<\/title>/);
+  assert.match(html, /rel="stylesheet" href="\.\/zmzai-theme\.css"/);
+  assert.equal(await readFile(join(dist, 'zmzai-theme.css'), 'utf8'), buildLecternTheme());
+  assert.match(html, /rel="icon" type="image\/png" href="\.\/zmzai-icon\.png"/);
+  assert.deepEqual(await readFile(join(dist, 'zmzai-icon.png')), await readFile(new URL('./assets/icon-mac.png', import.meta.url)));
+  const manifest = JSON.parse(await readFile(join(dist, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(manifest.name, 'ZMZAI Code');
+  assert.ok(manifest.icons.some(icon => icon.src === './zmzai-icon.png' && icon.sizes === '1024x1024'));
+});

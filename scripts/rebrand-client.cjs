@@ -1,6 +1,28 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { buildLecternTheme } = require('../lectern-theme.mjs');
+
+function brandWebEntry(dist) {
+  const entry = path.join(dist, 'index.html');
+  const stylesheet = '<link rel="stylesheet" href="./zmzai-theme.css">';
+  let html = fs.readFileSync(entry, 'utf8');
+  if (!html.includes('</head>')) throw Error('Web 入口缺少 head，无法加载品牌主题');
+  if (!html.includes(stylesheet)) html = html.replace('</head>', stylesheet + '\n  </head>');
+  html = html.replace(/<title>[^<]*<\/title>/, '<title>ZMZAI Code</title>')
+    .replace(/(<meta name="apple-mobile-web-app-title" content=")[^"]+/, '$1ZMZAI Code')
+    .replace(/(<link rel="apple-touch-icon" href=")[^"]+/, '$1./zmzai-icon.png')
+    .replace(/(<link rel="icon") type="image\/svg\+xml" href="\.\/favicon(?:-dark)?\.svg"/g,
+      '$1 type="image/png" href="./zmzai-icon.png"');
+  fs.writeFileSync(entry, html);
+  fs.writeFileSync(path.join(dist, 'zmzai-theme.css'), buildLecternTheme());
+  fs.copyFileSync(path.join(__dirname, '../assets/icon-mac.png'), path.join(dist, 'zmzai-icon.png'));
+  const manifestFile = path.join(dist, 'manifest.webmanifest');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  manifest.name = manifest.short_name = 'ZMZAI Code';
+  manifest.icons = [{ src: './zmzai-icon.png', sizes: '1024x1024', type: 'image/png', purpose: 'any maskable' }];
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+}
 
 function brandedText(value) {
   if (/^@deepseek-ai\//i.test(value)) return value;
@@ -95,6 +117,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
     }
   }
   if (requireMarkers && (!markers.has('welcomeBody') || !markers.has('hero.preview'))) throw Error('品牌文案校验失败：上游版本或打包内容发生变化');
+  if (requireMarkers || packages.includes('dsh-web-frontend')) brandWebEntry(path.join(scope, 'dsh-web-frontend', 'dist'));
   return { replacements: count, markers: [...markers] };
 }
 module.exports = { brandedText, rebrandClientAssets };
