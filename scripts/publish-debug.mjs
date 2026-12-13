@@ -4,13 +4,13 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { publishDownload, publishDebug, rollbackDebug, withdrawDebug } from '../debug-release.mjs';
 
-// Explicitly isolated from the existing public Lectern stable channel.
-const prefix = 'releases/lectern-dsh/';
+// 新版更新清单与历史通道独立。
+const prefix = 'releases/zmzai-code/';
 const command = process.argv[2];
 if (!['download', 'publish', 'rollback', 'withdraw'].includes(command) || !process.argv.includes('--debug')) {
   console.error('用法：download --debug；publish --debug；rollback <快照对象键> <当前版本> --debug；withdraw <当前版本> --debug'); process.exit(2);
 }
-const configFile = process.env.LECTERN_RELEASE_CONFIG || resolve('../zmzai-lectern/.env.release');
+const configFile = process.env.ZMZAI_RELEASE_CONFIG || process.env.LECTERN_RELEASE_CONFIG || resolve('../zmzai-lectern/.env.release');
 const config = {};
 for (const line of (await readFile(configFile, 'utf8')).split('\n')) {
   const match = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/);
@@ -21,7 +21,7 @@ const require = createRequire(import.meta.url);
 const OSS = require('ali-oss');
 const client = new OSS({ region: config.OSS_REGION, bucket: config.OSS_BUCKET, endpoint: config.OSS_ENDPOINT || undefined, accessKeyId: config.OSS_ACCESS_KEY_ID, accessKeySecret: config.OSS_ACCESS_KEY_SECRET, stsToken: config.OSS_SESSION_TOKEN || undefined, secure: true, timeout: 600000 });
 const publicBase = 'https://zmzai.oss-cn-beijing.aliyuncs.com/';
-const assertKey = key => { if ((!key.startsWith(prefix) && !/^releases\/zmzai-code\/v(\d+\.\d+\.\d+)\/ZMZAI-Code-\1-macOS-arm64\.zip$/.test(key)) || key.includes('..')) throw Error('拒绝写入调试通道外的对象'); };
+const assertKey = key => { if (!key.startsWith(prefix) || key.includes('..')) throw Error('拒绝写入调试通道外的对象'); };
 const headers = key => ({ 'x-oss-object-acl': 'public-read', 'Content-Type': key.endsWith('.json') ? 'application/json' : 'application/octet-stream', 'Cache-Control': key.endsWith('latest-desktop.json') ? 'no-cache' : 'public, max-age=31536000, immutable' });
 const absent = error => error.code === 'NoSuchKey' || error.status === 404;
 const storage = {
@@ -41,12 +41,12 @@ async function verify({ key, size, sha512 }) {
 try {
   if (command === 'download') {
     const { version } = JSON.parse(await readFile('package.json', 'utf8'));
-    const artifactPath = resolve(`dist/Lectern-${version}-arm64-mac.zip`);
+    const artifactPath = resolve(`dist/ZMZAI-Code-${version}-macOS-arm64.zip`);
     const key = await publishDownload({ version, artifactPath, storage, verify });
     console.log('公开下载已核验 ' + publicBase + key);
   } else if (command === 'publish') {
     const pkg = JSON.parse(await readFile('package.json', 'utf8'));
-    const artifactPath = resolve(`dist/Lectern-${pkg.version}-arm64-mac.zip`);
+    const artifactPath = resolve(`dist/ZMZAI-Code-${pkg.version}-macOS-arm64.zip`);
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
     const result = await publishDebug({ version: pkg.version, artifactPath, storage, verify, stamp });
     console.log(`调试版 ${result.manifest.version} 已发布并回读校验；旧清单：${result.backupKey || '无'}。`);

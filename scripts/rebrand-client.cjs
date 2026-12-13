@@ -1,14 +1,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
-const { buildLecternTheme } = require('../lectern-theme.mjs');
+const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 
 function brandWebEntry(dist) {
   const entry = path.join(dist, 'index.html');
   const stylesheet = '<link rel="stylesheet" href="./zmzai-theme.css">';
+  const starters = '<script defer src="./zmzai-starters.js"></script>';
   let html = fs.readFileSync(entry, 'utf8');
   if (!html.includes('</head>')) throw Error('Web 入口缺少 head，无法加载品牌主题');
   if (!html.includes(stylesheet)) html = html.replace('</head>', stylesheet + '\n  </head>');
+  if (!html.includes(starters)) html = html.replace('</head>', starters + '\n  </head>');
+  fs.copyFileSync(path.join(__dirname, 'task-starters.js'), path.join(dist, 'zmzai-starters.js'));
   html = html.replace('<html lang="en">', '<html lang="zh-CN">')
     .replace(/<title>[^<]*<\/title>/, '<title>ZMZAI Code</title>')
     .replace(/(<meta name="apple-mobile-web-app-title" content=")[^"]+/, '$1ZMZAI Code')
@@ -16,7 +19,7 @@ function brandWebEntry(dist) {
     .replace(/(<link rel="icon") type="image\/svg\+xml" href="\.\/favicon(?:-dark)?\.svg"/g,
       '$1 type="image/png" href="./zmzai-icon.png"');
   fs.writeFileSync(entry, html);
-  fs.writeFileSync(path.join(dist, 'zmzai-theme.css'), buildLecternTheme());
+  fs.writeFileSync(path.join(dist, 'zmzai-theme.css'), buildZMZAITheme());
   fs.copyFileSync(path.join(__dirname, '../assets/icon-mac.png'), path.join(dist, 'zmzai-icon.png'));
   const manifestFile = path.join(dist, 'manifest.webmanifest');
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
@@ -191,6 +194,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
   const replacements = new Map();
   const activePackages = new Set();
   const packages = fs.readdirSync(scope).filter(name => name.startsWith('dsh-'));
+  replacements.set('hero.headline\u0000让想法落地', '今天改点什么？');
   replacements.set('__productTitle\u0000DeepSeek Harness', 'ZMZAI Code');
   replacements.set('message\u0000The DSH process exited before this turn finished.', 'The ZMZAI Code process exited before this turn finished.');
   for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account']) if (packages.includes(name)) activePackages.add(name);
@@ -205,7 +209,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
       if (key === 'menu' && value === '账号菜单') next = '工作台菜单';
       if (key === 'contactUs' && value === '意见反馈') next = '在 GitHub 反馈';
       if (isZh && key === 'welcomeBody' && /DeepSeek Harness/.test(value)) next = 'ZMZAI Code 当前仍处于测试阶段，功能和插件接口会持续完善。请根据任务需要选择权限，并留意重要操作的结果。';
-      if (key === 'hero.headline' && value === '探索未至之境') next = '让想法落地';
+      if (key === 'hero.headline' && ['探索未至之境', '让想法落地'].includes(value)) next = '今天改点什么？';
       if (key === 'hero.preview' && value === '预览版') next = '测试版';
       if (key === 'hero.preview' && value === 'Preview') next = 'Beta';
       if (next !== value) { replacements.set(`${key}\u0000${value}`, next); activePackages.add(name); }

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { _electron } = require('playwright');
 const { createInterface } = require('node:readline');
 const { mkdtemp, mkdir, readFile, realpath, rm } = require('node:fs/promises');
-const { join, resolve } = require('node:path');
+const { basename, join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
@@ -42,8 +42,20 @@ async function runLive(page, electronApp) {
 
 async function smoke() {
   const live = process.argv.includes('--live');
-  const executablePath = resolve(process.env.PACKAGED_EXEC || 'dist/mac-arm64/Lectern.app/Contents/MacOS/Lectern');
+  const executablePath = resolve(process.env.PACKAGED_EXEC || 'dist/mac-arm64/ZMZAI Code.app/Contents/MacOS/ZMZAI Code');
   const bundle = resolve(executablePath, '../../..');
+  assert.equal(basename(bundle), 'ZMZAI Code.app');
+  const metadata = (app, key) => execFileSync('/usr/bin/plutil',
+    ['-extract', key, 'raw', join(app, 'Contents/Info.plist')], { encoding:'utf8' }).trim();
+  for (const key of ['CFBundleExecutable', 'CFBundleName', 'CFBundleDisplayName']) {
+    assert.equal(metadata(bundle, key), 'ZMZAI Code');
+  }
+  for (const suffix of ['', ' (GPU)', ' (Plugin)', ' (Renderer)']) {
+    const name = 'ZMZAI Code Helper' + suffix;
+    const app = join(bundle, 'Contents/Frameworks', name + '.app');
+    assert.equal(metadata(app, 'CFBundleExecutable'), name);
+    assert.equal(metadata(app, 'CFBundleDisplayName'), name);
+  }
   const resources = join(bundle, 'Contents/Resources/app');
   const read = name => readFile(join(resources, name), 'utf8');
   // 旧包会无条件覆盖 userData 并读取钥匙串，在启动任何子进程之前拒绝。

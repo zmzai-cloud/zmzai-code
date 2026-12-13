@@ -1,9 +1,9 @@
 import { test } from 'node:test'; import assert from 'node:assert/strict'; import { createRequire } from 'node:module';
 const { signDebugApp } = createRequire(import.meta.url)('./scripts/debug-sign.cjs');
-test('macOS 主包使用 Lectern 定位子进程并显示 ZMZAI Code 品牌', () => {
+test('macOS 主包和子进程统一使用 ZMZAI Code', () => {
   const { build } = createRequire(import.meta.url)('./package.json');
   const bundleName = build.mac.extendInfo?.CFBundleName ?? build.productName;
-  assert.equal(build.productName, 'Lectern', '升级包和安装脚本依赖 Lectern.app');
+  assert.equal(build.productName, 'ZMZAI Code');
   assert.equal(bundleName, build.productName, 'Electron 按 CFBundleName 查找同名前缀的 Helper.app');
   assert.equal(build.mac.extendInfo?.CFBundleDisplayName, 'ZMZAI Code');
 });

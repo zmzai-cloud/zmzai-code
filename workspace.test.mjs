@@ -14,7 +14,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
   const homeDir = join(base, 'app'), workspace = join(base,'projects','default-workspace');
   const file = join(homeDir,'storages','workspace.json');
   const read = async () => JSON.parse(await readFile(file,'utf8'));
-  async function run() {
+  async function run(checkStarters = false) {
     const page = await browser.newPage();
     const app = await startDsh({models:[{model:'example'}]}, {url:'http://127.0.0.1:1',capability:'test'}, {homeDir, workspace});
     try {
@@ -23,6 +23,20 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
       await Promise.race([next.waitFor(),page.locator('[data-composer-input]').last().waitFor()]);
       if(await next.isVisible()) await next.click();
       await page.locator('[data-composer-input]').last().waitFor();
+      if (checkStarters) {
+        const editor = page.locator('[data-composer-input]').last();
+        const buttons = page.locator('[data-zmzai-starters] button');
+        const drafts = ['请只读检查当前项目', '请审查当前未提交的改动', '请确定本项目适用的测试命令'];
+        for (const [i,expected] of drafts.entries()) {
+          await buttons.nth(i).click({timeout:5000});
+          await editor.filter({hasText:expected}).waitFor({timeout:3000});
+          assert.equal(await buttons.first().isVisible(),false);
+          assert.equal(await page.locator('[data-chat-turn]').count(),0);
+          await editor.press('ControlOrMeta+a');
+          await editor.press('Backspace');
+          await buttons.first().waitFor({timeout:3000});
+        }
+      }
       for (let i=0;i<50;i++) {
         if ((await read().catch(()=>null))?.global?.defaultWorkspaceId) break;
         await page.waitForTimeout(100);
@@ -30,7 +44,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
     } finally { await page.close(); await terminateChild(app.child); }
     return read();
   }
-  const first=await run();
+  const first=await run(true);
   const id=first.global.defaultWorkspaceId, old=first.tables.workspaces[id];
   assert.equal(old.path,workspace);
   const custom=join(base,'custom'); await mkdir(custom);

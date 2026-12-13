@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 // The workbench loads this stylesheet from both Electron and the Web bundle.
 // Prefer stable data attributes to generated CSS module names. Limit substring
 // selectors to their component so plugin dialogs and Markdown stay intact.
-export function buildLecternTheme() {
+export function buildZMZAITheme() {
   const logo = readFileSync(new URL('./assets/zmzai-logo.png', import.meta.url)).toString('base64');
   return `
 body {
@@ -16,7 +16,10 @@ body {
 }
 body:not([data-ds-dark-theme]) {
   --zm-paper: #fff;
-  --zm-secondary: #f8f8f9;
+  --zm-secondary: #f4f6fa;
+  --zm-action: #3156c8;
+  --zm-tint: #e6edff;
+  --zm-on-action: #fff;
   --zm-selected: #e8e9ec;
   --zm-rule: #dedfe3;
   --zm-ink: #212328;
@@ -29,8 +32,11 @@ body:not([data-ds-dark-theme]) {
   --dsw-alias-border-l1: #ebebed;
 }
 body[data-ds-dark-theme] {
-  --zm-paper: #171719;
-  --zm-secondary: #202023;
+  --zm-paper: #14171e;
+  --zm-secondary: #1d2028;
+  --zm-action: #a2bcff;
+  --zm-tint: #263455;
+  --zm-on-action: #18223d;
   --zm-selected: #34353a;
   --zm-rule: #414249;
   --zm-ink: #f3f3f5;
@@ -83,28 +89,28 @@ body button[class$="_newSession"]:has([class*="_newSessionLabel "]) [class*="_ne
 [data-sidebar-workspace-header] { color: var(--zm-caption); }
 [data-sidebar-list-area] [role="treeitem"] { border-radius: 5px; }
 [data-sidebar-list-area] [role="treeitem"][aria-selected="true"] {
-  background: var(--zm-selected); box-shadow: inset 2px 0 0 var(--zm-ink); font-weight: 550;
+  background: var(--zm-tint); color: var(--zm-action); box-shadow: inset 2px 0 0 var(--zm-action); font-weight: 550;
 }
 [data-sidebar-list-area] [data-row-key^="workspace:"] [class$="_title"] { font-weight: 550; }
 [data-sidebar-scrollport], [data-conversation-region] { --dsw-alias-state-business-primary: var(--zm-ink); }
 
 /* A compact composer with an always legible, distinct action for each state. */
 body [data-composer-card] {
-  background: var(--zm-paper); border-radius: 10px;
+  background: var(--zm-paper); border-radius: 15px;
   box-shadow: 0 0 0 1px var(--zm-rule), var(--zm-shadow);
   transition: box-shadow 130ms ease-out;
 }
 body [data-composer-card]:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zm-ink) 50%, var(--zm-rule)), var(--zm-shadow);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zm-action) 65%, var(--zm-rule)), 0 0 0 4px color-mix(in srgb,var(--zm-action) 8%,transparent), 0 12px 32px #192d600c;
 }
 body [data-composer-placeholder] { color: var(--zm-caption); }
 [data-composer-card] [data-slot="conversation.input.model"] button { color: var(--zm-ink); }
 [data-composer-card] [class*="_triggerEffort"] { padding-inline-start: 4px; color: var(--zm-muted); }
 [data-composer-card] button[class$="_primary"] {
-  color: var(--zm-paper); background: var(--zm-ink); border-radius: 7px;
+  color: var(--zm-on-action); background: var(--zm-action); border-radius: 10px;
 }
 [data-composer-card] button[class$="_primary"]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--zm-ink) 84%, var(--zm-paper));
+  background: color-mix(in srgb, var(--zm-action) 84%, var(--zm-ink));
 }
 [data-composer-card] button[aria-label="停止生成"] { background: var(--zm-danger); }
 [data-composer-card] button[data-retry] { background: var(--zm-live); }
@@ -115,6 +121,33 @@ body [data-composer-placeholder] { color: var(--zm-caption); }
   [data-composer-card] button[aria-label="停止生成"]::after { content: "停止"; font-size: 13px; }
   [data-composer-card] button[data-retry]::after { content: attr(aria-label); font-size: 13px; }
 }
+
+/* New conversation: align drafts with the composer rather than the sidebar. */
+[data-composer-seat] [class*="_composerHero"] { width: min(100%, 760px); }
+[data-composer-seat] [class*="_headline"] { font-size: 29px; letter-spacing: -.035em; }
+[data-composer-seat] [class*="_previewBadge"] { letter-spacing: 0; }
+[data-composer-seat] [class*="_heroWorkspaceRow"] { margin-bottom: 4px; }
+[data-zmzai-starters] {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px;
+  padding: 14px 18px 5px; width: 100%; box-sizing: border-box;
+}
+[data-zmzai-starters] button {
+  display: grid; grid-template-columns: auto 1fr; text-align: left; align-items: center; gap: 7px 11px;
+  border: 1px solid transparent; background: var(--zm-secondary); color: var(--zm-ink);
+  padding: 16px; border-radius: 12px; cursor: pointer; min-width: 0;
+}
+[data-zmzai-starters] small { color: var(--zm-action); font: 12px var(--zm-code); }
+[data-zmzai-starters] strong { font-size: 14px; font-weight: 600; }
+[data-zmzai-starters] span { grid-column: 2; color: var(--zm-muted); font-size: 12px; line-height: 1.55; }
+[data-zmzai-starters] button:is(:hover,:focus-visible) { background: var(--zm-tint); border-color: var(--zm-action); }
+[class*="_composerHero"]:has([data-composer-input] [data-lexical-text], [data-composer-input] [contenteditable=false], [data-composer-input][contenteditable=false]) [data-zmzai-starters] { visibility:hidden; }
+@media(max-width:900px) {
+  [data-zmzai-starters] { gap: 6px; }
+  [data-zmzai-starters] button { display: block; text-align: center; padding: 10px 2px; }
+  [data-zmzai-starters] :is(small,span) { display:none; }
+  [data-zmzai-starters] strong { font-size: 12px; }
+}
+@media(max-height:540px) { [data-zmzai-starters] { display:none; } }
 
 /* Leave all native controls intact, including partial output and errors. */
 [data-message-bubble] { background: var(--zm-secondary); color: var(--zm-ink); border-radius: 9px; }
@@ -146,8 +179,8 @@ body [data-composer-placeholder] { color: var(--zm-caption); }
 [data-changed-files] button [class*="_path"] { color: var(--zm-muted); }
 [data-changed-files] [class*="_added"] { color: var(--zm-live); }
 [data-changed-files] [class*="_deleted"] { color: var(--zm-danger); }
-[data-diff-line="add"] { background: color-mix(in srgb, var(--zm-live) 10%, transparent); }
-[data-diff-line="del"] { background: color-mix(in srgb, var(--zm-danger) 10%, transparent); }
+[data-diff-line="add"] { background: color-mix(in srgb, var(--zm-live) 13%, transparent); }
+[data-diff-line="del"] { background: color-mix(in srgb, var(--zm-danger) 13%, transparent); }
 
 /* Hide internal package identifiers, keeping plugin actions and notices. */
 [data-plugin-detail^="@deepseek-ai/"] [data-plugin-name],

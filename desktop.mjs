@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { dirname, join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDesktopPolicy } from './desktop-policy.mjs';
-import { buildLecternTheme } from './lectern-theme.mjs';
+import { buildZMZAITheme } from './zmzai-theme.mjs';
 import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
 
@@ -136,7 +136,7 @@ function createWindow() {
   window.once('ready-to-show', () => window.show());
   window.webContents.on('will-navigate', (event, url) => { if (!policy.allows(url)) event.preventDefault(); });
   window.webContents.on('dom-ready', () => {
-    try { if (dshOrigin && new URL(window.webContents.getURL()).origin === dshOrigin) void window.webContents.insertCSS(buildLecternTheme(), { cssOrigin: 'user' }); } catch { /* loading or a closed window */ }
+    try { if (dshOrigin && new URL(window.webContents.getURL()).origin === dshOrigin) void window.webContents.insertCSS(buildZMZAITheme(), { cssOrigin: 'user' }); } catch { /* loading or a closed window */ }
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (policy.external(url)) void shell.openExternal(url);

@@ -1,7 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';import {createRequire} from 'node:module';
 const {rebrandClientAssets}=createRequire(import.meta.url)('./scripts/rebrand-client.cjs');
 test('首页标语使用 ZMZAI Code 文案，不修改用户消息',async t=>{
- const root=await mkdtemp(join(tmpdir(),'lectern-headline-'));t.after(()=>rm(root,{recursive:true,force:true}));const p=join(root,'node_modules','@deepseek-ai','dsh-client-ui-conversation');await mkdir(join(p,'src','client'),{recursive:true});await mkdir(join(p,'lib'),{recursive:true});await writeFile(join(p,'src','client','locales.ts'),"export const zh={'hero.headline':'探索未至之境'};");await writeFile(join(p,'lib','client.js'),"const zh={'hero.headline':`探索未至之境`};const userText=`探索未至之境`;");rebrandClientAssets(root,{requireMarkers:false});const out=await readFile(join(p,'lib','client.js'),'utf8');assert.match(out,/'hero.headline':"让想法落地"/);assert.match(out,/const userText=`探索未至之境`/);
+ const root=await mkdtemp(join(tmpdir(),'lectern-headline-'));t.after(()=>rm(root,{recursive:true,force:true}));const p=join(root,'node_modules','@deepseek-ai','dsh-client-ui-conversation');await mkdir(join(p,'src','client'),{recursive:true});await mkdir(join(p,'lib'),{recursive:true});await writeFile(join(p,'src','client','locales.ts'),"export const zh={'hero.headline':'探索未至之境'};");await writeFile(join(p,'lib','client.js'),"const zh={'hero.headline':`探索未至之境`};const userText=`探索未至之境`;");rebrandClientAssets(root,{requireMarkers:false});const out=await readFile(join(p,'lib','client.js'),'utf8');assert.match(out,/'hero.headline':"今天改点什么？"/);assert.match(out,/const userText=`探索未至之境`/);
 });
 test('只重写产品内置翻译，不改代码标识、模型名或用户内容',async t=>{
  const root=await mkdtemp(join(tmpdir(),'lectern-brand-'));t.after(()=>rm(root,{recursive:true,force:true}));const p=join(root,'node_modules','@deepseek-ai','dsh-example');await mkdir(join(p,'src','client'),{recursive:true});await mkdir(join(p,'lib'),{recursive:true});
@@ -20,7 +20,7 @@ test('处理嵌套语言文件、指南段落和窗口标题，保留用户消�
 
 test('普通浏览器的打包入口加载共享品牌主题和图标', async t => {
   const { cp } = await import('node:fs/promises');
-  const { buildLecternTheme } = await import('./lectern-theme.mjs');
+  const { buildZMZAITheme } = await import('./zmzai-theme.mjs');
   const root = await mkdtemp(join(tmpdir(), 'zmzai-web-brand-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const relative = join('node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist');
@@ -30,10 +30,13 @@ test('普通浏览器的打包入口加载共享品牌主题和图标', async t 
     await cp(new URL('./' + relative + '/' + name, import.meta.url), join(dist, name));
   }
   rebrandClientAssets(root, { requireMarkers: false });
+  rebrandClientAssets(root, { requireMarkers: false });
   const html = await readFile(join(dist, 'index.html'), 'utf8');
+  assert.equal(html.split('zmzai-starters.js').length, 2);
+  assert.deepEqual(await readFile(join(dist, 'zmzai-starters.js')), await readFile(new URL('./scripts/task-starters.js', import.meta.url)));
   assert.match(html, /<title>ZMZAI Code<\/title>/);
   assert.match(html, /rel="stylesheet" href="\.\/zmzai-theme\.css"/);
-  assert.equal(await readFile(join(dist, 'zmzai-theme.css'), 'utf8'), buildLecternTheme());
+  assert.equal(await readFile(join(dist, 'zmzai-theme.css'), 'utf8'), buildZMZAITheme());
   assert.match(html, /rel="icon" type="image\/png" href="\.\/zmzai-icon\.png"/);
   assert.deepEqual(await readFile(join(dist, 'zmzai-icon.png')), await readFile(new URL('./assets/icon-mac.png', import.meta.url)));
   const manifest = JSON.parse(await readFile(join(dist, 'manifest.webmanifest'), 'utf8'));

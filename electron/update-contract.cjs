@@ -66,8 +66,8 @@ function selectRelease(manifest, current, platform, arch) {
   const latest = versionParts(manifest.version), installed = versionParts(current);
   const first = latest.findIndex((n, i) => n !== installed[i]);
   if (first === -1 || latest[first] < installed[first]) return null;
-  const name = platform === "darwin" && arch === "arm64" ? `Lectern-${manifest.version}-arm64-mac.zip`
-    : platform === "win32" && arch === "x64" ? `Lectern-Setup-${manifest.version}.exe` : null;
+  const name = platform === "darwin" && arch === "arm64" ? `ZMZAI-Code-${manifest.version}-macOS-arm64.zip`
+    : platform === "win32" && arch === "x64" ? `ZMZAI-Code-Setup-${manifest.version}.exe` : null;
   const file = manifest.platforms?.[`${platform}-${arch}`];
   if (!name || file?.path !== `v${manifest.version}/${name}` || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 2 ** 31
     || typeof file.sha512 !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(file.sha512)) throw new Error("更新清单中的安装包无效");

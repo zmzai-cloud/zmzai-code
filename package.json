@@ -1,6 +1,6 @@
 {
   "name": "zmzai-dsh",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,6 +15,7 @@
     "build:mac": "electron-builder --mac zip --arm64",
     "prebuild:mac": "node node_modules/electron/install.js && swiftc -O keychain-helper.swift -o assets/keychain-helper",
     "prebuild:mac:dir": "node node_modules/electron/install.js && swiftc -O keychain-helper.swift -o assets/keychain-helper",
+    "pretest:web": "node scripts/prepare-web.cjs",
     "test:web": "WEB_SMOKE=1 node --test workspace.test.mjs",
     "predesktop": "node scripts/prepare-web.cjs",
     "prestart": "node scripts/prepare-web.cjs"
@@ -55,7 +56,7 @@
   "main": "desktop.mjs",
   "build": {
     "appId": "cloud.zmzai.dsh",
-    "productName": "Lectern",
+    "productName": "ZMZAI Code",
     "asar": false,
     "directories": {
       "output": "dist"
@@ -74,9 +75,10 @@
       "!node_modules/**/*.map",
       "!node_modules/**/test/**",
       "!node_modules/**/tests/**",
-      "lectern-theme.mjs",
+      "zmzai-theme.mjs",
       "assets/**",
       "electron/updater.cjs",
+      "electron/mac-install.cjs",
       "electron/update-contract.cjs",
       "desktop-lifecycle.mjs",
       "workspace-bootstrap.mjs"
@@ -102,9 +104,9 @@
     "electronDist": "node_modules/electron/dist",
     "publish": {
       "provider": "generic",
-      "url": "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/lectern-dsh/"
+      "url": "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code/"
     },
-    "artifactName": "Lectern-${version}-${arch}-mac.${ext}",
+    "artifactName": "ZMZAI-Code-${version}-macOS-${arch}.${ext}",
     "afterPack": "scripts/debug-sign.cjs"
   }
 }

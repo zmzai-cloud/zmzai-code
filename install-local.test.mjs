@@ -1,9 +1,56 @@
-import { test } from 'node:test'; import assert from 'node:assert/strict';
-import { mkdtemp,mkdir,writeFile,readFile,rm } from 'node:fs/promises'; import {tmpdir} from 'node:os'; import {join} from 'node:path';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readdir, writeFile, rm, readFile, appendFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { installLocal } from './install-local.mjs';
-async function setup(t){const dir=await mkdtemp(join(tmpdir(),'lectern-local-'));t.after(()=>rm(dir,{recursive:true,force:true}));const source=join(dir,'new.app'),target=join(dir,'Lectern.app');await mkdir(source);await mkdir(target);await writeFile(join(source,'id'),'new');await writeFile(join(target,'id'),'old');return{source,target};}
-test('本机替换保留原应用且新应用在验证后才就位',async t=>{const {source,target}=await setup(t);await installLocal({source,target,isRunning:async()=>false,verify:async()=>true});assert.equal(await readFile(join(target,'id'),'utf8'),'new');assert.equal(await readFile(join(target+'.old','id'),'utf8'),'old');});
-test('运行中、签名失败或已有备份时拒绝替换',async t=>{const {source,target}=await setup(t);await assert.rejects(installLocal({source,target,isRunning:async()=>true,verify:async()=>true}),/运行/);await assert.rejects(installLocal({source,target,isRunning:async()=>false,verify:async()=>false}),/校验/);await mkdir(target+'.old');await assert.rejects(installLocal({source,target,isRunning:async()=>false,verify:async()=>true}),/备份/);assert.equal(await readFile(join(target,'id'),'utf8'),'old');});
-test('新应用落位失败时自动恢复原版',async t=>{const {source,target}=await setup(t);const fs=await import('node:fs/promises');let count=0;await assert.rejects(installLocal({source,target,isRunning:async()=>false,verify:async()=>true,rename:async(a,b)=>{count++;if(count===2)throw Error('模拟落位失败');await fs.rename(a,b)}}),/模拟落位失败/);assert.equal(await readFile(join(target,'id'),'utf8'),'old');});
-test('更新时保留现有回滚备份，并将当前版设为新回滚点',async t=>{const {source,target}=await setup(t);const fs=await import('node:fs/promises');await mkdir(target+'.old');await writeFile(join(target+'.old','id'),'legacy');const {updateLocal}=await import('./install-local.mjs');const r=await updateLocal({source,target,isRunning:async()=>false,verify:async()=>true});assert.equal(await readFile(join(target,'id'),'utf8'),'new');assert.equal(await readFile(join(target+'.old','id'),'utf8'),'old');assert.equal(await readFile(join(r.retained,'id'),'utf8'),'legacy');});
-test('更新验证失败时保留旧应用和原回滚点',async t=>{const {source,target}=await setup(t);await mkdir(target+'.old');await writeFile(join(target+'.old','id'),'legacy');const {updateLocal}=await import('./install-local.mjs');await assert.rejects(updateLocal({source,target,isRunning:async()=>false,verify:async()=>false}),/校验/);assert.equal(await readFile(join(target,'id'),'utf8'),'old');assert.equal(await readFile(join(target+'.old','id'),'utf8'),'legacy');});
+import fixture from './scripts/signed-fixture.cjs';
+import mac from './electron/mac-install.cjs';
+
+const onlyMac = { skip: process.platform !== 'darwin' };
+async function setup(t) {
+  const root = await mkdtemp(join(tmpdir(), "zmzai-local-'"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = join(root, 'Applications', mac.APP);
+  const profile = join(root, 'profile');
+  const backup = mac.backupPath(profile);
+  await mkdir(dirname(target));
+  const install = async (version, mode = 'update', alter) => {
+    const source = join(root, version, mac.APP);
+    await fixture.signedBundle(source, version);
+    if (alter) await alter(source);
+    return installLocal({ source, target, profile, mode, version });
+  };
+  const current = () => execFileSync('/usr/bin/plutil',
+    ['-extract', 'CFBundleShortVersionString', 'raw', join(target, 'Contents/Info.plist')], {encoding:'utf8'}).trim();
+  return { root, install, target, backup, current };
+}
+
+test('全新安装后连续更新两次，只保留一个上版 ZIP 和一个应用入口', onlyMac, async t => {
+  const { root, install, target, backup, current } = await setup(t);
+  assert.equal((await install('1.0.1', 'install')).backup, null);
+  await assert.rejects(readFile(backup), {code:'ENOENT'});
+  await install('1.0.2');
+  await install('1.0.3');
+  assert.equal(current(), '1.0.3');
+  assert.deepEqual(await readdir(dirname(target)), [mac.APP]);
+  assert.deepEqual(await readdir(dirname(backup)), ['previous.zip']);
+  const folder = join(root, 'extracted');
+  execFileSync('/usr/bin/ditto', ['-x', '-k', backup, folder]);
+  assert.equal(execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw',
+    join(folder, mac.APP, 'Contents/Info.plist')], { encoding: 'utf8' }).trim(), '1.0.2');
+});
+
+test('不覆盖已有安装，签名损坏后保留现有版本和历史备份', onlyMac, async t => {
+  const { install, target, backup, current } = await setup(t);
+  await install('1.0.1', 'install');
+  await assert.rejects(install('1.0.2', 'install'));
+  await mkdir(dirname(backup), { recursive:true });
+  await writeFile(backup, 'previous');
+  await assert.rejects(install('1.0.3', 'update', source =>
+    appendFile(join(source, 'Contents/MacOS/ZMZAI Code'), 'tampered')));
+  assert.equal(current(), '1.0.1');
+  assert.equal(await readFile(backup, 'utf8'), 'previous');
+  assert.deepEqual(await readdir(dirname(target)), [mac.APP]);
+});

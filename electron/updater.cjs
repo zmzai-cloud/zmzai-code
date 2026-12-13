@@ -4,12 +4,13 @@ const { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rena
 const { createHash, randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { dirname, join, resolve } = require("node:path");
+const { macInstallScript, hasBackup, shq } = require("./mac-install.cjs");
 const { selectRelease } = require("./update-contract.cjs");
 
-const RELEASE_HOST = "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/lectern-dsh";
+const RELEASE_HOST = "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code";
 const MANIFEST_ATTEMPTS = 3;
 const DOWNLOAD_ATTEMPTS = 3;
-const RETRY_BASE_MS = Math.max(1, Number(process.env?.LECTERN_UPDATE_RETRY_MS) || 600);
+const RETRY_BASE_MS = Math.max(1, Number(process.env?.ZMZAI_UPDATE_RETRY_MS) || 600);
 const PARTIAL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 let state = { status: "idle", version: null, percent: 0, error: null, releaseNotes: null, installError: null };
@@ -295,7 +296,7 @@ function pause() {
   return publish({ status: "paused", error: null });
 }
 
-/** mac 的 .app 安装根（execPath = Lectern.app/Contents/MacOS/Lectern，需退三级）。 */
+/** mac 的 .app 安装根（execPath = ZMZAI Code.app/Contents/MacOS/ZMZAI Code，需退三级）。 */
 function macAppRoot(execPath = process.execPath) {
   return resolve(execPath, "..", "..", "..");
 }
@@ -330,7 +331,7 @@ function readInstallResult() {
 }
 
 /** 启动清理：
- *  - mac 旧版备份：始终保留，直到下一次成功升级或手工回滚。
+ *  - mac 上一版本 ZIP：保留，直到下一次成功升级或手工回滚。
  *  - 下载目录：保留 7 天内的 .partial 供断点续传，删除已完整的包（进程内状态不跨启动，
  *    没有清单指纹的完整包无法安全复用）与过期残留。 */
 function cleanupOnStartup() {
@@ -353,13 +354,11 @@ function cleanupOnStartup() {
   }
 }
 
-function shq(value) { return `'${String(value).replace(/'/g, `'\\''`)}'`; }
 function winq(value) { return `"${String(value)}"`; }
 
 function canRollback() {
   if (!configure() || process.platform !== 'darwin') return false;
-  const backup = macAppRoot() + ".old";
-  return existsSync(join(backup, "Contents/Info.plist")) && existsSync(join(backup, "Contents/MacOS/Lectern"));
+  return hasBackup(app.getPath("userData"));
 }
 
 function rollback() {
@@ -372,7 +371,7 @@ function rollback() {
 function rollbackOnQuitIfRequested() {
   if (!rollbackRequested || !canRollback() || installStarted) return false;
   installStarted = true;
-  const root = macAppRoot(), backup = `${root}.old`, current = `${root}.rollback-${Date.now()}`;
+  const root = macAppRoot();
   mkdirSync(updatesRoot(), { recursive: true });
   mkdirSync(dirname(installLogPath()), { recursive: true });
   let preference;
@@ -381,19 +380,10 @@ function rollbackOnQuitIfRequested() {
     writeFileSync(installResultPath(), "fail rollback 1\n");
     return false;
   }
-  const steps = [
-    'set -e',
-    `test -d ${shq(backup)} || exit 1`,
-    `test ! -e ${shq(current)} || exit 1`,
-    `test ! -L ${shq(backup)} && test -x ${shq(join(backup, 'Contents/MacOS/Lectern'))} || exit 1`,
-    `/usr/bin/codesign --verify --deep --strict ${shq(backup)}`,
-    `mv ${shq(root)} ${shq(current)} || exit 1`,
-    `if ! mv ${shq(backup)} ${shq(root)}; then mv ${shq(current)} ${shq(root)}; exit 1; fi`,
-    `if ! mv ${shq(preference.temp)} ${shq(preference.path)}; then mv ${shq(root)} ${shq(backup)} && mv ${shq(current)} ${shq(root)}; exit 1; fi`,
-  ];
+  const steps = macInstallScript({ root, profile: app.getPath("userData"), mode: "rollback", preference });
   const script = [
     'sleep 1',
-    `( ${steps.join('; ')} ) >> ${shq(installLogPath())} 2>&1`,
+    `( ${steps} ) >> ${shq(installLogPath())} 2>&1`,
     'code=$?',
     `if [ "$code" -ne 0 ]; then rm -f ${shq(preference.temp)}; echo "fail rollback $code" > ${shq(installResultPath())}; exit "$code"; fi`,
     `open ${shq(root)} >> ${shq(installLogPath())} 2>&1`,
@@ -405,7 +395,7 @@ function rollbackOnQuitIfRequested() {
 
 /** 执行替换（detached，宿主进程随后退出）。relaunch=true 仅用于用户确认过的
  *  「重启并更新」；用户主动退出触发的后台安装不重启应用，下次打开即新版。
- *  - mac：解压 ZIP → 核验解压产物 → 旧 .app rename 为 .old 备份 → 新 .app 就位
+ *  - mac：解压 ZIP → 核验解压产物 → 生成单份回滚 ZIP → 新 .app 就位
  *    （失败回滚）→ 按需 open。子 shell set -e 保证任何一步失败立即中止——解压
  *    核验通过之前绝不动旧 app。结果写 last-install.txt / logs/update-install.log，
  *    下次启动据此提示失败原因。
@@ -415,31 +405,11 @@ function performInstall({ relaunch = false } = {}) {
   mkdirSync(dirname(installLogPath()), { recursive: true });
   if (process.platform === "darwin") {
     const root = macAppRoot();
-    const backup = shq(root + ".old");
-    const previous = shq(root + ".old.previous-" + randomUUID());
-    // 在安装目录所在卷解压，所有替换均为同卷重命名。先验证签名、版本和辅助进程，再移动当前应用。
-    const steps = [
-      "set -e",
-      `stage=$(mktemp -d ${shq(root + ".install.XXXXXXXX")})`,
-      `trap 'rm -rf "$stage"' EXIT`,
-      `ditto -x -k ${shq(downloaded)} "$stage"`,
-      'candidate="$stage/Lectern.app"',
-      'test ! -L "$candidate"',
-      'test -x "$candidate/Contents/MacOS/Lectern"',
-      'test -x "$candidate/Contents/Frameworks/Lectern Helper (Renderer).app/Contents/MacOS/Lectern Helper (Renderer)"',
-      'plist="$candidate/Contents/Info.plist"',
-      'test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$plist")" = cloud.zmzai.dsh',
-      'test "$(/usr/bin/plutil -extract CFBundleName raw "$plist")" = Lectern',
-      `test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$plist")" = ${shq(release.version)}`,
-      '/usr/bin/codesign --verify --deep --strict "$candidate"',
-      `if [ -e ${backup} ]; then mv ${backup} ${previous}; fi`,
-      `if ! mv ${shq(root)} ${backup}; then if [ -e ${previous} ]; then mv ${previous} ${backup}; fi; exit 1; fi`,
-      `if ! mv "$candidate" ${shq(root)}; then mv ${backup} ${shq(root)}; if [ -e ${previous} ]; then mv ${previous} ${backup}; fi; exit 1; fi`,
-      `rm -rf ${previous} || true`,
-    ];
+    const steps = macInstallScript({ root, profile: app.getPath("userData"), mode: "update",
+      source: downloaded, version: release.version });
     const script = [
       "sleep 1",
-      `( ${steps.join("; ")} ) >> ${shq(installLogPath())} 2>&1`,
+      `( ${steps} ) >> ${shq(installLogPath())} 2>&1`,
       "code=$?",
       `if [ "$code" -eq 0 ]; then echo "ok ${release.version}" > ${shq(installResultPath())}; else echo "fail ${release.version} $code" > ${shq(installResultPath())}; fi`,
       ...(relaunch ? [`[ "$code" -eq 0 ] && open ${shq(root)}`] : []),

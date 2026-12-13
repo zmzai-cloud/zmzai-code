@@ -28,6 +28,6 @@ jobs:
       - name: 验证 ZIP 安装、签名、桌面渲染、登录页与回滚
         run: |
           test "$(uname -m)" = arm64
-          export PACKAGED_UPDATE_ZIP="dist/Lectern-$(node -p 'require("./package.json").version')-arm64-mac.zip"
+          export PACKAGED_UPDATE_ZIP="dist/ZMZAI-Code-$(node -p 'require("./package.json").version')-macOS-arm64.zip"
           test -s "$PACKAGED_UPDATE_ZIP"
           PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs

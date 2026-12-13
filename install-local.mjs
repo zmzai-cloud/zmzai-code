@@ -1,37 +1,43 @@
-import { cp, lstat, rename as fsRename, rm } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
-async function exists(path) { try { await lstat(path); return true; } catch (error) { if(error.code==='ENOENT') return false; throw error; } }
-export async function installLocal({ source, target, isRunning, verify, copy = (a,b) => cp(a,b,{recursive:true,errorOnExist:true,force:false}), rename = fsRename }) {
-  const backup = `${target}.old`, stage = `${target}.stage-${randomBytes(8).toString('hex')}.app`;
-  if (await isRunning()) throw Error('Lectern 正在运行');
-  if (await exists(backup)) throw Error('原版备份已存在，拒绝覆盖');
-  const old = await lstat(target); if (!old.isDirectory() || old.isSymbolicLink()) throw Error('原应用路径无效');
+import { promisify } from 'node:util';
+import { execFile } from 'node:child_process';
+import { lstat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import mac from './electron/mac-install.cjs';
+
+const run = promisify(execFile);
+const defaults = {
+  target: join('/Applications', mac.APP),
+  profile: join(homedir(), 'Library', 'Application Support', 'zmzai-dsh-desktop'),
+};
+
+export async function installLocal({ source, target = defaults.target, profile = defaults.profile, mode = 'install', version }) {
+  if (!['install', 'update'].includes(mode)) throw Error('安装模式无效');
+  const input = resolve(source);
+  const info = await lstat(input);
+  if (!info.isFile() && !info.isDirectory()) throw Error('请选择 ZIP 或应用包');
+  const script = mac.macInstallScript({ root: target, profile, mode, source: input, version });
   try {
-    await copy(source,stage);
-    if (!await verify(stage)) throw Error('新应用签名校验失败');
-    if (await isRunning()) throw Error('Lectern 正在运行');
-    if (await exists(backup)) throw Error('原版备份已存在，拒绝覆盖');
-    await rename(target,backup);
-    try { await rename(stage,target); }
-    catch (error) { try { await rename(backup,target); } catch { throw Error(`落位失败且自动恢复失败，原版保留在 ${backup}`); } throw error; }
-  } finally {
-    if (await exists(stage)) await rm(stage,{recursive:true,force:true});
+    await run('/bin/sh', ['-c', script], { timeout: 600000, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } });
+  } catch (error) {
+    throw Error(error.stderr?.trim() || '请检查安装路径、包名、版本、签名和磁盘空间');
   }
-  return {backup, target};
+  return { target, backup: mode === 'update' ? mac.backupPath(profile) : null };
 }
 
-export async function updateLocal({ source, target, isRunning, verify, copy, rename = fsRename }) {
-  if (await isRunning()) throw Error('Lectern 正在运行');
-  const backup = `${target}.old`;
-  const retained = await exists(backup) ? `${backup}.retained-${randomBytes(8).toString('hex')}` : null;
-  if (retained) await rename(backup, retained);
+export async function localCLI(mode) {
+  const source = process.argv[2];
+  if (!source || source.startsWith('-') || !process.argv.includes('--debug')) {
+    console.error('请指定 ZMZAI Code 安装包路径并附带 --debug');
+    process.exitCode = 2;
+    return;
+  }
   try {
-    const result = await installLocal({ source, target, isRunning, verify, ...(copy ? { copy } : {}), rename });
-    return { ...result, retained };
+    const { target, backup } = await installLocal({ source, mode });
+    console.log('已安装 ' + target);
+    if (backup) console.log('上一版已归档到 ' + backup);
   } catch (error) {
-    if (retained && !await exists(backup)) {
-      try { await rename(retained, backup); } catch { throw Error(`更新失败且原回滚点未恢复，备份位于 ${retained}`); }
-    }
-    throw error;
+    console.error('本机安装未完成，' + error.message);
+    process.exitCode = 1;
   }
 }

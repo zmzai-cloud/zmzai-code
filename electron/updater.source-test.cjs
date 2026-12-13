@@ -8,11 +8,11 @@ const { basename, dirname, join } = require("node:path");
 const hash = createHash("sha512").update("fixture").digest("base64");
 const notes = { date: "2026-10-19", sections: [{ title: "新功能", items: ["本地项目支持一次选择多个文件夹"] }] };
 function manifest() { return { schema: 1, version: "0.5.1", releaseNotes: notes, platforms: {
-  "darwin-arm64": { path: "v0.5.1/Lectern-0.5.1-arm64-mac.zip", size: 7, sha512: hash },
-  "win32-x64": { path: "v0.5.1/Lectern-Setup-0.5.1.exe", size: 7, sha512: hash },
+  "darwin-arm64": { path: "v0.5.1/ZMZAI-Code-0.5.1-macOS-arm64.zip", size: 7, sha512: hash },
+  "win32-x64": { path: "v0.5.1/ZMZAI-Code-Setup-0.5.1.exe", size: 7, sha512: hash },
 } }; }
 test("selects architecture-specific archive or installer", () => {
-  assert.match(selectRelease(manifest(), "0.5.0", "darwin", "arm64").name, /mac.zip$/);
+  assert.match(selectRelease(manifest(), "0.5.0", "darwin", "arm64").name, /macOS-arm64\.zip$/);
   assert.match(selectRelease(manifest(), "0.5.0", "win32", "x64").name, /exe$/);
   assert.throws(() => selectRelease(manifest(), "0.5.0", "darwin", "x64"));
 });
@@ -43,7 +43,7 @@ test("same version and downgrade never offered, versions compare numerically", (
   assert.equal(selectRelease(manifest(), "0.10.0", "darwin", "arm64"), null);
 });
 test("rejects unsafe paths, external hosts, invalid sizes and hashes", () => {
-  for (const value of ["../evil.zip", "https://evil.test/a.zip", "v0.5.1/Lectern-0.5.1-arm64-mac.zip?evil", "v0.5.1/evil.exe"]) {
+  for (const value of ["../evil.zip", "https://evil.test/a.zip", "v0.5.1/ZMZAI-Code-0.5.1-macOS-arm64.zip?evil", "v0.5.1/evil.exe"]) {
     const m = manifest(); m.platforms["darwin-arm64"].path = value;
     assert.throws(() => selectRelease(m, "0.5.0", "darwin", "arm64"));
   }
@@ -61,11 +61,11 @@ test("download stays explicit when auto update is off and install verifies again
   assert.match(source, /redirect: "error"/);
   assert.doesNotMatch(source, /quitAndInstall|autoUpdater|execSync|xattr|showMessageBox/);
   const pkg = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8"));
-  assert.deepEqual(pkg.build.publish, { provider: "generic", url: "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/lectern-dsh/" });
+  assert.deepEqual(pkg.build.publish, { provider: "generic", url: "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code/" });
 });
 
 test("mirror URLs are optional, validated per artifact, and never block updates", () => {
-  const name = "Lectern-0.5.1-arm64-mac.zip";
+  const name = "ZMZAI-Code-0.5.1-macOS-arm64.zip";
   const mirror = `https://mirror.example/releases/harness/v0.5.1/${name}`;
   const withMirrors = manifest();
   withMirrors.platforms["darwin-arm64"].mirrors = [mirror, mirror, `http://insecure.example/v0.5.1/${name}`];
@@ -92,8 +92,8 @@ async function harness(platform, { body = "fixture", autoUpdate = false, execPat
   const calls = [];
   const spawnCalls = [];
   const execPath = execPathOption ?? (platform === "darwin"
-    ? "/Applications/Lectern.app/Contents/MacOS/Lectern"
-    : "C:\\Program Files\\Lectern\\Lectern.exe");
+    ? "/Applications/ZMZAI Code.app/Contents/MacOS/ZMZAI Code"
+    : "C:\\Program Files\\ZMZAI Code\\ZMZAI Code.exe");
   const electron = {
     app: { isPackaged: true, getVersion: () => current, getPath: () => root, quit: () => calls.push("quit") },
     BrowserWindow: { getAllWindows: () => [] },
@@ -108,7 +108,7 @@ async function harness(platform, { body = "fixture", autoUpdate = false, execPat
       return require(name);
     },
     process: { platform, arch: platform === "darwin" ? "arm64" : "x64", execPath, pid: 4242,
-      env: { LECTERN_UPDATE_RETRY_MS: "1" } },
+      env: { ZMZAI_UPDATE_RETRY_MS: "1" } },
     Buffer, AbortSignal, AbortController, setTimeout, clearTimeout,
     fetch: async (url, options) => {
       calls.push(["fetch", url, options?.redirect, options?.headers]);
@@ -135,8 +135,8 @@ function fetchCount(calls) { return calls.filter((c) => c[0] === "fetch").length
 
 test("mac app root climbs out of Contents/MacOS (regression: three levels)", async () => {
   const h = await harness("darwin");
-  assert.equal(h.updater.macAppRoot("/Applications/Lectern.app/Contents/MacOS/Lectern"), "/Applications/Lectern.app");
-  assert.equal(h.updater.macAppRoot("/Users/a/Applications/Lectern.app/Contents/MacOS/Lectern"), "/Users/a/Applications/Lectern.app");
+  assert.equal(h.updater.macAppRoot("/Applications/ZMZAI Code.app/Contents/MacOS/ZMZAI Code"), "/Applications/ZMZAI Code.app");
+  assert.equal(h.updater.macAppRoot("/Users/a/Applications/ZMZAI Code.app/Contents/MacOS/ZMZAI Code"), "/Users/a/Applications/ZMZAI Code.app");
 });
 
 function run(cmd, args) {
@@ -149,53 +149,39 @@ function bundleVersion(app) {
   return run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", join(app, "Contents/Info.plist")]);
 }
 
-async function signedBundle(app, version, wrongName = false) {
-  const helper = "Lectern Helper (Renderer)";
-  for (const [dir, name] of [[app, "Lectern"], [join(app, "Contents/Frameworks/" + helper + ".app"), helper]]) {
-    const contents = join(dir, "Contents");
-    await fs.mkdir(join(contents, "MacOS"), { recursive: true });
-    await fs.copyFile("/usr/bin/true", join(contents, "MacOS", name));
-    const plist = {
-      CFBundleExecutable: name, CFBundleName: wrongName && dir === app ? "ZMZAI Code" : name, CFBundleIdentifier: "cloud.zmzai.dsh",
-      CFBundleShortVersionString: version, CFBundlePackageType: "APPL",
-    };
-    const file = join(contents, "Info.plist");
-    await fs.writeFile(file, JSON.stringify(plist));
-    run("/usr/bin/plutil", ["-convert", "xml1", file]);
-  }
-  run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app]);
-}
+const { signedBundle } = require("../scripts/signed-fixture.cjs");
+const { backupPath } = require("./mac-install.cjs");
 
 // 只将网络源和最后的系统 open 重定向到测试夹具。执行实际下载、校验、解压、签名验证和替换脚本。
 // 可指定 PACKAGED_UPDATE_ZIP、PACKAGED_PREVIOUS_ZIP，用实际 ZIP 替代小型签名夹具。
 async function macScenario(t, { badSignature, wrongName, failMove, failRollback, archive, previous } = {}) {
   const work = await fs.mkdtemp(join(os.tmpdir(), "zmzai-mac-"));
   t.after(() => fs.rm(work, { recursive: true, force: true }));
-  const root = join(work, "用户的 Mac's Apps", "Lectern.app");
-  const executable = join(root, "Contents/MacOS/Lectern");
+  const root = join(work, "用户的 Mac's Apps", "ZMZAI Code.app");
+  const executable = join(root, "Contents/MacOS/ZMZAI Code");
   const bin = join(work, "bin");
   const opened = join(work, "opened");
   await fs.mkdir(bin);
   await fs.writeFile(join(bin, "open"), '#!/bin/sh\nprintf "%s" "$1" > "$OPENED"\n', { mode: 0o700 });
   if (failMove) {
-    await fs.writeFile(join(bin, "mv"), '#!/bin/sh\ncase "$1" in *.install.*/Lectern.app) echo "injected rename failure" >&2; exit 1;; esac\nexec /bin/mv "$@"\n', { mode: 0o700 });
+    await fs.writeFile(join(bin, "mv"), '#!/bin/sh\ncase "$1" in *.zmzai-install.*/"ZMZAI Code.app") echo "injected rename failure" >&2; exit 1;; esac\nexec /bin/mv "$@"\n', { mode: 0o700 });
   }
   if (previous) run("/usr/bin/ditto", ["-x", "-k", previous, dirname(root)]);
   else await signedBundle(root, archive ? "0.0.1" : "0.5.0");
   const from = bundleVersion(root);
-  const version = archive ? /^Lectern-(\d+\.\d+\.\d+)-arm64-mac\.zip$/.exec(basename(archive))?.[1] : "0.5.1";
+  const version = archive ? /^ZMZAI-Code-(\d+\.\d+\.\d+)-macOS-arm64\.zip$/.exec(basename(archive))?.[1] : "0.5.1";
   assert.ok(version, "需要原始升级 ZIP 文件名");
   if (!archive) {
-    const candidate = join(work, "source", "Lectern.app");
+    const candidate = join(work, "source", "ZMZAI Code.app");
     await signedBundle(candidate, version, wrongName);
-    if (badSignature) await fs.appendFile(join(candidate, "Contents/MacOS/Lectern"), "tampered");
+    if (badSignature) await fs.appendFile(join(candidate, "Contents/MacOS/ZMZAI Code"), "tampered");
     archive = join(work, "update.zip");
     run("/usr/bin/ditto", ["-c", "-k", "--keepParent", candidate, archive]);
   }
   const hash = createHash("sha512");
   for await (const block of createReadStream(archive)) hash.update(block);
   const manifest = { schema: 1, version, platforms: { "darwin-arm64": {
-    path: "v" + version + "/Lectern-" + version + "-arm64-mac.zip",
+    path: "v" + version + "/ZMZAI-Code-" + version + "-macOS-arm64.zip",
     size: (await fs.stat(archive)).size, sha512: hash.digest("base64"),
   } } };
   const profile = join(work, "profile");
@@ -218,7 +204,18 @@ async function macScenario(t, { badSignature, wrongName, failMove, failRollback,
   await fs.mkdir(profile);
   const settings = join(profile, "settings.json");
   await fs.writeFile(settings, JSON.stringify({ autoUpdate: true, theme: "light" }));
-  await signedBundle(root + ".old", "0.0.0");
+  const backup = backupPath(profile);
+  await fs.mkdir(dirname(backup), { recursive: true });
+  await fs.writeFile(backup, "previous backup");
+  async function backupVersion() {
+    const check = await fs.mkdtemp(join(work, "inspect-"));
+    try {
+      run("/usr/bin/ditto", ["-x", "-k", backup, check]);
+      const app = join(check, "ZMZAI Code.app");
+      run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
+      return bundleVersion(app);
+    } finally { await fs.rm(check, { recursive: true, force: true }); }
+  }
   const first = await boot();
   assert.equal((await first.check()).status, "available");
   await waitFor(() => ["ready", "error"].includes(first.getState().status), 180000);
@@ -233,14 +230,15 @@ async function macScenario(t, { badSignature, wrongName, failMove, failRollback,
     assert.match(next.getState().installError, /安装未完成|更新安装失败/);
     if (failMove) assert.match(log, /injected rename failure/);
     assert.equal(bundleVersion(root), from);
-    assert.equal(bundleVersion(root + ".old"), "0.0.0");
+    assert.equal(await fs.readFile(backup, "utf8"), "previous backup");
+    assert.deepEqual(await fs.readdir(dirname(root)), [basename(root)]);
     assert.equal(next.autoUpdateEnabled(), true);
     return;
   }
   assert.equal(status, 0, log);
   assert.equal(next.getState().installError, null);
   assert.equal(bundleVersion(root), version);
-  assert.equal(bundleVersion(root + ".old"), from);
+  assert.equal(await backupVersion(), from);
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", root]);
   if (process.env.PACKAGED_SMOKE === "1" && process.env.PACKAGED_UPDATE_ZIP === archive) {
     // 直接启动本次更新器安装的那份应用，避免已构建目录正确而 ZIP 产物有问题。
@@ -251,7 +249,7 @@ async function macScenario(t, { badSignature, wrongName, failMove, failRollback,
     t.diagnostic(smoke.stdout.trim());
   }
   if (failRollback) {
-    await fs.writeFile(join(bin, "mv"), '#!/bin/sh\ncase "$1" in *.app.old) exit 1;; esac\nexec /bin/mv "$@"\n', { mode: 0o700 });
+    await fs.writeFile(join(bin, "mv"), '#!/bin/sh\ncase "$1" in *.zmzai-install.*/"ZMZAI Code.app") exit 1;; esac\nexec /bin/mv "$@"\n', { mode: 0o700 });
   }
   assert.equal(next.rollback(), true);
   assert.equal(next.rollbackOnQuitIfRequested(), true);
@@ -259,7 +257,7 @@ async function macScenario(t, { badSignature, wrongName, failMove, failRollback,
     assert.equal(await job, 1);
     assert.equal(existsSync(opened), false);
     assert.equal(bundleVersion(root), version);
-    assert.equal(bundleVersion(root + ".old"), from);
+    assert.equal(await backupVersion(), from);
     assert.deepEqual(JSON.parse(await fs.readFile(settings)), { autoUpdate: true, theme: "light" });
     assert.match((await boot()).getState().installError, /无法回滚/);
     return;
@@ -268,9 +266,9 @@ async function macScenario(t, { badSignature, wrongName, failMove, failRollback,
   assert.equal(await fs.readFile(opened, "utf8"), root);
   assert.equal(bundleVersion(root), from);
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", root]);
-  const backups = (await fs.readdir(dirname(root))).filter(name => name.startsWith("Lectern.app.rollback-"));
-  assert.equal(backups.length, 1);
-  assert.equal(bundleVersion(join(dirname(root), backups[0])), version);
+  assert.deepEqual(await fs.readdir(dirname(root)), [basename(root)]);
+  assert.deepEqual(await fs.readdir(dirname(backup)), []);
+  assert.equal(next.canRollback(), false);
   assert.deepEqual(JSON.parse(await fs.readFile(settings)), { autoUpdate: false, theme: "light" });
   const restored = await boot();
   assert.equal(restored.autoUpdateEnabled(), false);
@@ -331,16 +329,17 @@ for (const platform of ["darwin", "win32"]) {
     if (platform === "darwin") {
       const script = h.spawnCalls[0].args[1];
       assert.match(script, /ditto -x -k/);
-      assert.match(script, /mv '\/Applications\/Lectern\.app' '\/Applications\/Lectern\.app\.old'/);
-      assert.match(script, /open '\/Applications\/Lectern\.app'/);
+      assert.ok(script.includes('mv "$root" "$stage/previous"'));
+      assert.ok(script.includes('rollback.noindex/previous.zip'));
+      assert.match(script, /open '\/Applications\/ZMZAI Code\.app'/);
       assert.match(script, /update-install\.log/);
       assert.match(script, /last-install\.txt/);
     } else {
       const script = readFileSync(h.spawnCalls[0].args[3], "utf8");
-      assert.match(script, /Lectern-Setup-0\.5\.1\.exe" \/S --updated/);
+      assert.match(script, /ZMZAI-Code-Setup-0\.5\.1\.exe" \/S --updated/);
       assert.match(script, /%ERRORLEVEL%/);
       assert.match(script, /last-install\.txt/);
-      assert.match(script, /start "" "C:\\Program Files\\Lectern\\Lectern\.exe"/);
+      assert.match(script, /start "" "C:\\Program Files\\ZMZAI Code\\ZMZAI Code\.exe"/);
     }
   });
 }
@@ -356,12 +355,13 @@ for (const platform of ["darwin", "win32"]) {
     assert.equal(h.spawnCalls.length, 1);
     if (platform === "darwin") {
       const script = h.spawnCalls[0].args[1];
-      assert.match(script, /mv '\/Applications\/Lectern\.app' '\/Applications\/Lectern\.app\.old'/);
+      assert.ok(script.includes('mv "$root" "$stage/previous"'));
+      assert.ok(script.includes('rollback.noindex/previous.zip'));
       assert.doesNotMatch(script, /\n.*open '/);
     } else {
       const script = readFileSync(h.spawnCalls[0].args[3], "utf8");
       assert.match(script, /\/S --updated/);
-      assert.doesNotMatch(script, /start "" "C:\\Program Files\\Lectern\\Lectern\.exe"/);
+      assert.doesNotMatch(script, /start "" "C:\\Program Files\\ZMZAI Code\\ZMZAI Code\.exe"/);
     }
   });
 }
@@ -398,7 +398,7 @@ test("rechecks downloaded package before quitting", async () => {
   const h = await harness("win32");
   await h.updater.check(); await h.updater.download();
   const dirs = await fs.readdir(join(h.root, "updates"));
-  await fs.writeFile(join(h.root, "updates", dirs[0], "Lectern-Setup-0.5.1.exe"), "tampered");
+  await fs.writeFile(join(h.root, "updates", dirs[0], "ZMZAI-Code-Setup-0.5.1.exe"), "tampered");
   assert.equal(await h.updater.install(), false);
   assert.equal(h.calls.includes("quit"), false);
   assert.equal(await h.updater.installOnQuitIfReady(), false);
@@ -442,7 +442,7 @@ test("manifest requests retry transient failures but fail fast on 404", async ()
 
 test("pause keeps the partial file and the next download resumes with Range", async () => {
   const payload = Buffer.alloc(64 * 1024, 7);
-  const name = "Lectern-0.5.1-arm64-mac.zip";
+  const name = "ZMZAI-Code-0.5.1-macOS-arm64.zip";
   const artifact = { schema: 1, version: "0.5.1", platforms: { "darwin-arm64": {
     path: `v0.5.1/${name}`, size: payload.length,
     sha512: createHash("sha512").update(payload).digest("base64"),
@@ -489,11 +489,11 @@ test("a hash mismatch discards the partial file and downloads again", async () =
   const state = await h.updater.download();
   assert.equal(state.status, "ready");
   assert.equal(artifactCalls, 2);
-  assert.equal(existsSync(join(h.root, "updates", "v0.5.1", "Lectern-0.5.1-arm64-mac.zip")), true);
+  assert.equal(existsSync(join(h.root, "updates", "v0.5.1", "ZMZAI-Code-0.5.1-macOS-arm64.zip")), true);
 });
 
 test("falls back to a mirror when the primary download source fails", async () => {
-  const name = "Lectern-0.5.1-arm64-mac.zip";
+  const name = "ZMZAI-Code-0.5.1-macOS-arm64.zip";
   const mirrored = manifest();
   mirrored.platforms["darwin-arm64"].mirrors = [`https://mirror.example/v0.5.1/${name}`];
   const urls = [];
@@ -534,20 +534,22 @@ test("startup cleanup keeps fresh partial downloads for resume", async () => {
   const h = await harness("win32");
   const dir = join(h.root, "updates", "v0.5.1");
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(join(dir, "Lectern-Setup-0.5.1.exe.partial"), "part");
-  await fs.writeFile(join(dir, "Lectern-Setup-0.5.1.exe"), "full");
+  await fs.writeFile(join(dir, "ZMZAI-Code-Setup-0.5.1.exe.partial"), "part");
+  await fs.writeFile(join(dir, "ZMZAI-Code-Setup-0.5.1.exe"), "full");
   h.updater.cleanupOnStartup();
-  assert.equal(existsSync(join(dir, "Lectern-Setup-0.5.1.exe.partial")), true);
-  assert.equal(existsSync(join(dir, "Lectern-Setup-0.5.1.exe")), false);
+  assert.equal(existsSync(join(dir, "ZMZAI-Code-Setup-0.5.1.exe.partial")), true);
+  assert.equal(existsSync(join(dir, "ZMZAI-Code-Setup-0.5.1.exe")), false);
 });
 
-test('startup retains previous app for explicit rollback', async () => {
-  const work = await fs.mkdtemp(join(os.tmpdir(), 'lectern-retain-'));
-  const oldApp = join(work, 'Lectern.app.old');
-  await fs.mkdir(oldApp);
-  const h = await harness('darwin', { execPath: join(work, 'Lectern.app', 'Contents', 'MacOS', 'Lectern') });
+test('startup retains exactly one rollback archive', async t => {
+  const h = await harness('darwin');
+  t.after(() => fs.rm(h.root, { recursive: true, force: true }));
+  const backup = backupPath(h.root);
+  await fs.mkdir(dirname(backup), { recursive: true });
+  await fs.writeFile(backup, 'previous');
   h.updater.cleanupOnStartup();
-  assert.equal(existsSync(oldApp), true);
+  assert.equal(h.updater.canRollback(), true);
+  assert.equal(await fs.readFile(backup, 'utf8'), 'previous');
 });
 
 for (const mode of ["withdrawn", "changed", "offline"]) {
