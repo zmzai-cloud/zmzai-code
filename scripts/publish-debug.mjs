@@ -10,7 +10,7 @@ const command = process.argv[2];
 if (!['download', 'publish', 'rollback', 'withdraw'].includes(command) || !process.argv.includes('--debug')) {
   console.error('用法：download --debug；publish --debug；rollback <快照对象键> <当前版本> --debug；withdraw <当前版本> --debug'); process.exit(2);
 }
-const configFile = process.env.ZMZAI_RELEASE_CONFIG || process.env.LECTERN_RELEASE_CONFIG || resolve('../zmzai-lectern/.env.release');
+const configFile = process.env.ZMZAI_RELEASE_CONFIG || process.env.LECTERN_RELEASE_CONFIG || new URL('../.env.release', import.meta.url);
 const config = {};
 for (const line of (await readFile(configFile, 'utf8')).split('\n')) {
   const match = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/);
