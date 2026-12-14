@@ -63,6 +63,7 @@
     },
     "files": [
       "desktop.mjs",
+      "electron/account-preload.cjs",
       "desktop-policy.mjs",
       "muzhi-start.mjs",
       "blog-gateway.mjs",

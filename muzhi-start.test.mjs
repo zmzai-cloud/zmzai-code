@@ -85,9 +85,9 @@ test('离线恢复时保留凭据并回到登录页，工作台本身启动异�
   await assert.rejects(restoreAndStart({restore:async()=>({ok:true,catalog:{}})},async()=>{throw Error('启动失败')},()=>assert.fail()),/启动失败/);
 });
 
-test('Blog 默认地址、旧环境变量和新配置优先级', async () => {
+test('Auth 默认地址、旧环境变量和新配置优先级', async () => {
   const { resolveBlogUrl } = await import('./muzhi-start.mjs');
-  assert.equal(resolveBlogUrl({}), 'https://blog.zmzai.cloud');
+  assert.equal(resolveBlogUrl({}), 'https://auth.zmzai.cloud');
   assert.equal(resolveBlogUrl({ MUZHI_URL: 'https://old.example' }), 'https://old.example');
   assert.equal(resolveBlogUrl({ BLOG_URL: 'https://new.example', MUZHI_URL: 'https://old.example' }), 'https://new.example');
 });

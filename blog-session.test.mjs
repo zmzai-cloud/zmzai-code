@@ -9,9 +9,9 @@ const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', ()
 test('登录存储会话，重启验证后恢复，退出撤销并删除', async t => {
   let logoutCookie;
   const upstream = createServer((req, res) => {
-    if (req.url === '/api/auth/login') { res.setHeader('set-cookie', 'muzhi_session=valid; HttpOnly'); res.end('{}'); return; }
+    if (req.url === '/api/login') { res.setHeader('set-cookie', 'muzhi_session=valid; HttpOnly'); res.end('{}'); return; }
     if (req.url === '/api/v1/models' && req.headers.cookie === 'muzhi_session=valid') { res.setHeader('content-type', 'application/json'); res.end('{"models":[{"model":"demo"}]}'); return; }
-    if (req.url === '/api/auth/logout') { logoutCookie = req.headers.cookie; res.end('{}'); return; }
+    if (req.url === '/api/logout') { logoutCookie = req.headers.cookie; res.end('{}'); return; }
     res.writeHead(401).end();
   });
   const origin = await listen(upstream);
@@ -61,7 +61,7 @@ test('请求失效仅触发一次重新登录，旧请求迟到的 401 不能清
   let expire = 0, generation = 0, release, arrived;
   const received = new Promise(done => { arrived=done; });
   const upstream = createServer(async (req,res) => {
-    if(req.url==='/api/auth/login'){res.setHeader('set-cookie','muzhi_session=live'+(++generation));res.end('{}');return;}
+    if(req.url==='/api/login'){res.setHeader('set-cookie','muzhi_session=live'+(++generation));res.end('{}');return;}
     if(req.url==='/api/me/balance'){res.end('{"availableMicros":250000,"private":"discard"}');return;}
     if(req.headers.cookie==='muzhi_session=live1'){
       if(!release)await new Promise(resolve=>{release=resolve;arrived();});
@@ -91,7 +91,7 @@ test('客户端取消未返回首包的请求时立即停止 Relay 请求',async
   const started=new Promise(done=>{arrive=done;});
   const closed=new Promise(done=>{close=done;});
   const upstream=createServer((req,res)=>{
-    if(req.url==='/api/auth/login'){res.setHeader('set-cookie','muzhi_session=live');res.end('{}');return;}
+    if(req.url==='/api/login'){res.setHeader('set-cookie','muzhi_session=live');res.end('{}');return;}
     res.on('close',()=>close(true));req.resume();arrive();
   });
   const origin=await listen(upstream);

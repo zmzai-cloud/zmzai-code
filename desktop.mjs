@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, shell, Notification } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, Notification, ipcMain } from 'electron';
 import { spawn } from 'node:child_process';
 import { dirname, join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ const shutdown = createShutdown({ stopBackend, updater, exit: () => app.exit(0),
   onError: () => dialog.showErrorBox('退出收尾失败', '更新或回滚未能完成。请重新启动后检查当前版本。'),
 });
 
-let activeStreams = 0;
+let activeStreams = 0, profile;
 function notesText(state) {
   return state.releaseNotes?.sections.map(section =>
     [section.title, ...section.items.map(item => '• ' + item)].join('\n')).join('\n\n') || '';
@@ -114,7 +114,10 @@ function reauthenticate(url) {
   if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return; }
   const login = loginWindow = new BrowserWindow({ parent: window, modal: true, width: 460, height: 600,
     title: '登录已过期，请重新登录', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
-  login.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  login.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === 'https://auth.zmzai.cloud/register') void shell.openExternal(url);
+    return { action: 'deny' };
+  });
   login.webContents.on('will-navigate', (event, value) => {
     if (!policy.allows(value) || new URL(value).origin !== new URL(url).origin) event.preventDefault();
   });
@@ -125,7 +128,7 @@ function reauthenticate(url) {
 async function showAccount(info) {
   if (!window || window.isDestroyed()) return;
   // Same unit conversion used by the Relay dashboard.
-  const detail = info.error || '可用余额  ¥' + (info.availableMicros * 8 / 1e6).toFixed(2)
+  const detail = info.error || (profile ? profile.name+' · '+profile.email+'\n\n':'') + '可用余额  ¥' + (info.availableMicros * 8 / 1e6).toFixed(2)
     + '\n本次登录已成功发起 ' + info.requests + ' 次模型请求，含自动生成标题等请求。'
     + (info.tools ? '\nMCP 工具已成功调用 ' + info.mcpCalls + ' 次，合计 ¥' + (info.mcpMicros / 125000).toFixed(6)
       + '\n' + info.tools.map(t => t.name + '  ¥' + (t.priceMicros / 125000).toFixed(6) + '/次').join('\n') : '')
@@ -136,7 +139,7 @@ async function showAccount(info) {
 }
 
 function startBackend() {
-  activeStreams = 0;
+  activeStreams = 0; profile = null;
   policy.reset();
   dshOrigin = undefined;
   backend = spawn(process.execPath, [join(root, 'muzhi-start.mjs')], {
@@ -147,10 +150,30 @@ function startBackend() {
   let stderr = '';
   backend.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2048); });
   backend.on('message', message => {
-    if (message?.type === 'activity') activeStreams = message.count;
+    if (message?.type === 'profile') {
+      profile = message.profile;
+      if (profile && dshOrigin && window && new URL(window.webContents.getURL()).origin === dshOrigin) {
+        window.webContents.send('code:profile',profile.name);
+      }
+    } else if (message?.type === 'auth-browser') {
+      const target = new URL(message.url);
+      if (target.origin === 'https://auth.zmzai.cloud' && target.pathname === '/desktop') {
+        void shell.openExternal(target.href).catch(() => dialog.showErrorBox('无法打开浏览器', '请改用邮箱登录。'));
+      }
+    } else if (message?.type === 'activity') activeStreams = message.count;
     else if ((message?.type === 'login-ready' || message?.type === 'dsh-ready') && typeof message.url === 'string' && policy.add(message.url)) {
-      if (message.type === 'dsh-ready') dshOrigin = new URL(message.url).origin;
-      if (window && !window.isDestroyed()) void window.loadURL(message.url);
+      if (message.type === 'dsh-ready') {
+        dshOrigin = new URL(message.url).origin;
+        if (window.isVisible() || window.isMinimized()) restoreWindow();
+      }
+      for (const id of ['account','logout']) Menu.getApplicationMenu().getMenuItemById(id).enabled = !!dshOrigin;
+      if (window && !window.isDestroyed()) {
+        void window.loadURL(message.url).catch(error => {
+          if (quitting || !window || window.isDestroyed() || error.code === 'ERR_ABORTED') return;
+          dialog.showErrorBox('页面加载失败', '无法打开本地页面，请重新启动应用。');
+          app.quit();
+        });
+      }
     } else if (message?.type === 'account') void showAccount(message);
     else if (message?.type === 'session-expired' && !loggingOut) reauthenticate(message.url);
     else if (message?.type === 'session-restored') {
@@ -174,8 +197,29 @@ function startBackend() {
   });
 }
 
-function logout() {
-  if (!backend?.connected || loggingOut) return;
+let confirming = false;
+function restoreWindow() {
+  if (!window || window.isDestroyed() || quitting) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+async function logout() {
+  if (!backend?.connected || loggingOut || !dshOrigin || confirming || quitting) return;
+  confirming = true;
+  try {
+    if (!await canRestart()) {
+      await dialog.showMessageBox(window,{message:'请先结束正在进行的任务',detail:'完成或停止任务后，再退出登录。'});
+      return;
+    }
+    const answer = await dialog.showMessageBox(window, {
+      type:'question', message:profile ? '退出 '+profile.name+' 的登录？' : '退出 ZMZAI Code 登录？',
+      detail:'将清除这台电脑上的登录状态，保留本地项目和会话记录。浏览器中的账号不会退出。',
+      buttons:['取消','退出登录'], defaultId:0, cancelId:0,
+    });
+    if (answer.response !== 1 || !backend?.connected || !await canRestart()) return;
+  } finally { confirming=false; }
   loginWindow?.close();
   loggingOut = true; logoutResult = undefined;
   backend.send({ type: 'logout' });
@@ -183,24 +227,43 @@ function logout() {
 
 function createWindow() {
   window = new BrowserWindow({ width: 1320, height: 880, minWidth: 820, minHeight: 600, show: false,
-    title: 'ZMZAI Code', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
-  window.once('ready-to-show', () => window.show());
+    title: 'ZMZAI Code', webPreferences: { preload: join(root,'electron/account-preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  // 首次导航由 login-ready 或 dsh-ready 触发，等待正式页面绘制后再显示。
+  window.once('ready-to-show', () => window?.show());
   window.webContents.on('will-navigate', (event, url) => { if (!policy.allows(url)) event.preventDefault(); });
   window.webContents.on('dom-ready', () => {
-    try { if (dshOrigin && new URL(window.webContents.getURL()).origin === dshOrigin) void window.webContents.insertCSS(buildZMZAITheme(), { cssOrigin: 'user' }); } catch { /* loading or a closed window */ }
+    if (!dshOrigin || new URL(window.webContents.getURL()).origin !== dshOrigin) return;
+    if (profile) window.webContents.send('code:profile',profile.name);
+    void window.webContents.insertCSS(buildZMZAITheme(), {cssOrigin:'user'}).catch(()=>{});
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (policy.external(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  void window.loadURL('data:text/html;charset=utf-8,%3Cmeta%20charset%3Dutf-8%3E%3Ctitle%3E%E5%90%AF%E5%8A%A8%E4%B8%AD%3C%2Ftitle%3E%3Cp%3E%E6%AD%A3%E5%9C%A8%E5%90%AF%E5%8A%A8%E5%B7%A5%E4%BD%9C%E5%8F%B0%E2%80%A6%3C%2Fp%3E');
+  window.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    if (process.platform === 'darwin') {
+      if (window.isFullScreen()) {
+        window.once('leave-full-screen',()=>window?.hide());
+        window.setFullScreen(false);
+      } else window.hide();
+    }
+    else window.minimize();
+  });
+  ipcMain.on('code:account',(event,action)=>{
+    if (!window || !dshOrigin || event.sender!==window.webContents ||
+        event.senderFrame!==window.webContents.mainFrame || new URL(event.senderFrame.url).origin!==dshOrigin) return;
+    if (action==='show' && backend?.connected) backend.send({type:'account'});
+    if (action==='logout') void logout();
+  });
   window.on('closed', () => { window = null; });
   updater.setDataDir(app.getPath('userData'));
   const template = [
     { label: 'ZMZAI Code', submenu: [
       { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: process.platform === 'win32' ? 'Windows x64 便携调试版（未签名）\n退出应用后需要重新登录。' : 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
-      { id: 'account', label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
-      { id: 'logout', label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
+      { id: 'account', enabled:false, label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
+      { id: 'logout', enabled:false, label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
         if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
         else if (item.checked && !alternateHome) void updater.check({ manual: true });
       } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
@@ -232,7 +295,8 @@ function createWindow() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
+  app.on('second-instance', restoreWindow);
+  app.on('activate', restoreWindow);
   app.whenReady().then(createWindow);
   app.on('before-quit', event => { event.preventDefault(); quitting = true; void shutdown(); });
   app.on('window-all-closed', () => app.quit());

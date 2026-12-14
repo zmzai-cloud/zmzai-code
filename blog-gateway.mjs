@@ -29,6 +29,15 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     try { await clear(); } finally { onExpired(); }
   }
 
+  async function profile() {
+    const active = cookie;
+    if (!active) return null;
+    const response = await fetch(blog+'/api/me', {headers:{cookie:active},redirect:'error',signal:AbortSignal.timeout(6000)});
+    if (!response.ok) return null;
+    const {user}=await response.json();
+    if (active!==cookie || !user || typeof user.email!=='string') return null;
+    return {name:String(user.name||user.email.split('@')[0]).slice(0,64),email:user.email.slice(0,254)};
+  }
   async function account() {
     const active = cookie;
     if (!active) throw Error('请先登录');
@@ -42,15 +51,21 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     return { availableMicros, requests, ...(tools.length || mcpCalls ? { mcpCalls, mcpMicros, tools } : {}) };
   }
 
-  async function login(email, password) {
+  const login = (email,password) => authenticate('/api/login',{email,password});
+  const exchange = (code,verifier) => authenticate('/api/desktop',{action:'exchange',code,verifier});
+  async function authenticate(path, input) {
     cookie = null; visionCache = null; tools = []; mcpCalls = mcpMicros = 0;
-    const response = await fetch(`${blog}/api/auth/login`, {
+    const response = await fetch(`${blog}${path}`, {
       method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(blog).origin },
-      body: JSON.stringify({ email, password }), redirect: 'manual', signal: AbortSignal.timeout(15000),
+      body: JSON.stringify(input), redirect: 'manual', signal: AbortSignal.timeout(15000),
     });
     const cookies = response.headers.getSetCookie();
     const session = cookies.map(x => x.split(';', 1)[0]).find(x => x.startsWith('muzhi_session='));
-    if (!response.ok || !session || session === 'muzhi_session=') return { ok: false, status: response.status };
+    if (!response.ok || !session || session === 'muzhi_session=') {
+      const {code}=await response.json().catch(()=>({}));
+      const error=response.status===429?'登录过于频繁，请稍后重试':code==='OAUTH_ONLY'?'请通过浏览器使用 GitHub 登录':code==='EMAIL_NOT_VERIFIED'?'请先完成邮箱验证':undefined;
+      return { ok:false,status:response.status,...(error?{error}:{}) };
+    }
     cookie = session; requests = 0;
     try { await sessionStore?.set(session); } catch (error) { cookie = null; throw error; }
     return { ok: true };
@@ -83,7 +98,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     let ok = !active;
     try {
       if (active) {
-        const response = await fetch(`${blog}/api/auth/logout`, { method: 'POST', headers: { cookie: active, origin: new URL(blog).origin }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+        const response = await fetch(`${blog}/api/logout`, { method: 'POST', headers: { cookie: active, origin: new URL(blog).origin }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
         ok = response.ok;
       }
     } catch { ok = false; }
@@ -120,7 +135,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       const pathChat = pathCapability && req.url === `${pathBase}/chat/completions` && req.method === 'POST';
       const headerChat = req.url === '/relay/chat/completions' && req.method === 'POST';
       if (!pathChat && !headerChat) {
-        if (onHttp && await onHttp(req, res, { login, models, url: address })) return;
+        if (onHttp && await onHttp(req, res, { login, exchange, models, url: address })) return;
         res.writeHead(404).end(); return;
       }
       if (!cookie || (headerChat && !sameToken(req.headers.authorization, `Bearer ${capability}`))) { res.writeHead(401).end(); return; }
@@ -162,5 +177,5 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   address = `http://127.0.0.1:${server.address().port}`;
-  return { url: address, capability, pathCapability, login, models, account, restore, logout, clear, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
+  return { url: address, capability, pathCapability, login, models, account, profile, restore, logout, clear, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
 }

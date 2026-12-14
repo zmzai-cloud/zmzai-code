@@ -35,8 +35,16 @@ async function runLive(page, electronApp) {
   await editor.press('Space');
   await page.getByRole('button', { name: '发送消息' }).first().click();
   await page.getByText('4', { exact: true }).first().waitFor({ timeout: 90000 });
-  await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('logout').click());
-  await page.locator('#email').waitFor({ timeout: 60000 });
+  await electronApp.evaluate(({ Menu,dialog }) => {
+    const original=dialog.showMessageBox;
+    dialog.showMessageBox=async (...args)=>{
+      dialog.showMessageBox=original;
+      if(args.at(-1)?.buttons?.[1]!=='退出登录')throw Error('缺少退出登录确认');
+      return {response:1};
+    };
+    Menu.getApplicationMenu().getMenuItemById('logout').click();
+  });
+  await page.locator('#use-email').waitFor({ timeout: 60000 });
   console.log('已验证工作台、真实模型和菜单退出登录');
 }
 
@@ -82,7 +90,27 @@ async function smoke() {
       },
     });
     const page = await electronApp.firstWindow({ timeout: 30000 });
+    if (live) {
+      await page.locator('#use-email').click();
+      await page.locator('#back').click();
+      await page.locator('#use-email').click();
+    }
     await page.locator('#email').waitFor({ timeout: 30000 });
+    const firstPageIsLogin = await electronApp.evaluate(({ BrowserWindow }) => {
+      const [main] = BrowserWindow.getAllWindows();
+      const pages = main.webContents.navigationHistory.getAllEntries().filter(entry => entry.url !== 'about:blank');
+      return pages.length === 1 && pages[0].url === main.webContents.getURL();
+    });
+    assert.ok(firstPageIsLogin, '启动时应直接进入登录页，不经过临时页面');
+    const restored = await electronApp.evaluate(({ app, BrowserWindow }) => {
+      const [main] = BrowserWindow.getAllWindows();
+      const url = main.webContents.getURL();
+      main.close();
+      if (main.isDestroyed() || main.isVisible()) return false;
+      app.emit('activate');
+      return main.isVisible() && main.webContents.getURL() === url;
+    });
+    assert.ok(restored, '关闭按钮应隐藏工作台，点击 Dock 应恢复同一窗口');
     const details = await electronApp.evaluate(({ app, Menu, BrowserWindow }) => ({
       version: app.getVersion(), packaged: app.isPackaged, profile: app.getPath('userData'),
       ready: BrowserWindow.getAllWindows().some(win => win.isVisible() && !win.webContents.isCrashed()),

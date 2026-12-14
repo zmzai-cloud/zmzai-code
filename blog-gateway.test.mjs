@@ -11,7 +11,7 @@ test('ZMZAI 登录后的模型和流式请求只通过随机凭据注入会话',
   const upstream = createServer(async (req, res) => {
     let body = ''; for await (const part of req) body += part;
     seen.push({ path: req.url, cookie: req.headers.cookie, auth: req.headers.authorization, body });
-    if (req.url === '/api/auth/login') {
+    if (req.url === '/api/login') {
       assert.equal(req.headers.origin, origin);
       res.setHeader('set-cookie', ['other=discard; HttpOnly', 'muzhi_session=session-value; HttpOnly; Path=/']);
       res.setHeader('content-type', 'application/json'); res.end('{"ok":true}'); return;
@@ -59,7 +59,7 @@ test('登录失败与无效上游不产生可用会话', async () => {
 
 test('对照用路径令牌只允许模型目录和聊天，转发时带同一 ZMZAI 会话', async t => {
   const upstream = createServer((req, res) => {
-    if (req.url === '/api/auth/login') { res.setHeader('set-cookie', 'muzhi_session=compare-session; Path=/'); res.end('{}'); return; }
+    if (req.url === '/api/login') { res.setHeader('set-cookie', 'muzhi_session=compare-session; Path=/'); res.end('{}'); return; }
     if (req.headers.cookie !== 'muzhi_session=compare-session') { res.writeHead(401).end(); return; }
     if (req.url === '/api/v1/models') { res.setHeader('content-type', 'application/json'); res.end('{"models":[{"model":"demo"}]}'); return; }
     if (req.url === '/api/v1/chat/completions') { res.end('chat-ok'); return; }

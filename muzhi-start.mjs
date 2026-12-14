@@ -13,7 +13,7 @@ import { createKeychainStore } from './keychain-store.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 export function resolveBlogUrl(env = process.env) {
-  return env.BLOG_URL || env.MUZHI_URL || 'https://blog.zmzai.cloud';
+  return env.AUTH_URL || env.BLOG_URL || env.MUZHI_URL || 'https://auth.zmzai.cloud';
 }
 
 export function resolveDshHome({ platform = process.platform, homeDir = homedir(), env = process.env } = {}) {
@@ -124,6 +124,7 @@ export async function main() {
   const blogUrl = resolveBlogUrl();
   const store = process.platform === 'win32' || process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
   const start = async catalog => {
+    if (process.connected) void gateway.profile().then(profile=>send({type:'profile',profile})).catch(()=>{});
     if (runningUrl && dsh?.exitCode === null && dsh.signalCode === null) {
       reauthUrl = undefined;
       send({ type: 'session-restored' });
@@ -142,6 +143,7 @@ export async function main() {
   };
   let restoreFailed = false;
   const handler = createLoginHandler({
+    openBrowser: process.connected && blogUrl==='https://auth.zmzai.cloud' ? path=>send({type:'auth-browser',url:blogUrl+path}) : undefined,
     token, unavailable: () => restoreFailed,
     start: async catalog => {
       restoreFailed = false;
@@ -156,7 +158,7 @@ export async function main() {
     if (process.connected) send({ type: 'session-expired', url: reauthUrl });
     else console.log('登录已过期，请在本机重新登录 ' + reauthUrl);
   };
-  gateway = await createBlogGateway({ onExpired, onActivity: count => send({ type: 'activity', count }), blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
+  gateway = await createBlogGateway({ allowLoopbackHttp: process.env.ZMZAI_SESSION_EPHEMERAL === '1' && !!process.env.ZMZAI_DESKTOP_HOME, onExpired, onActivity: count => send({ type: 'activity', count }), blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
   if (process.argv.includes('--logout')) {
     try {
       const result = await gateway.logout();

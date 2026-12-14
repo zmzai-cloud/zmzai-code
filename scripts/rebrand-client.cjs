@@ -102,7 +102,15 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     if (required && source.match(field)?.length !== 1) throw Error('无法确认工作台版本栏');
     return source.replace(field, () => 't(`general.currentVersion`,{version:`' + appVersion + '`})');
   }
-  if (source.includes(tag)) return source;
+  function accountMenu(code) {
+    if (name !== 'dsh-client-ui-settings-account' || code.includes('zmzaiAccount')) return code;
+    const menu = code.replace('...signedIn?[{id:`signout`',
+      '...window.zmzaiAccount?[{id:`usage`,label:`账户与用量`,icon:(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconUserOutlineMedium,{size:16})},{id:`help`,label:`使用指南`},{id:`exitAccount`,label:`退出登录`,icon:(0,react_jsx_runtime.jsx)(LogoutIcon,{})}]:signedIn?[{id:`signout`')
+      .replace('else if(id===`contact`||id===`help`)', 'else if(id===`usage`||id===`exitAccount`){setOpen(false);id===`usage`?window.zmzaiAccount.show():window.zmzaiAccount.logout()}else if(id===`contact`||id===`help`)');
+    if (required && (!menu.includes('zmzaiAccount.show()') || !menu.includes('id:`exitAccount`'))) throw Error('工作台账号菜单接口已变化');
+    return menu;
+  }
+  if (source.includes(tag)) return accountMenu(source);
   let output = source;
   function edit(from, to) {
     if (!output.includes(from) || output.indexOf(from) !== output.lastIndexOf(from)) {
@@ -149,6 +157,7 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     edit('children:settlementLine??normalSummary})}),exitLabel!==null',
       'children:settlementLine??normalSummary})}),summaryText&&(0,react_jsx_runtime.jsx)(`span`,{"data-command-summary":true,children:summaryText}),exitLabel!==null');
   }
+  output = accountMenu(output);
   return output === source ? source : output + '\n' + tag + '\n';
 }
 
