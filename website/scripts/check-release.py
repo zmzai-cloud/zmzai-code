@@ -47,7 +47,7 @@ def require(valid, message):
 
 def live(url, size=None):
     result = subprocess.run(
-        ['curl', '-fsSI', '--retry', '2', '--max-time', '25', '--proto', '=https', '-w', '%{http_code}', url],
+        ['curl', '-fsSI', '--retry', '2', '--max-time', '25', '--proto', '=https', '--location', '--max-redirs', '4', '--proto-redir', '=https', '-w', '%{http_code}', url],
         capture_output=True, text=True)
     if result.returncode or not result.stdout.endswith('200'):
         errors.append(f'线上链接不可用 {url} {result.stdout[-3:]} {result.stderr.strip()}')
@@ -72,7 +72,8 @@ def main():
     require(rel['oss_base'] == 'https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code',
             '下载路径未对齐新品牌')
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
-    download = f'{rel["oss_base"]}/v{version}/{filename}'
+    download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
+    fallback = f'{rel["oss_base"]}/v{version}/{filename}'
     tag = f'{REPO}/releases/tag/zmzai-code-v{version}'
     pages = {name: Links(name) for name in PAGES}
     for name, page in pages.items():
@@ -89,7 +90,7 @@ def main():
         for value in page.urls:
             target = urlsplit(value)
             if target.scheme or target.netloc:
-                require(value in {download, 'https://zmzai.cloud', REPO, REPO + '/issues'}
+                require(value in {download, fallback, 'https://zmzai.cloud', REPO, REPO + '/issues'}
                         or value.startswith((rel['site_url']+'/', REPO + '/releases/tag/', REPO + '/tree/')),
                         f'{name} 未登记的站外链接 {value}')
                 continue
@@ -101,6 +102,8 @@ def main():
     home = pages['index.html']
     require(home.urls.count(download) == 2, '首屏与下载区应各有一个可用 ZIP 直链')
     require(pages['download.html'].urls.count(download) == 1, '下载页 ZIP 直链缺失')
+    require(home.urls.count(fallback) == 2 and pages['download.html'].urls.count(fallback) == 1,
+            '国内备用下载入口缺失')
     require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
     require('checksum' in home.ids and 'download' in home.ids, '缺少校验值或下载入口')
     guide = (ROOT / 'features.html').read_text(encoding='utf-8')
@@ -112,6 +115,7 @@ def main():
     require(struct.unpack('>II', og[16:24]) == (1200, 630), '分享图尺寸应为 1200 × 630')
     if args.live and not errors:
         live(download, rel['size'])
+        live(fallback, rel['size'])
         live(tag)
     for error in errors:
         print('✗', error, file=sys.stderr)
