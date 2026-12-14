@@ -167,7 +167,7 @@ function walkFiles(dir, predicate, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const name = path.join(dir, entry.name);
     if (entry.isDirectory()) walkFiles(name, predicate, out);
-    else if (entry.isFile() && predicate(name)) out.push(name);
+    else if (entry.isFile() && predicate(name.split(path.sep).join('/'))) out.push(name);
   }
   return out;
 }

@@ -112,7 +112,7 @@ export async function main() {
   let dsh, gateway, runningUrl, reauthUrl;
   const send = message => { if (process.connected && process.send) process.send(message); };
   const blogUrl = resolveBlogUrl();
-  const store = process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
+  const store = process.platform === 'win32' || process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
   const start = async catalog => {
     if (runningUrl && dsh?.exitCode === null && dsh.signalCode === null) {
       reauthUrl = undefined;
@@ -163,9 +163,10 @@ export async function main() {
     await gateway.close();
     throw new Error(`无法恢复登录：${error.message}`);
   }
-  console.log('会话保存在系统钥匙串中；按 Ctrl+C 结束，使用 --logout 退出登录。');
+  console.log(!store ? '会话仅在本次运行期间有效。' : '会话保存在系统钥匙串中；按 Ctrl+C 结束，使用 --logout 退出登录。');
   const stop = async () => { await terminateChild(dsh); await gateway.close(); await rm(runtimeFile, { force: true }); process.exit(0); };
   process.on('message', async message => {
+    if (message?.type === 'shutdown') return stop();
     if (message?.type === 'logout') return logoutDesktop(gateway, stop, send);
     if (message?.type !== 'account') return;
     if (reauthUrl) { send({ type: 'session-expired', url: reauthUrl }); return; }

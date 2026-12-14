@@ -6,39 +6,79 @@ on:
   pull_request:
     paths-ignore: ['website/**', '.github/workflows/website.yml']
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
-  test:
-    runs-on: macos-latest
-    timeout-minutes: 30
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macOS-arm64
+            runner: macos-15
+          - target: Windows-x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci
-      - run: npm test
-      - name: 验证工作区首次启动与升级
+      - name: 统一构建版本和验签公钥
         run: |
-          test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || npx playwright install chrome
-          npm run test:web
-      - name: 在 CI 检出目录注入验签公钥
-        if: vars.UPDATE_PUBLIC_KEY != ''
-        env:
-          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
-        run: node scripts/release.mjs prepare "zmzai-code-v$(node -p 'require("./package.json").version')"
-      - name: 构建 Apple Silicon 调试包
-        run: npm run build:mac -- --publish never
-      - name: 验证全新安装、架构及内置公钥
-        if: vars.UPDATE_PUBLIC_KEY != ''
-        env:
-          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
-        run: node scripts/verify-bundle.mjs "zmzai-code-v$(node -p 'require("./package.json").version')"
-      - name: 验证 ZIP 安装、签名、桌面渲染、登录页与回滚
+          tag="zmzai-code-v$(node -p 'require("./package.json").version')"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            tag="$GITHUB_REF_NAME"
+            test -n "$UPDATE_PUBLIC_KEY"
+          fi
+          if [[ -n "$UPDATE_PUBLIC_KEY" ]]; then node scripts/release.mjs prepare "$tag"; fi
+          echo "BUILD_TAG=$tag" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: 单元测试与工作区升级验证
+        if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
-          export PACKAGED_UPDATE_ZIP="dist/ZMZAI-Code-$(node -p 'require("./package.json").version')-macOS-arm64.zip"
+          npm test
+          test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || npx playwright install chrome
+          npm run test:web
+      - name: 构建 Apple Silicon ZIP
+        if: runner.os == 'macOS'
+        run: npm run build:mac -- --publish never
+      - name: 验证 Mac 全新安装、签名、桌面渲染与回滚
+        if: runner.os == 'macOS'
+        run: |
+          if [[ -n "$UPDATE_PUBLIC_KEY" ]]; then node scripts/verify-bundle.mjs "$BUILD_TAG"; fi
+          export PACKAGED_UPDATE_ZIP="dist/ZMZAI-Code-${BUILD_TAG#zmzai-code-v}-macOS-arm64.zip"
           test -s "$PACKAGED_UPDATE_ZIP"
-          PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs
+          if [[ "$BUILD_TAG" == *-rc.* ]]; then
+            node scripts/packaged-smoke.cjs
+          else
+            PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs
+          fi
+      - name: 构建 Windows x64 便携 ZIP
+        if: runner.os == 'Windows'
+        run: npm run build:win
+      - name: Windows 解压、架构与登录窗口验收
+        if: runner.os == 'Windows'
+        run: node scripts/verify-win.cjs "$BUILD_TAG"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/zmzai-code-v')
+        with:
+          name: code-${{ matrix.target }}
+          path: dist/ZMZAI-Code-*-${{ matrix.target }}.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1

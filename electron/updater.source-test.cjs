@@ -9,11 +9,11 @@ const hash = createHash("sha512").update("fixture").digest("base64");
 const notes = { date: "2026-10-19", sections: [{ title: "新功能", items: ["本地项目支持一次选择多个文件夹"] }] };
 function manifest() { return { schema: 1, version: "0.5.1", releaseNotes: notes, platforms: {
   "darwin-arm64": { path: "v0.5.1/ZMZAI-Code-0.5.1-macOS-arm64.zip", size: 7, sha512: hash },
-  "win32-x64": { path: "v0.5.1/ZMZAI-Code-Setup-0.5.1.exe", size: 7, sha512: hash },
+  "win32-x64": { path: "v0.5.1/ZMZAI-Code-0.5.1-Windows-x64.zip", size: 7, sha512: hash },
 } }; }
-test("selects architecture-specific archive or installer", () => {
+test("selects architecture-specific ZIP", () => {
   assert.match(selectRelease(manifest(), "0.5.0", "darwin", "arm64").name, /macOS-arm64\.zip$/);
-  assert.match(selectRelease(manifest(), "0.5.0", "win32", "x64").name, /exe$/);
+  assert.match(selectRelease(manifest(), "0.5.0", "win32", "x64").name, /Windows-x64\.zip$/);
   assert.throws(() => selectRelease(manifest(), "0.5.0", "darwin", "x64"));
 });
 test("carries release notes and ignores malformed ones instead of blocking updates", () => {

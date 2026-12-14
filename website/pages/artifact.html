@@ -1,8 +1,11 @@
     <div class="artifact">
       <!-- available --><a class="button primary" href="${download}">${download_icon} GitHub 下载 macOS 调试版</a>
       <p class="caption">Apple Silicon · ZIP · ${mb} MB</p>
+      <a class="button primary" href="${win_download}">${download_icon} GitHub 下载 Windows 版</a>
+      <p class="caption">x64 · 便携 ZIP · ${win_mb} MB</p>
       <a href="${tag}">在 GitHub 查看发布说明 ↗</a>
-      <details><summary>核对 SHA-256 校验值</summary><code id="checksum">${sha256}</code><button type="button" class="copy" data-copy="checksum" hidden>复制校验值</button></details>
+      <details><summary>核对 SHA-256 校验值</summary><p>macOS arm64</p><code id="checksum">${sha256}</code><button type="button" class="copy" data-copy="checksum" hidden>复制校验值</button>
+        <p>Windows x64</p><code id="win-checksum">${win_sha256}</code><button type="button" class="copy" data-copy="win-checksum" hidden>复制校验值</button></details>
 <!-- waiting --><a class="link" href="/why.html">了解产品功能 →</a>
       <p class="caption">看看 ZMZAI Code 如何读代码、改文件和跑测试。</p>
 <!-- end -->    </div>

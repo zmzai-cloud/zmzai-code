@@ -15,12 +15,12 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGES = ROOT / 'pages'
 REPO = 'https://github.com/zmzai-cloud/zmzai-code'
 META = {
-    'index': ('Mac 上的 AI 编程工作台', '用中文描述需求，让 ZMZAI Code 在你的本地项目中查找实现、修改代码、运行测试。查看交互示例和工作台实拍，下载 Apple Silicon 版。'),
+    'index': ('桌面 AI 编程工作台', '用中文描述需求，让 ZMZAI Code 在你的本地项目中查找实现、修改代码、运行测试。查看交互示例和工作台实拍，下载 Mac 或 Windows 版。'),
     'why': ('功能介绍', '在 ZMZAI Code 工作台里阅读代码、修改文件并独立验证结果，了解数据如何在本机和模型服务间流转。'),
     'features': ('快速上手', '下载安装 ZMZAI Code，登录 ZMZAI 账号，选择模型和工作区，检查文件变更、测试结果，更新或回滚应用。'),
     'roadmap': ('常见问题', '排查 ZMZAI Code 安装、登录、模型、工作区访问、任务超时和版本回滚问题。'),
     'changelog': ('更新日志', '查看 ZMZAI Code 最新版本的更新内容。'),
-    'download': ('下载与安装', '下载 ZMZAI Code macOS Apple Silicon 调试版 ZIP，核对文件大小和 SHA-256，了解签名状态和安装步骤。'),
+    'download': ('下载与安装', '下载 ZMZAI Code macOS 和 Windows 调试版 ZIP，核对文件大小和 SHA-256，了解签名状态和安装步骤。'),
     '404': ('页面未找到', '返回 ZMZAI Code 首页或查看安装指南。'),
 }
 ICON = '''<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>'''
@@ -44,10 +44,13 @@ def render():
 
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
+    win_filename = f'ZMZAI-Code-{version}-Windows-x64.zip'
+    win_download = f'{REPO}/releases/download/zmzai-code-v{version}/{win_filename}'
     layout = template('layout.html')
     shared = dict(**rel, header_action=ICON+'下载' if available else '即将上线',
                   footer_action='下载调试版' if available else '即将上线', repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
-                  filename=filename, download=download, download_icon=ICON,
+                  filename=filename, download=download, win_download=win_download, win_filename=win_filename,
+                  win_mb=f'{rel["win_size"] / 1e6:.1f}' if available else '', download_icon=ICON,
                   bytes=f'{rel["size"]:,}', mb=f'{rel["size"] / 1e6:.1f}')
     shared['release_note'] = escape(rel['release_note'])
     shared['artifact'] = template('artifact.html').substitute(**shared)
@@ -57,7 +60,7 @@ def render():
         meta.update(index=(META['index'][0], 'ZMZAI Code 即将上线。了解如何用中文在本地项目里写代码、运行测试。'),
                     features=('快速上手', '了解 ZMZAI Code 的工作区、模型和任务操作。'),
                     changelog=('更新日志', 'ZMZAI Code 即将上线，发布后可在这里查看更新内容。'),
-                    download=('即将上线', 'ZMZAI Code 即将上线。新版发布后将提供 macOS 安装包。'))
+                    download=('即将上线', 'ZMZAI Code 即将上线。新版发布后将提供 Mac 和 Windows 安装包。'))
     for key, (heading, desc) in meta.items():
         home = key == 'index'
         title = 'ZMZAI Code · ' + heading if home else heading + ' · ZMZAI Code'
@@ -79,10 +82,10 @@ def render():
             schema = '<script type="application/ld+json">\n' + json.dumps({
                 '@context': 'https://schema.org', '@type': 'SoftwareApplication',
                 'name': 'ZMZAI Code', 'applicationCategory': 'DeveloperApplication',
-                'operatingSystem': 'macOS (Apple Silicon)', 'url': url, 'description': desc,
+                'operatingSystem': ['macOS (Apple Silicon)', 'Windows x64'], 'url': url, 'description': desc,
                 'sameAs': [REPO],
                 **({'softwareVersion': version, 'datePublished': rel['release_date'],
-                    'downloadUrl': download} if available else {}),
+                    'downloadUrl': [download, win_download]} if available else {}),
             }, indent=2, ensure_ascii=False) + '\n</script>'
         yield f'{key}.html', layout.substitute(
             **shared, page=key, title=title, description=desc, url=url, schema=schema, canonical=canonical,

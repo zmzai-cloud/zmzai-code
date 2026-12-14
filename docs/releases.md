@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-  T[主分支提交与版本标签] --> B[Actions 测试与 arm64 打包]
+  T[主分支提交与版本标签] --> B[Actions 并行构建<br/>macOS arm64 与 Windows x64]
   B --> V[全新安装、签名和回滚检查]
   V --> A{发布审批}
   A -->|通过| S[签署清单]
@@ -31,7 +31,7 @@ git push origin refs/tags/zmzai-code-v1.1.0
 ```
 
 3. 在 [发布工作流](https://github.com/zmzai-cloud/zmzai-code/actions/workflows/release.yml) 查看测试、构建与安装演练。核对标签、提交与发布说明后，在 Review deployments 中批准 code-release。未批准不会签发或公开版本。正式版 X.Y.Z 必须大于当前 Latest。预发布加后缀，例如 `zmzai-code-v1.1.0-rc.1`，仅供手工安装，客户端不检查正式通道。两种标签都经过审批。
-4. 工作流创建 GitHub Release，上传 ZIP、`zmzai-code.json` 和 `SHA256SUMS.txt`。构建与签名任务间使用一天有效的 Actions 临时产物，建议当天审批。过期后重新运行构建。官网使用主分支模板，只从 GitHub Latest 读取已签署版本。无正式版时隐藏安装包入口。首次公开的版本需要手动安装。
+4. 工作流创建 GitHub Release，上传两个 ZIP、`zmzai-code.json` 和 `SHA256SUMS.txt`。构建与签名任务间使用一天有效的 Actions 临时产物，建议当天审批。过期后重新运行构建。官网使用主分支模板，只从 GitHub Latest 读取已签署版本。无正式版时隐藏安装包入口。首次公开的版本需要手动安装。
 
 ## 信任与下载
 
@@ -39,14 +39,18 @@ git push origin refs/tags/zmzai-code-v1.1.0
 - GitHub 环境 code-release 限定 `zmzai-code-v*` 标签，发布审批人为 Ulanxx。Ed25519 私钥只在受保护的环境机密 UPDATE_SIGNING_KEY 中保存，签名步骤单独注入。仓库变量 UPDATE_PUBLIC_KEY 为可公开的 SPKI 验签值。私钥丢失后无法从 GitHub 导出。更换前应先用原密钥签发含新信任根的版本，否则必须手工重装。禁止在工作流或日志打印环境变量。
 - 发布清单签署原始 JSON 字节，包含仓库、通道、版本、中文说明、大小、SHA-256 与 SHA-512。客户端验证签名后自己构造固定仓库 URL，拒绝其他来源和降级。重定向最多五次，仅允许 GitHub 发布路径和指定 HTTPS 附件域名。CDN 临时 URL 不落盘。网络错误最多尝试三次。残片保留七天，重启后按实际字节数续传。服务器不支持分段时重新下载。
 - macOS 使用 ad-hoc 代码签名检查包内完整性。发布方身份由已安装客户端内的公钥验证。首次安装需从正式仓库获取并核对 SHA-256。此机制不等于 Apple Developer ID 或公证，Gatekeeper 可能阻止首次启动。选择 electron-builder 打包并复用可测试的安装事务，以支持无付费证书时的验签、跨进程续传和本机回滚。
-- 开启自动更新后启动约五秒首次检查，之后每六小时检查。下载进度显示在应用菜单和 Dock，完成时尝试发送系统通知。选择「检查更新」可看中文说明。关闭自动更新后仍可手动检查、下载和重启。自动下载不会触发退出。重启前先确认没有其他后台命令，客户端会检查活动模型请求和工作台运行标记。普通退出会安装已下载的自动更新。更新不会恢复项目文件。
+- Mac 用户开启自动更新后启动约五秒首次检查，之后每六小时检查。下载进度显示在应用菜单和 Dock，完成时尝试发送系统通知。选择「检查更新」可看中文说明。关闭自动更新后仍可手动检查、下载和重启。自动下载不会触发退出。重启前先确认没有其他后台命令，客户端会检查活动模型请求和工作台运行标记。普通退出会安装已下载的自动更新。更新不会恢复项目文件。
 
 ## 故障处理
 
 - 发布前校验失败时不公开附件。若同标签已有草稿或发布记录，先诊断并使用新版本标签，不覆盖历史附件。官网失败只需重新运行 [Code website](https://github.com/zmzai-cloud/zmzai-code/actions/workflows/website.yml) 的 main 分支。发布任务使用默认令牌时显式触发官网工作流。
 - 发现正式版异常时，可在 GitHub 将上一个可用正式版设为 Latest，再重跑官网工作流。客户端安装前会重新读取清单并拒绝已撤回的缓存。已安装新版的用户可手动回滚，随后默认关闭自动更新。修复请使用更高版本号。
 - 更新先在同卷临时目录复核 ZIP、签名、应用标识和版本，再备份并替换。落位失败恢复原应用。若新版本已安装但无法启动，用 Finder 打开 `~/Library/Application Support/zmzai-code-desktop/updates/rollback.noindex/`，将 previous.zip 解压到临时目录，检查应用签名，退出应用后备份并手动换回，或通过 GitHub 下载已验证版本。诊断日志在同一用户数据目录的 logs/update-install.log。
-- 新增平台时需同时增加独立构建与实机验收、受信签名与安装策略、清单平台条目和官网入口。当前 Windows 便携包仅供本地测试。
+- 新增平台时需同时增加独立构建与实机验收、受信签名与安装策略、清单平台条目和官网入口。Windows x64 便携版未做 Authenticode 签名，校验 SHA-256 后完整解压，在独立目录运行 ZMZAI Code.exe。手动更新，退出后需重新登录。
+
+## 双平台构建
+
+每次应用 CI、手动运行检查和标签发布都共用 ci.yml。两个平台使用同一提交、版本号和验签公钥。macOS 构建 arm64，Windows 构建 x64。两者都需要在原生系统中通过验收，缺包或校验失败就停止发布。Windows 文件名为 `ZMZAI-Code-X.Y.Z-Windows-x64.zip`。在 Windows 上开发可用 `npm ci` 和 `npm run build:win` 生成便携包。
 
 ## 隔离验证
 

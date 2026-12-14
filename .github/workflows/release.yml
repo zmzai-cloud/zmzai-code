@@ -8,44 +8,7 @@ env:
   UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - name: 标签必须来自主分支
-        run: |
-          git merge-base --is-ancestor HEAD origin/main
-          test "$(uname -m)" = arm64
-          node scripts/release.mjs prepare "$GITHUB_REF_NAME"
-      - run: npm ci
-      - run: npm test
-      - run: |
-          test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || npx playwright install chrome
-          npm run test:web
-      - run: npm run build:mac -- --publish never
-      - name: 核对签名与内置公钥并在临时目录验收
-        run: |
-          node scripts/verify-bundle.mjs "$GITHUB_REF_NAME"
-          export PACKAGED_UPDATE_ZIP="dist/ZMZAI-Code-${GITHUB_REF_NAME#zmzai-code-v}-macOS-arm64.zip"
-          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
-            node scripts/packaged-smoke.cjs
-          else
-            PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-arm64
-          path: dist/ZMZAI-Code-*-macOS-arm64.zip
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
+    uses: ./.github/workflows/ci.yml
 
   publish:
     needs: build
@@ -67,7 +30,8 @@ jobs:
           node-version: '24'
       - uses: actions/download-artifact@v4
         with:
-          name: mac-arm64
+          pattern: code-*
+          merge-multiple: true
           path: dist
       - name: 拒绝版本倒退与同名发布
         env:
@@ -98,7 +62,7 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then flags=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "ZMZAI Code ${GITHUB_REF_NAME#zmzai-code-v}" --notes-file dist/notes.md \
-            dist/ZMZAI-Code-*-macOS-arm64.zip dist/zmzai-code.json dist/SHA256SUMS.txt
+            dist/ZMZAI-Code-*-macOS-arm64.zip dist/ZMZAI-Code-*-Windows-x64.zip dist/zmzai-code.json dist/SHA256SUMS.txt
   website:
     needs: publish
     if: "!contains(github.ref_name, '-rc.')"
@@ -115,7 +79,8 @@ jobs:
           gh workflow run website.yml --repo "$GITHUB_REPOSITORY" --ref main
           for i in {1..50}; do
             if curl -fsS --max-time 10 https://code.zmzai.cloud/download.html -o page.html &&
-              grep -Fq "/releases/download/$GITHUB_REF_NAME/" page.html; then exit 0; fi
+              grep -Fq "/releases/download/$GITHUB_REF_NAME/ZMZAI-Code-${GITHUB_REF_NAME#zmzai-code-v}-macOS-arm64.zip" page.html &&
+              grep -Fq "/releases/download/$GITHUB_REF_NAME/ZMZAI-Code-${GITHUB_REF_NAME#zmzai-code-v}-Windows-x64.zip" page.html; then exit 0; fi
             sleep 10
           done
           exit 1

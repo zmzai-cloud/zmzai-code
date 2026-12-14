@@ -70,7 +70,8 @@ async function check() {
     await page.locator('.topbar .small').click();
     await page.waitForURL(host + '/download.html');
     if (release.version) {
-        const direct = await page.locator('.artifact .primary').getAttribute('href');
+        const [direct, windows] = await page.locator('.artifact .primary').evaluateAll(links => links.map(a=>a.href));
+        assert(windows.endsWith('/ZMZAI-Code-'+release.version+'-Windows-x64.zip'));
         await page.locator('[data-copy="command"]').click();
         const verify = await page.evaluate(() => window.lastCopied);
         assert.equal(verify, 'shasum -a 256 ~/Downloads/' + direct.split('/').at(-1));
@@ -81,8 +82,11 @@ async function check() {
         await page.locator('.artifact summary').click();
         await page.locator('[data-copy="checksum"]').click();
         assert.equal(await page.evaluate(() => window.lastCopied), release.sha256);
-        assert.equal(direct, await page.locator('.artifact .primary').getAttribute('href'));
-        assert.equal(await page.locator('.artifact .primary').getAttribute('href'),
+        await page.locator('[data-copy="win-checksum"]').click();
+        assert.equal(await page.evaluate(() => window.lastCopied), release.win_sha256);
+        assert.equal(windows, await page.locator('.artifact .primary').last().getAttribute('href'));
+        assert.equal(direct, await page.locator('.artifact .primary').first().getAttribute('href'));
+        assert.equal(await page.locator('.artifact .primary').first().getAttribute('href'),
           await page.locator('.hero .primary').getAttribute('href'));
     } else {
       assert.equal(await page.locator('h1').textContent(), '即将上线');

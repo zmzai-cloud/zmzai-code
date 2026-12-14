@@ -72,6 +72,7 @@ def main():
         require(type(rel['size']) is int and 0 < rel['size'] <= 2**31, '缺少有效的 ZIP 文件长度')
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
+    win_download = f'{REPO}/releases/download/zmzai-code-v{version}/ZMZAI-Code-{version}-Windows-x64.zip'
     tag = f'{REPO}/releases/tag/zmzai-code-v{version}'
     pages = {name: Links(name) for name in PAGES}
     for name, page in pages.items():
@@ -81,7 +82,7 @@ def main():
                      'name="robots" content="noindex"' if name == '404.html' else 'rel="canonical"',
                      '没有内容' if name == '404.html' else 'aria-current="page"'):
             require(must in text, f'{name} 缺少 {must}')
-        for unwanted in ('data-page-node-id', 'lectern', 'harness', 'deepseek', '.exe', '.dmg'):
+        for unwanted in ('data-page-node-id', 'lectern', 'harness', 'deepseek', '.dmg'):
             require(unwanted not in text.lower(), f'{name} 仍有旧内容 {unwanted}')
         if not version:
             for stale in ('/releases/', '.zip', 'downloadUrl', 'softwareVersion', '历史发布记录', '调试版', '1.0.0'):
@@ -91,7 +92,7 @@ def main():
         for value in page.urls:
             target = urlsplit(value)
             if target.scheme or target.netloc:
-                require(value in {download, 'https://zmzai.cloud', REPO, REPO + '/issues'}
+                require(value in {download, win_download, 'https://zmzai.cloud', REPO, REPO + '/issues'}
                         or value.startswith((rel['site_url']+'/', REPO + '/releases/tag/', REPO + '/tree/')),
                         f'{name} 未登记的站外链接 {value}')
                 continue
@@ -102,6 +103,12 @@ def main():
                 require(path in pages and target.fragment in pages[path].ids, f'{name} 锚点不存在 {value}')
     home = pages['index.html']
     if version:
+        require(re.fullmatch(r'[a-f0-9]{64}', rel['win_sha256']), '缺少 Windows 校验值')
+        require(type(rel['win_size']) is int and 0 < rel['win_size'] < 2**31, 'Windows 文件长度无效')
+        for name in ('index.html','download.html'):
+            require(pages[name].urls.count(win_download) == 1, f'{name} 缺少 Windows ZIP 直链')
+            text = (ROOT / name).read_text(encoding='utf-8')
+            require(rel['win_sha256'] in text and rel['sha256'] in text, f'{name} 校验值错误')
         require(home.urls.count(download) == 2, '首屏与下载区应各有一个可用 ZIP 直链')
         require(pages['download.html'].urls.count(download) == 1, '下载页 ZIP 直链缺失')
         require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
@@ -115,6 +122,7 @@ def main():
     require(struct.unpack('>II', og[16:24]) == (1200, 630), '分享图尺寸应为 1200 × 630')
     if version and args.live and not errors:
         live(download, rel['size'])
+        live(win_download, rel['win_size'])
         live(tag)
     for error in errors:
         print('✗', error, file=sys.stderr)

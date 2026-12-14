@@ -14,7 +14,7 @@ function keys() {
   return {secret:privateKey.export({format:'der',type:'pkcs8'}).toString('base64'),
     key:publicKey.export({format:'der',type:'spki'}).toString('base64')};
 }
-test('正式标签严格递增，预发布不进入 Latest 或官网', async () => {
+test('正式标签严格递增，预发布不进入 Latest 或官网', async t => {
   const tag='zmzai-code-v1.10.0';
   newer(tag,'');
   newer(tag,'zmzai-code-v1.9.9');
@@ -23,7 +23,12 @@ test('正式标签严格递增，预发布不进入 Latest 或官网', async () 
   for (const current of [tag,'zmzai-code-v2.0.0']) assert.throws(()=>newer(tag,current));
   const rc=tag+'-rc.1';
   const {secret,key}=keys();
-  const data=await metadata(rc,'package.json',['预发布功能'],'2026-12-14');
+  const dir=await mkdtemp(join(tmpdir(),'zmzai-preview-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,parseTag(rc).name),'mac');
+  await assert.rejects(metadata(rc,dir,['预发布功能'],'2026-12-14'), {code:'ENOENT'});
+  await writeFile(join(dir,parseTag(rc).winName),'windows');
+  const data=await metadata(rc,dir,['预发布功能'],'2026-12-14');
   assert.equal(data.channel,'preview');
   assert.throws(()=>siteInfo(seal(data,secret,key),key,rc));
   assert.throws(()=>seal(data,secret,keys().key));
@@ -37,7 +42,8 @@ test('同一签名清单生成官网七页、客户端更新地址、中文说�
   const tag='zmzai-code-v2.3.4', file=join(tmp,parseTag(tag).name);
   await writeFile(file,'fixture');
   const {secret,key}=keys();
-  const data=await metadata(tag,file,['修复登录问题。'],'2026-12-14');
+  await writeFile(join(tmp,parseTag(tag).winName),'windows');
+  const data=await metadata(tag,tmp,['修复登录问题。'],'2026-12-14');
   const signed=seal(data,secret,key);
   assert.throws(()=>siteInfo(signed,key,'zmzai-code-v2.3.3'));
   const info=siteInfo(signed,key,tag);
@@ -48,6 +54,14 @@ test('同一签名清单生成官网七页、客户端更新地址、中文说�
   const html=await readFile(join(site,'index.html'),'utf8');
   assert.ok(html.includes(github.artifactURL(release.path)));
   assert.ok(html.includes(info.sha256));
+  const windows=contract.selectRelease(github.verifyManifest(signed,key),'1.2.0','win32','x64');
+  assert.ok(html.includes(github.artifactURL(windows.path)));
+  assert.ok(html.includes(info.win_sha256));
+  assert.equal(info.win_size,7);
+  assert.equal(info.win_sha256,createHash('sha256').update('windows').digest('hex'));
+  const incomplete=structuredClone(data);
+  delete incomplete.platforms['win32-x64'];
+  assert.throws(()=>siteInfo(seal(incomplete,secret,key),key,tag));
   assert.ok((await readFile(join(site,'changelog.html'),'utf8')).includes('修复登录问题。'));
   assert.equal(release.version,info.version);
   assert.equal(release.sha512,createHash('sha512').update('fixture').digest('base64'));

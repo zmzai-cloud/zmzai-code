@@ -1,5 +1,6 @@
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
 import { createReadStream, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import github from '../electron/github.cjs';
 import contract from '../electron/update-contract.cjs';
@@ -15,7 +16,8 @@ export function parseTag(tag) {
   const version = match[1];
   const channel = match[2] ? 'preview' : 'stable';
   const name = 'ZMZAI-Code-' + version + '-macOS-arm64.zip';
-  return { version, channel, name };
+  const winName = 'ZMZAI-Code-' + version + '-Windows-x64.zip';
+  return { version, channel, name, winName };
 }
 
 export function newer(tag, previous) {
@@ -34,20 +36,27 @@ export function prepare(tag, key) {
   save('package.json', { ...read('package.json'), version, updatePublicKey: key });
 }
 
-export async function metadata(tag, file, items, date) {
-  const { version, channel, name } = parseTag(tag);
-  if (!items.some(item => /[\u4e00-\u9fff]/.test(item))) throw Error('请填写中文更新说明');
+export async function metadata(tag, directory, items, date) {
+  const { version, channel, name, winName } = parseTag(tag);
+  if (!items.some(item => /[一-鿿]/.test(item))) throw Error('请填写中文更新说明');
   const releaseNotes = contract.assertReleaseNotes({date,sections:[{title:'本次更新',items}]});
+  const platforms = {
+    'darwin-arm64': await digest(directory, version, name),
+    'win32-x64': await digest(directory, version, winName),
+  };
+  return { repository:github.repo, schema:1, channel, version, releaseNotes, platforms };
+}
+
+async function digest(directory, version, name) {
   const sha256 = createHash('sha256'), sha512 = createHash('sha512');
   let size = 0;
-  for await (const chunk of createReadStream(file)) {
+  for await (const chunk of createReadStream(join(directory, name))) {
     size += chunk.length;
     sha256.update(chunk);
     sha512.update(chunk);
   }
   if (!size || size >= 2 ** 31) throw Error('ZIP 大小不符合 GitHub 限制');
-  const asset = { path: 'v' + version + '/' + name, size, sha256:sha256.digest('hex'), sha512:sha512.digest('base64') };
-  return { repository:github.repo, schema:1, channel, version, releaseNotes, platforms:{'darwin-arm64':asset} };
+  return { path: 'v' + version + '/' + name, size, sha256:sha256.digest('hex'), sha512:sha512.digest('base64') };
 }
 
 export function seal(data, secret, publicKey) {
@@ -63,31 +72,34 @@ export function siteInfo(envelope, key, expectedTag) {
   const selected = contract.selectRelease(data, '0.0.0', 'darwin', 'arm64');
   if (!selected || github.tag(data.version) !== expectedTag) throw Error('官网版本与 Release 不一致');
   const {date,sections} = contract.assertReleaseNotes(data.releaseNotes);
+  const windows = contract.selectRelease(data, '0.0.0', 'win32', 'x64');
+  const win_sha256 = data.platforms['win32-x64'].sha256;
+  if (!/^[a-f0-9]{64}$/.test(win_sha256)) throw Error('Windows SHA-256 无效');
   const sha256 = data.platforms['darwin-arm64'].sha256;
   if (!/^[a-f0-9]{64}$/.test(sha256)) throw Error('缺少有效的 SHA-256');
   return {version:data.version,release_date:date,release_note:sections.flatMap(x=>x.items).join(' '),
-    size:selected.size,sha256};
+    size:selected.size,sha256,win_size:windows.size,win_sha256};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, ,command,tag,extra] = process.argv;
   const { UPDATE_PUBLIC_KEY:key, UPDATE_SIGNING_KEY:secret } = process.env;
-  const {version,channel,name} = parseTag(tag);
+  const {version,channel,name,winName} = parseTag(tag);
   switch (command) {
     case 'prepare': prepare(tag,key); break;
     case 'guard': newer(tag, extra); break;
     case 'sign': {
       const items = readFileSync('RELEASE_NOTES.md','utf8').trim().split(/\r?\n/).filter(Boolean).map(x=>x.replace(/^- /,''));
-      const data = await metadata(tag, 'dist/'+name, items, new Date().toISOString().slice(0,10));
-      const asset = data.platforms['darwin-arm64'];
+      const data = await metadata(tag, 'dist', items, new Date().toISOString().slice(0,10));
+      const mac = data.platforms['darwin-arm64'], win = data.platforms['win32-x64'];
       const envelope = seal(data,secret,key);
       if (channel === 'stable') siteInfo(envelope,key,tag);
       mkdirSync('dist',{recursive:true});
       save('dist/'+github.manifestName,envelope);
-      const checksum = asset.sha256+'  '+name+'\n';
+      const checksum = mac.sha256+'  '+name+'\n'+win.sha256+'  '+winName+'\n';
       writeFileSync('dist/SHA256SUMS.txt',checksum);
       writeFileSync('dist/notes.md', '# ZMZAI Code '+version+'\n\n'+items.map(x=>'- '+x).join('\n')+
-        '\n\nmacOS Apple Silicon · 本地签名，未通过 Apple Developer ID 签名和公证。\n\nSHA-256\n\n    '+checksum);
+        '\n\nmacOS Apple Silicon · 本地签名，未通过 Apple Developer ID 签名和公证。\n\nWindows x64 · 未签名便携版，完整解压后运行 ZMZAI Code.exe。\n\nSHA-256\n\n```\n'+checksum+'```\n');
       break;
     }
     case 'site': {

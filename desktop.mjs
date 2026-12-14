@@ -23,7 +23,8 @@ async function stopBackend() {
     const done = () => { if (finished) return; finished = true; clearTimeout(timer); child.removeListener('exit', done); resolve(); };
     const timer = setTimeout(() => { child.kill('SIGKILL'); done(); }, 8000);
     child.once('exit', done);
-    if (!child.kill('SIGTERM')) done();
+    if (process.platform === 'win32' && child.connected) child.send({ type: 'shutdown' });
+    else if (!child.kill('SIGTERM')) done();
   });
 }
 const shutdown = createShutdown({ stopBackend, updater, exit: () => app.exit(0),
@@ -195,7 +196,7 @@ function createWindow() {
   updater.setDataDir(app.getPath('userData'));
   const template = [
     { label: 'ZMZAI Code', submenu: [
-      { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
+      { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: process.platform === 'win32' ? 'Windows x64 便携调试版（未签名）\n退出应用后需要重新登录。' : 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
       { id: 'account', label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
       { id: 'logout', label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
         if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
@@ -205,6 +206,12 @@ function createWindow() {
     { label: '视图', submenu: [{ role: 'reload', label: '重新加载' }, { role: 'togglefullscreen', label: '切换全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭窗口' }] },
   ];
+  if (process.platform === 'win32') {
+    const hidden = new Set(['check-updates', 'automatic-update', 'install-update', 'rollback']);
+    template[0].submenu = template[0].submenu.filter(item => !hidden.has(item.id));
+    template[0].submenu = template[0].submenu.filter((item, i, items) =>
+      item.type !== 'separator' || items[i - 1]?.type !== 'separator');
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   updater.subscribe(updateStatus);
   updater.cleanupOnStartup();

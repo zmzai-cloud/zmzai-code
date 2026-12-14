@@ -16,12 +16,16 @@ def metadata(release):
     if not match or release['draft'] or release['prerelease']:
         raise ValueError('未找到可用的 ZMZAI Code 正式版')
     version = match[1]
-    name = f'ZMZAI-Code-{version}-macOS-arm64.zip'
-    url = f'https://github.com/{REPO}/releases/download/{tag}/{name}'
-    asset = next((a for a in release['assets'] if a['browser_download_url'] == url), None)
-    if not asset or asset['state'] != 'uploaded' or not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest') or ''):
-        raise ValueError('缺少已上传的 macOS 安装包或 SHA-256 校验值')
-    return dict(version=version, size=asset['size'], sha256=asset['digest'][7:])
+    result = dict(version=version)
+    for platform, prefix in [('macOS-arm64', ''), ('Windows-x64', 'win_')]:
+        name = f'ZMZAI-Code-{version}-{platform}.zip'
+        url = f'https://github.com/{REPO}/releases/download/{tag}/{name}'
+        asset = next((a for a in release['assets'] if a['browser_download_url'] == url), None)
+        if not asset or asset['state'] != 'uploaded' or not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest') or ''):
+            raise ValueError(f'缺少已上传的 {platform} 安装包或 SHA-256 校验值')
+        result[prefix+'size'] = asset['size']
+        result[prefix+'sha256'] = asset['digest'][7:]
+    return result
 
 
 def main():

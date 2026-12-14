@@ -23,7 +23,7 @@ python3 -m http.server 47419 --bind 127.0.0.1
 
 ## 更新安装包
 
-未发布时，仓库内的 `release.json` 保持空版本。首页和下载页显示「即将上线」，更新日志不显示旧版记录。正式版标签使用 `zmzai-code-v<版本>`，附件使用 `ZMZAI-Code-<版本>-macOS-arm64.zip`。
+未发布时，仓库内的 `release.json` 保持空版本。首页和下载页显示「即将上线」，更新日志不显示旧版记录。正式版标签使用 `zmzai-code-v<版本>`，附件使用 `ZMZAI-Code-<版本>-macOS-arm64.zip` 和 `ZMZAI-Code-<版本>-Windows-x64.zip`。
 
 发布正式版后，官网工作流从主分支生成页面。部署前检查 GitHub 最新正式版的附件、大小和校验值。验证通过后仅显示该版更新说明和下载地址。草稿和预发布版本不会开启下载。使用 GitHub Actions 默认令牌创建发布时，发布工作流需显式触发主分支的 `website.yml`。
 

@@ -1,0 +1,45 @@
+// Cross-build an unsigned portable archive without touching the host's native modules.
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { build, Platform, Arch } = require('electron-builder');
+const { auditPeerClosure } = require('./runtime-peers.cjs');
+const { rebrandClientAssets } = require('./rebrand-client.cjs');
+const root = path.resolve(__dirname, '..');
+const pkg = require('../package.json');
+async function main() {
+  const stage = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'zmzai-win-'));
+  try {
+    for (const file of ['package-lock.json', ...pkg.build.files.filter(f => !f.includes('*'))]) {
+      if (file.endsWith('.swift')) continue;
+      const dest = path.join(stage, file);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(path.join(root, file), dest);
+    }
+    fs.cpSync(path.join(root, 'assets'), path.join(stage, 'assets'), {
+      recursive: true, filter: src => path.basename(src) !== 'keychain-helper'
+    });
+    execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--os=win32', '--cpu=x64',
+      '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: stage, stdio: 'inherit' });
+    const config = { ...pkg.build, electronVersion: pkg.devDependencies.electron,
+      electronDist: process.env.WIN_ELECTRON_DIST || null, npmRebuild: false, publish: null,
+      directories: { output: path.join(root, 'dist') },
+      win: { signAndEditExecutable: false },
+      artifactName: 'ZMZAI-Code-${version}-Windows-${arch}.${ext}',
+      afterPack({ appOutDir }) {
+        const app = path.join(appOutDir, 'resources', 'app');
+        const missing = auditPeerClosure(app);
+        if (missing.length) throw Error(JSON.stringify(missing.slice(0, 10)));
+        for (const file of [
+          'node_modules/@deepseek-ai/dsh/lib/bin.js',
+          'node_modules/node-pty/prebuilds/win32-x64/conpty.node',
+          'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node',
+        ]) fs.accessSync(path.join(app, file));
+        rebrandClientAssets(app);
+      }
+    };
+    fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ ...pkg, build: undefined }));
+    await build({ projectDir: stage, targets: Platform.WINDOWS.createTarget(['zip'], Arch.x64), config, publish: 'never' });
+  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
