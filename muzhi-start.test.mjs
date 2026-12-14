@@ -10,12 +10,22 @@ test('DSH 启动配置映射模型并只传入临时令牌', async t => {
   t.after(() => rm(dir, { recursive: true, force: true }));
   const childFile = join(dir, 'fake-dsh.cjs');
   await writeFile(childFile, `const fs=require('fs'); const i=process.argv.indexOf('--port'); fs.writeFileSync(${JSON.stringify(join(dir, 'env.json'))}, JSON.stringify({ key: process.env.ZMZAI_RELAY_API_KEY, home: process.env.DSH_HOME })); console.log('dsh web: http://127.0.0.1:'+process.argv[i+1]+'/?token=fake'); setInterval(()=>{},1000);`);
-  const result = await startDsh({ models: [{ model: 'demo', maxInputTokens: 1000, maxOutputTokens: 500, allowedReasoningEfforts: ['low', 'high'] }] }, { url: 'http://127.0.0.1:1234', capability: 'temporary-capability' }, { homeDir: join(dir, 'home'), dshPath: childFile });
+  const result = await startDsh({ models: [
+    { model: 'demo', maxInputTokens: 1000, maxOutputTokens: 500, allowedReasoningEfforts: ['low', 'high'] },
+    { model: 'glm-5.3-flash', maxInputTokens: 1000, maxOutputTokens: 500, allowedReasoningEfforts: ['minimal', 'high'], inputModalities: ['text', 'image'] },
+  ] }, { url: 'http://127.0.0.1:1234', capability: 'temporary-capability' }, { homeDir: join(dir, 'home'), dshPath: childFile });
   t.after(() => result.child.kill('SIGTERM'));
   const patch = await readFile(join(dir, 'home/cordis.patch.yml'), 'utf8');
   const config = JSON.parse(patch);
+  assert.equal(config[0].config.provider, 'zmzai-relay');
+  for (const id of ['llm-deepseek', 'llm-deepseek-account', 'deepseek-account', 'web-search-deepseek', 'web-deepseek-api']) {
+    assert.equal(config.find(entry => entry.id === id)?.disabled, true, id);
+  }
   assert.equal(config[0].config.model, 'demo');
   assert.equal(config[1].config.providers['zmzai-relay'].models[0].contextWindow, 1000);
+  // 文本模型不声明模态；目录标记多模态的模型透传 input，read_image 才可用
+  assert.equal(config[1].config.providers['zmzai-relay'].models[0].input, undefined);
+  assert.deepEqual(config[1].config.providers['zmzai-relay'].models[1].input, ['text', 'image']);
   assert.equal(config.find(entry => entry.id === 'locale').config.preference, 'zh');
   assert.equal(patch.includes('temporary-capability'), false);
   assert.equal((JSON.parse(await readFile(join(dir, 'env.json'), 'utf8'))).key, 'temporary-capability');
@@ -60,6 +70,7 @@ test('仅选择目录允许的推理档，显式选择优先，错误档位不�
   const model = {id:'glm-5.3-flash',reasoningEfforts:{minimal:'minimal',high:'high'}};
   assert.equal(defaultEffort(model), 'minimal');
   assert.equal(defaultEffort(model,'high'),'high');
+  assert.equal(defaultEffort({id:'glm-5.4',reasoningEfforts:{minimal:'minimal',high:'high'}}), 'minimal');
   assert.equal(defaultEffort({id:'other'}),undefined);
   assert.equal(defaultEffort({id:'other',reasoningEfforts:{high:'high'}}),undefined);
   assert.throws(()=>defaultEffort(model,'bad'),/推理/);

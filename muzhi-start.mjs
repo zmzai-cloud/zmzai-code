@@ -31,7 +31,7 @@ export function defaultEffort(model, requested) {
     if (!Object.hasOwn(model.reasoningEfforts ?? {}, requested)) throw Error('模型不支持指定的推理强度');
     return requested;
   }
-  if (/^glm-5\.3(?:-flash)?$/.test(model.id) && model.reasoningEfforts?.minimal) return 'minimal';
+  if (/^glm-5\.[34](?:-flash)?$/.test(model.id) && model.reasoningEfforts?.minimal) return 'minimal';
 }
 
 export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, onChild = () => {} } = {}) {
@@ -39,6 +39,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     id: m.model,
     ...(m.maxInputTokens > 0 ? { contextWindow: m.maxInputTokens } : {}),
     ...(m.maxOutputTokens > 0 ? { maxTokens: m.maxOutputTokens } : {}),
+    ...(Array.isArray(m.inputModalities) && m.inputModalities.includes('image') ? { input: ['text', 'image'] } : {}),
     ...(Array.isArray(m.allowedReasoningEfforts) && m.allowedReasoningEfforts.some(x => x !== 'off') ? { reasoningEfforts: Object.fromEntries(m.allowedReasoningEfforts.map(x => [x, x])) } : {}),
   }));
   if (!models.length) throw new Error('Relay 没有返回可用模型');
@@ -50,7 +51,8 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
     { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 75000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models } } } },
     { id: 'locale', config: { preference: 'zh' } },
-    ...['ui-message-feedback', 'ui-settings-session-log', 'message-feedback', 'command-feedback',
+    ...['llm-deepseek', 'llm-deepseek-account', 'deepseek-account', 'web-search-deepseek', 'web-deepseek-api',
+      'ui-message-feedback', 'ui-settings-session-log', 'message-feedback', 'command-feedback',
       'session-log-deepseek', 'session-telemetry-otel', 'product-analytics', 'desktop-product-telemetry']
       .map(id => ({ id, disabled: true })),
     ...(browserPicker ? [
