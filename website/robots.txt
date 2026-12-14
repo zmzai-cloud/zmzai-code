@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://lectern.zmzai.cloud/sitemap.xml
+Sitemap: https://code.zmzai.cloud/sitemap.xml

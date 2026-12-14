@@ -1,6 +1,6 @@
 # ZMZAI Code 官网
 
-当前提供中文 macOS Apple Silicon 调试版。站点继续使用 [原有域名](https://lectern.zmzai.cloud) 和历史页面路径。应用源码与发布记录见 [zmzai-cloud/zmzai-code](https://github.com/zmzai-cloud/zmzai-code)。
+当前提供中文 macOS Apple Silicon 调试版。[官网](https://code.zmzai.cloud) 保留历史页面路径。应用源码与发布记录见 [zmzai-cloud/zmzai-code](https://github.com/zmzai-cloud/zmzai-code)。
 
 ## 修改与预览
 

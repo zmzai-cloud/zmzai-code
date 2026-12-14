@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-site=https://lectern.zmzai.cloud
+site=https://code.zmzai.cloud
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 rev=$(python3 -c 'import json; print(json.load(open("release.json"))["asset_rev"])')

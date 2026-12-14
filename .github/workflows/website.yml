@@ -56,7 +56,7 @@ jobs:
     timeout-minutes: 5
     environment:
       name: website-production
-      url: https://lectern.zmzai.cloud
+      url: https://code.zmzai.cloud
     concurrency:
       group: code-website-production
       cancel-in-progress: false

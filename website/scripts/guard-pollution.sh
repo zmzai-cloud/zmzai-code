@@ -19,7 +19,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
 FILES="index.html why.html roadmap.html features.html changelog.html download.html 404.html"
-ONLINE="https://lectern.zmzai.cloud"
+ONLINE="https://code.zmzai.cloud"
 
 check_one() {
   f="$1"
