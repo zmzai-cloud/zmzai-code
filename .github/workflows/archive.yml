@@ -1,0 +1,24 @@
+name: Verify and copy published Lectern installers
+on:
+  push:
+    branches: [archive-oss-20261214]
+permissions:
+  contents: write
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        tag: [v0.18.0,v0.17.1,v0.17.0,v0.16.0,v0.15.1,v0.15.0,v0.14.2,v0.14.1,v0.14.0,v0.13.0,v0.12.1,v0.12.0,v0.11.2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify published SHA-256 and upload missing assets only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ matrix.tag }}
+        run: python3 mirror.py

@@ -1,0 +1,288 @@
+{
+  "v0.18.0": {
+    "Lectern-0.18.0-arm64.dmg": [
+      "e97ff613f937b9f8fec94ada39fa318bf58792945fab05a6f651c63aabc1a38e",
+      226801938
+    ],
+    "Lectern-0.18.0-arm64-mac.zip": [
+      "16b63e0e85701b5af13429a5a415885487c8628a91c92691f2173b8bc224e5e9",
+      226723401
+    ],
+    "Lectern-Setup-0.18.0.exe": [
+      "c0552915bc778c82d43e8d193205782569f299ee7a31a784eca8c747dfb88d6d",
+      183943707
+    ],
+    "Lectern-0.18.0-win.zip": [
+      "74160f3c3c37ec488ad2848127160727c74d608635bf038ce32f2e0646f1c981",
+      255507768
+    ],
+    "SHA256SUMS.txt": [
+      "857eb656958389586cdf4522737303890709c53c67f4c672e6455834d54c046a",
+      828
+    ]
+  },
+  "v0.17.1": {
+    "Lectern-0.17.1-arm64.dmg": [
+      "b4372131bf47a91b98aa3e326a2721b79859110fe043c3c8d0e60ffbc3aac00f",
+      226761950
+    ],
+    "Lectern-0.17.1-arm64-mac.zip": [
+      "de4388da855936fa94cbaf06ef8bd2f262a902993ac381b1bd9134e8e567325d",
+      226703915
+    ],
+    "Lectern-Setup-0.17.1.exe": [
+      "c52f6a3f3d8cf8b8c61caf26c403ebbfc9b86453c4ec2626d91dc3175f5ae01e",
+      183936215
+    ],
+    "Lectern-0.17.1-win.zip": [
+      "27a44cee617c7deeaa23c2577ce09181cd0ec4f86b16e449824a05c3ffa26952",
+      255488113
+    ],
+    "SHA256SUMS.txt": [
+      "2ee9d94c41b424580b08d3bfc53936b0f8d69415036140ccae5295487ba989ca",
+      828
+    ]
+  },
+  "v0.17.0": {
+    "Lectern-0.17.0-arm64.dmg": [
+      "247d7f206cb8126068b0102dde0790438ed750acd258f65a73ad91d370425140",
+      226762833
+    ],
+    "Lectern-0.17.0-arm64-mac.zip": [
+      "7accc303fc379aaa9e9579703f7d85800cf25e0ecf7080adef215c24251a1589",
+      226705731
+    ],
+    "Lectern-Setup-0.17.0.exe": [
+      "ca379cfb705d40c2fa3f66365a2ee14bda8065ebd92d937512cb374bd9119daf",
+      183935233
+    ],
+    "Lectern-0.17.0-win.zip": [
+      "8279199ef573c9f833b33684caae7787b54e66b898f869eac643972f3af3a3aa",
+      255487940
+    ],
+    "SHA256SUMS.txt": [
+      "d9b0b41821e78d9c0ed102a6f3068eb0b963e495482293e5641b655006fbda47",
+      828
+    ]
+  },
+  "v0.16.0": {
+    "Lectern-0.16.0-arm64.dmg": [
+      "3d202c56dd50dff80d586042923ad0eaf5e9fe91e6f25736a382e61043f8097f",
+      226748855
+    ],
+    "Lectern-0.16.0-arm64-mac.zip": [
+      "10a6f86d49b2a40a99c7f78a8bf6acdb6d7b1b99b5eda2476bb88d9fc0e1733f",
+      226696397
+    ],
+    "Lectern-Setup-0.16.0.exe": [
+      "b4f18c11c4a0320ff3c5fdc788788f05c3b01c1222d74d824c7b7f6cf7ab953a",
+      183932539
+    ],
+    "Lectern-0.16.0-win.zip": [
+      "59ac70074e4fb8546f00fe359334e068cc13f5af6ebc00ce1475ae6bda08c05d",
+      255475335
+    ],
+    "SHA256SUMS.txt": [
+      "823b81bb1398ea98a489c0c98368005150f36fc7317be96b21147e2de14eeaa8",
+      828
+    ]
+  },
+  "v0.15.1": {
+    "Lectern-0.15.1-arm64.dmg": [
+      "4489adb36960a126e0b7f494bf8c48ce71eb78f71baa8b2d4a73119233e2e7ed",
+      226725006
+    ],
+    "Lectern-0.15.1-arm64-mac.zip": [
+      "966faaef45f2e3cb2ce6a8aecc1346b5cfec5d0c9ac7b3c9bc45bc5686dc08b3",
+      226688754
+    ],
+    "Lectern-Setup-0.15.1.exe": [
+      "35ca294fbeff111bff4d60c74d17711c4b77e30c840494e56cb9216391c17e65",
+      183909925
+    ],
+    "Lectern-0.15.1-win.zip": [
+      "9c8dba85e411ed254958ee4a07a8596a0b4d51f84a69c128d87fb16621a7f221",
+      255471475
+    ],
+    "SHA256SUMS.txt": [
+      "8193a82a7caa01de8d4160d91d280ab25ea1843c7bae57d0e2a13020a4f3a151",
+      828
+    ]
+  },
+  "v0.15.0": {
+    "Lectern-0.15.0-arm64.dmg": [
+      "e2f31419879943b3bebb5dfb188cfecadde36ba0a81470037bd1766c68ac21db",
+      226712122
+    ],
+    "Lectern-0.15.0-arm64-mac.zip": [
+      "87c54a43e455ddb58e9fc83532cb803934a9442cccfcfd6f089fa8c17a76844a",
+      226691043
+    ],
+    "Lectern-Setup-0.15.0.exe": [
+      "2d2ba63f9946b63313bcccfa1c7f286e19f79285981faed159f02bb02f54dfa8",
+      183925346
+    ],
+    "Lectern-0.15.0-win.zip": [
+      "cef4f07a0fb2d60ebba88d8f3a7a1d84b6a79bdb6cd9fe033b33a0f75fb020f3",
+      255468499
+    ],
+    "SHA256SUMS.txt": [
+      "63156f6742b5c2ae6ca9177f6eade24e334a9a66bd20325e58929d8f0ec5c5ab",
+      624
+    ]
+  },
+  "v0.14.2": {
+    "Lectern-0.14.2-arm64.dmg": [
+      "4e84f400c8b122ea20c21752dfa28770deb284b83eb4b0de8134f905c6969496",
+      226764736
+    ],
+    "Lectern-0.14.2-arm64-mac.zip": [
+      "fa8f12caa90a654cd61f8de8625d1e09d7e517411a9b3830fa09450b3e44a824",
+      226683291
+    ],
+    "Lectern-Setup-0.14.2.exe": [
+      "ebee8c45393372f0aca875851fde9be9157cb6b522e43326f149a075d8a44765",
+      183914648
+    ],
+    "Lectern-0.14.2-win.zip": [
+      "2fd373bf9246c709e9dc1543e5f11d8e360de6ca7558328fe12a52df4e9d5582",
+      255464440
+    ],
+    "SHA256SUMS.txt": [
+      "0f390e4cf2924ade51347560ed9a306128a131b0b9b9ec67fa607dee6097a251",
+      624
+    ]
+  },
+  "v0.14.1": {
+    "Lectern-0.14.1-arm64.dmg": [
+      "83e520bd8febcba576012fdacc00f22c79010f205b9412e92a1bbe8160b0fff0",
+      226767678
+    ],
+    "Lectern-0.14.1-arm64-mac.zip": [
+      "3013189a1e8fc0577ff39c942a89e429213c17b9de96550a2671c13ed21bc29f",
+      226684174
+    ],
+    "Lectern-Setup-0.14.1.exe": [
+      "8bfc237554a6016f38b58962da32ab7ff781a493929044b7864bc0c6b74cb4e7",
+      183914853
+    ],
+    "Lectern-0.14.1-win.zip": [
+      "b33f2755b414c5163e5fbc6e09d42c8606a9a2dcc55d60c3029c70eb4ee75f43",
+      255464729
+    ],
+    "SHA256SUMS.txt": [
+      "7ab6f8698e7959ee5b9727b2023abce5bdb901b7f29139a58825188753d4843f",
+      624
+    ]
+  },
+  "v0.14.0": {
+    "Lectern-0.14.0-arm64.dmg": [
+      "20f316cf4036de123d9395488571bdd0234d30245fd28d9fc89053c482bef253",
+      226662765
+    ],
+    "Lectern-0.14.0-arm64-mac.zip": [
+      "2064d29d786291fac5b00a1a6037a4904b8bbdda857c8a33c73a7ea97e4de93e",
+      226638190
+    ],
+    "Lectern-Setup-0.14.0.exe": [
+      "aff22237afbfe6e77f11cb7ba27594338a2811a11eef6f55e4faa5bead95b8dc",
+      183791664
+    ],
+    "Lectern-0.14.0-win.zip": [
+      "ab47d065bdcb4608c835da7374ef01c2d7e4949ede933e8661c9012c38e8c333",
+      255419680
+    ],
+    "SHA256SUMS.txt": [
+      "7d1a8cf3a2c2eb6876132ce3b57a8651de88d83e419960eab5b1bfb292155f8a",
+      624
+    ]
+  },
+  "v0.13.0": {
+    "Lectern-0.13.0-arm64.dmg": [
+      "d5dd8da89f7bb5843b30c7eab94eb523ee5950ce16f3bd343197370d551485c8",
+      226582821
+    ],
+    "Lectern-0.13.0-arm64-mac.zip": [
+      "fe5b789bda32a12625614bd5834ba41394fa5bab14bebf1f994283ff41b02297",
+      226539730
+    ],
+    "Lectern-Setup-0.13.0.exe": [
+      "46b971c5daf341159b933e5b43a37c5e2791bcc16c49ee673db79634fb62f89f",
+      183770710
+    ],
+    "Lectern-0.13.0-win.zip": [
+      "0cbcec2f5336414eb40d766bcfc6c08dbfb7e54655c0286b2bc88e3ee7aa655e",
+      255321141
+    ],
+    "SHA256SUMS.txt": [
+      "47cbec334309a0e490816c705cc68b41ece8577526201d57e78c85f09341f578",
+      828
+    ]
+  },
+  "v0.12.1": {
+    "Lectern-0.12.1-arm64.dmg": [
+      "25c2d76dc04ad5d8351bed99149943ff6fa845cf5e931552eddee57c0a5b5105",
+      226557657
+    ],
+    "Lectern-0.12.1-arm64-mac.zip": [
+      "061d37a67a85342a761e60366117b6cfce55212f2ab466b99f98a06e05d67f29",
+      226506568
+    ],
+    "Lectern-Setup-0.12.1.exe": [
+      "2688036a5b04cb033128e9041b4c8115f2b1cbc4b7d8b76ffede92eb6f75aa41",
+      183718824
+    ],
+    "Lectern-0.12.1-win.zip": [
+      "38d9090cf815d995a2270adf045b65df7ce6d144a83b37fca2584fb6f96a4b5f",
+      255295149
+    ],
+    "SHA256SUMS.txt": [
+      "f50d1f6bf6ce71e7ce20ed19afda2a8c8eefccc70195dde0a606407e77a8629b",
+      828
+    ]
+  },
+  "v0.12.0": {
+    "Lectern-0.12.0-arm64.dmg": [
+      "27d03a4597916869fec28f74573e9e8ac928ca49997583f3a70b816ea6bbff84",
+      226556793
+    ],
+    "Lectern-0.12.0-arm64-mac.zip": [
+      "bc72067e6f4f532aea88dc43b2823b890f40813e13d56d5918fe780b42118c48",
+      226505085
+    ],
+    "Lectern-Setup-0.12.0.exe": [
+      "8fd72ba69570c1b6ffc199cc674ec116edee9397f1a9c6386225fe6fc266d3d8",
+      183719387
+    ],
+    "Lectern-0.12.0-win.zip": [
+      "305541c32ae462c26909a1698a1f6c0e1f743b9f5a66ca8cbfa5a71652045ae5",
+      255295227
+    ],
+    "SHA256SUMS.txt": [
+      "9826b7b0424668c0182274225fa455fc8f59e44b90c7901c8bec5768ac042dfd",
+      828
+    ]
+  },
+  "v0.11.2": {
+    "Lectern-0.11.2-arm64.dmg": [
+      "4f484f1a723b820af515d57d3b5ea61e258f912f5959bfc0af0b751a8139a9ae",
+      226550225
+    ],
+    "Lectern-0.11.2-arm64-mac.zip": [
+      "90ddcedf4e0dd55a23dd80a1124b6fd9d1dc7257ded67da1c3835241b4cf04e3",
+      226498438
+    ],
+    "Lectern-Setup-0.11.2.exe": [
+      "bdc44ed051d82c68e60383c6e0f24ff076fb1c37e3b77e26eaff1fbad14626e8",
+      183707932
+    ],
+    "Lectern-0.11.2-win.zip": [
+      "daf945ba259c26054962d7307eb9fab5b72b4b8a07950068a803b0a5ee7ee433",
+      255283202
+    ],
+    "SHA256SUMS.txt": [
+      "cd3015270e8938a82cca46af7abba8793a0795d7bc8f7c9664d660ceb65fdc2a",
+      828
+    ]
+  }
+}
