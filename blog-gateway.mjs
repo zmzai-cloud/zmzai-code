@@ -13,8 +13,8 @@ function sameToken(actual, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function createMuzhiGateway({ muzhiUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onExpired = () => {} } = {}) {
-  const muzhi = endpoint(muzhiUrl, allowLoopbackHttp);
+export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onExpired = () => {} } = {}) {
+  const blog = endpoint(blogUrl, allowLoopbackHttp);
   const relay = endpoint(relayUrl, allowLoopbackHttp);
   const capability = randomBytes(32).toString('hex');
   const pathCapability = allowPathCapability ? randomBytes(32).toString('hex') : undefined;
@@ -41,8 +41,8 @@ export async function createMuzhiGateway({ muzhiUrl, relayUrl, allowLoopbackHttp
 
   async function login(email, password) {
     cookie = null;
-    const response = await fetch(`${muzhi}/api/auth/login`, {
-      method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(muzhi).origin },
+    const response = await fetch(`${blog}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(blog).origin },
       body: JSON.stringify({ email, password }), redirect: 'manual', signal: AbortSignal.timeout(15000),
     });
     const cookies = response.headers.getSetCookie();
@@ -74,7 +74,7 @@ export async function createMuzhiGateway({ muzhiUrl, relayUrl, allowLoopbackHttp
     let ok = !active;
     try {
       if (active) {
-        const response = await fetch(`${muzhi}/api/auth/logout`, { method: 'POST', headers: { cookie: active, origin: new URL(muzhi).origin }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+        const response = await fetch(`${blog}/api/auth/logout`, { method: 'POST', headers: { cookie: active, origin: new URL(blog).origin }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
         ok = response.ok;
       }
     } catch { ok = false; }

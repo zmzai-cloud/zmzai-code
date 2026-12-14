@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createMuzhiGateway } from './muzhi-gateway.mjs';
+import { createBlogGateway } from './blog-gateway.mjs';
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
 const close = server => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
 
-test('Muzhi 登录后的模型和流式请求只通过随机凭据注入会话', async t => {
+test('ZMZAI 登录后的模型和流式请求只通过随机凭据注入会话', async t => {
   const seen = [];
   const upstream = createServer(async (req, res) => {
     let body = ''; for await (const part of req) body += part;
@@ -26,7 +26,7 @@ test('Muzhi 登录后的模型和流式请求只通过随机凭据注入会话',
   });
   const origin = await listen(upstream);
   t.after(() => close(upstream));
-  const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true });
   t.after(() => gateway.close());
   try {
     const wrong = await fetch(`${gateway.url}/relay/chat/completions`, { method: 'POST', headers: { authorization: 'Bearer wrong' } });
@@ -47,17 +47,17 @@ test('Muzhi 登录后的模型和流式请求只通过随机凭据注入会话',
 });
 
 test('登录失败与无效上游不产生可用会话', async () => {
-  await assert.rejects(createMuzhiGateway({ muzhiUrl: 'http://example.com', relayUrl: 'https://example.com/api/v1' }), /HTTPS/);
+  await assert.rejects(createBlogGateway({ blogUrl: 'http://example.com', relayUrl: 'https://example.com/api/v1' }), /HTTPS/);
   const upstream = createServer((_req, res) => res.writeHead(401).end('{"error":"bad"}'));
   const origin = await listen(upstream);
-  const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true });
   try {
     assert.equal((await gateway.login('bad@example.test', 'bad')).ok, false);
     await assert.rejects(gateway.models(), /未登录/);
   } finally { await gateway.close(); await close(upstream); }
 });
 
-test('对照用路径令牌只允许模型目录和聊天，转发时带同一 Muzhi 会话', async t => {
+test('对照用路径令牌只允许模型目录和聊天，转发时带同一 ZMZAI 会话', async t => {
   const upstream = createServer((req, res) => {
     if (req.url === '/api/auth/login') { res.setHeader('set-cookie', 'muzhi_session=compare-session; Path=/'); res.end('{}'); return; }
     if (req.headers.cookie !== 'muzhi_session=compare-session') { res.writeHead(401).end(); return; }
@@ -67,7 +67,7 @@ test('对照用路径令牌只允许模型目录和聊天，转发时带同一 M
   });
   const origin = await listen(upstream);
   t.after(() => close(upstream));
-  const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, allowPathCapability: true });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, allowPathCapability: true });
   t.after(() => gateway.close());
   await gateway.login('a@example.test', 'password');
   assert.ok(gateway.pathCapability);

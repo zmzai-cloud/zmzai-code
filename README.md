@@ -1,6 +1,6 @@
 # ZMZAI Code
 
-中文桌面编程工作台。通过 Muzhi 登录，使用现有 Relay 模型，在项目目录里读代码、改文件、查看差异和运行测试。
+中文桌面编程工作台。通过 ZMZAI 账号登录，使用现有 Relay 模型，在项目目录里读代码、改文件、查看差异和运行测试。
 
 [下载 macOS Apple Silicon 版](https://github.com/zmzai-cloud/zmzai-code/releases/tag/zmzai-code-v1.0.0) · [使用指南](https://lectern.zmzai.cloud/features.html) · [四轮项目验证](docs/evaluation-1.0.0.md) · [官网维护](website/README.md) · [反馈问题](https://github.com/zmzai-cloud/zmzai-code/issues)
 
@@ -9,7 +9,7 @@
 ## 开始使用
 
 1. 从 1.0.1 起，解压后将 `ZMZAI Code.app` 拖入「应用程序」。从旧版切换时请先退出旧应用，手动换装一次，避免两个程序共用数据目录。
-2. 登录 Muzhi。会话存放在系统钥匙串，应用不保存密码。使用「账户与用量」查看可用余额和请求数，费用以 Relay 账单为准。
+2. 登录 ZMZAI 账号。会话存放在系统钥匙串，应用不保存密码。使用「账户与用量」查看可用余额和请求数，费用以 Relay 账单为准。
 3. 打开自己的项目，或使用 `~/ZMZAI Code/default-workspace`。升级会保留旧文件和原项目的路径，不导入旧产品的历史会话。
 4. 可先发「阅读这个项目，列出入口和测试命令，先别改文件」。发送前核对模型、推理强度和访问模式。支持该档位的 GLM 5.3 与 Flash 新会话初始使用「最小」，需要时从输入框切换。
 5. 运行中登录过期会弹出登录窗口。重新登录后，核对已经完成的修改，再继续任务。关闭了登录窗口时，可从「账户与用量」重新打开。独立 Web 模式会在启动终端打印新的本机登录入口。

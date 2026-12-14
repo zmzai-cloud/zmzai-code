@@ -136,7 +136,7 @@ function customizeWorkbench(name, source, { required = true } = {}) {
       'const interruptible=running&&!primaryStops&&(continuable||subagent===null)');
     edit('"aria-label":primaryLabel,"aria-busy":sending', '"aria-label":primaryLabel,"data-retry":primaryRetries||void 0,"aria-busy":sending');
   } else if (name === 'dsh-client-ui-settings-account') {
-    // Muzhi owns sign-in. Preserve the upstream sign-out action if a user
+    // Blog handles sign-in. Preserve the upstream sign-out action if a user
     // already has a separate provider session, and never attach diagnostics.
     edit('children:signedIn?label:t(`more`)', 'children:signedIn?label:t(`settings`)===`设置`?`工作台`:t(`more`)');
     edit('id:`signin`,label:t(`signIn`),icon:(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconUserOutlineMedium,{size:16})',

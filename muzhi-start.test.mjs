@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { startDsh } from './muzhi-start.mjs';
 
 test('DSH 启动配置映射模型并只传入临时令牌', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'muzhi-start-test-'));
+  const dir = await mkdtemp(join(tmpdir(), 'blog-start-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const childFile = join(dir, 'fake-dsh.cjs');
   await writeFile(childFile, `const fs=require('fs'); const i=process.argv.indexOf('--port'); fs.writeFileSync(${JSON.stringify(join(dir, 'env.json'))}, JSON.stringify({ key: process.env.ZMZAI_RELAY_API_KEY, home: process.env.DSH_HOME })); console.log('dsh web: http://127.0.0.1:'+process.argv[i+1]+'/?token=fake'); setInterval(()=>{},1000);`);
@@ -72,4 +72,11 @@ test('离线恢复时保留凭据并回到登录页，工作台本身启动异�
   assert.equal(await restoreAndStart(offline,()=>assert.fail(),()=>{fallback=true;}),null);
   assert.equal(fallback,true);
   await assert.rejects(restoreAndStart({restore:async()=>({ok:true,catalog:{}})},async()=>{throw Error('启动失败')},()=>assert.fail()),/启动失败/);
+});
+
+test('Blog 默认地址、旧环境变量和新配置优先级', async () => {
+  const { resolveBlogUrl } = await import('./muzhi-start.mjs');
+  assert.equal(resolveBlogUrl({}), 'https://blog.zmzai.cloud');
+  assert.equal(resolveBlogUrl({ MUZHI_URL: 'https://old.example' }), 'https://old.example');
+  assert.equal(resolveBlogUrl({ BLOG_URL: 'https://new.example', MUZHI_URL: 'https://old.example' }), 'https://new.example');
 });

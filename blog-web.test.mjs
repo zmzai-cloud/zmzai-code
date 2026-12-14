@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createMuzhiGateway } from './muzhi-gateway.mjs';
-import { createLoginHandler } from './muzhi-web.mjs';
+import { createBlogGateway } from './blog-gateway.mjs';
+import { createLoginHandler } from './blog-web.mjs';
 
 test('浏览器登录只接受本地来源和一次性令牌，返回启动入口而不暴露会话', async t => {
   const upstream = createServer((req, res) => {
@@ -15,7 +15,7 @@ test('浏览器登录只接受本地来源和一次性令牌，返回启动入�
   const origin = `http://127.0.0.1:${upstream.address().port}`;
   let started = 0;
   const handler = createLoginHandler({ token: 'test-token', start: async catalog => { started++; assert.equal(catalog.models[0].model, 'demo'); return 'http://127.0.0.1:9999/?token=example'; } });
-  const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, onHttp: handler });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, onHttp: handler });
   t.after(() => gateway.close());
   const loginPage = await (await fetch(gateway.url)).text();
   assert.match(loginPage, /ZMZAI Code/);
@@ -34,7 +34,7 @@ test('浏览器登录只接受本地来源和一次性令牌，返回启动入�
 
 test('会话过期重新签发一次性票据，旧票据不可重用',async t=>{
   const handler=createLoginHandler({token:'first',start:async()=>'ok'});
-  const g=await createMuzhiGateway({muzhiUrl:'https://example.test',relayUrl:'https://example.test/api/v1',onHttp:handler});
+  const g=await createBlogGateway({blogUrl:'https://example.test',relayUrl:'https://example.test/api/v1',onHttp:handler});
   t.after(()=>g.close());
   const ticket=handler.renew();
   assert.notEqual(ticket,'first');assert.ok(ticket.length>=40);

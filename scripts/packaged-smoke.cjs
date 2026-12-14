@@ -78,7 +78,7 @@ async function smoke() {
         ZMZAI_DSH_HOME: join(home, 'workspace'), ZMZAI_DESKTOP_HOME: desktop,
         ZMZAI_SESSION_EPHEMERAL: '1', ZMZAI_KEYCHAIN_NAMESPACE: 'cloud.zmzai.test.' + randomUUID(),
         ...(live ? { RELAY_MODEL: process.env.RELAY_MODEL || 'glm-5.3-flash' }
-          : { MUZHI_URL: 'https://127.0.0.1:1', RELAY_URL: 'https://127.0.0.1:1/api/v1' }),
+          : { BLOG_URL: 'https://127.0.0.1:1', MUZHI_URL: 'https://127.0.0.1:1', RELAY_URL: 'https://127.0.0.1:1/api/v1' }),
       },
     });
     const page = await electronApp.firstWindow({ timeout: 30000 });
@@ -101,7 +101,7 @@ async function smoke() {
     assert.equal(new URL(page.url()).hostname, '127.0.0.1');
     assert.match(await page.title(), /ZMZAI Code/);
     const body = await page.locator('body').innerText();
-    assert.match(body, /Muzhi/);
+    assert.match(body, /使用 (?:ZMZAI|Muzhi) 账号登录/);
     assert.doesNotMatch(body, /DeepSeek Harness|\bDSH\b|Lectern/i);
     assert.equal(await page.locator('#password[type="password"]').isVisible(), true);
     assert.equal(await page.locator('#submit').isEnabled(), true);

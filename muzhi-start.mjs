@@ -5,12 +5,16 @@ import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
-import { createMuzhiGateway } from './muzhi-gateway.mjs';
-import { createLoginHandler } from './muzhi-web.mjs';
+import { createBlogGateway } from './blog-gateway.mjs';
+import { createLoginHandler } from './blog-web.mjs';
 import { sandboxProfile } from './compare-sandbox.mjs';
 import { createKeychainStore } from './keychain-store.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
+export function resolveBlogUrl(env = process.env) {
+  return env.BLOG_URL || env.MUZHI_URL || 'https://blog.zmzai.cloud';
+}
+
 export function resolveDshHome({ platform = process.platform, homeDir = homedir(), env = process.env } = {}) {
   if (env.ZMZAI_DSH_HOME) return resolve(env.ZMZAI_DSH_HOME);
   if (platform === 'darwin') return join(homeDir, 'Library', 'Application Support', 'zmzai-dsh');
@@ -107,8 +111,8 @@ export async function main() {
   const token = randomBytes(24).toString('hex');
   let dsh, gateway, runningUrl, reauthUrl;
   const send = message => { if (process.connected && process.send) process.send(message); };
-  const muzhiUrl = process.env.MUZHI_URL || 'https://muzhi.zmzai.cloud';
-  const store = process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: muzhiUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
+  const blogUrl = resolveBlogUrl();
+  const store = process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
   const start = async catalog => {
     if (runningUrl && dsh?.exitCode === null && dsh.signalCode === null) {
       reauthUrl = undefined;
@@ -142,7 +146,7 @@ export async function main() {
     if (process.connected) send({ type: 'session-expired', url: reauthUrl });
     else console.log('登录已过期，请在本机重新登录 ' + reauthUrl);
   };
-  gateway = await createMuzhiGateway({ onExpired, muzhiUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
+  gateway = await createBlogGateway({ onExpired, blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
   if (process.argv.includes('--logout')) {
     try {
       const result = await gateway.logout();
@@ -169,7 +173,7 @@ export async function main() {
       const data = await gateway.account();
       send({ type: 'account', ...data });
     } catch {
-      if (!reauthUrl) send({ type: 'account', error: runningUrl ? '暂时无法获取余额，请稍后重试。' : '请先登录 Muzhi。' });
+      if (!reauthUrl) send({ type: 'account', error: runningUrl ? '暂时无法获取余额，请稍后重试。' : '请先登录 ZMZAI 账号。' });
     }
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void stop(); });

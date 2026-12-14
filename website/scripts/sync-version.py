@@ -16,7 +16,7 @@ REPO = 'https://github.com/zmzai-cloud/zmzai-code'
 META = {
     'index': ('Mac 上的 AI 编程工作台', '用中文描述需求，让 ZMZAI Code 在你的本地项目中查找实现、修改代码、运行测试。查看交互示例和工作台实拍，下载 Apple Silicon 版。'),
     'why': ('功能介绍', '在 ZMZAI Code 工作台里阅读代码、修改文件并独立验证结果，了解数据如何在本机和模型服务间流转。'),
-    'features': ('快速上手', '下载安装 ZMZAI Code，登录 Muzhi 账号，选择模型和工作区，检查文件变更、测试结果，更新或回滚应用。'),
+    'features': ('快速上手', '下载安装 ZMZAI Code，登录 ZMZAI 账号，选择模型和工作区，检查文件变更、测试结果，更新或回滚应用。'),
     'roadmap': ('常见问题', '排查 ZMZAI Code 安装、登录、模型、工作区访问、任务超时和版本回滚问题。'),
     'changelog': ('更新日志', '查看 ZMZAI Code 的当前版本、变更说明及历史发布记录。'),
     'download': ('下载与安装', '下载 ZMZAI Code macOS Apple Silicon 调试版 ZIP，核对文件大小和 SHA-256，了解签名状态和安装步骤。'),

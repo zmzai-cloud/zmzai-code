@@ -22,9 +22,11 @@ async function invokeKeychain(action, service, value = '') {
 }
 export function createKeychainStore({ origin, namespace = 'cloud.zmzai.dsh.session', invoke = invokeKeychain }) {
   const url = new URL(origin);
-  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Muzhi 地址必须为 HTTPS');
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Blog 地址必须为 HTTPS');
   if (!/^[a-zA-Z0-9.-]{1,100}$/.test(namespace)) throw new Error('钥匙串命名空间无效');
-  const service = `${namespace}.${createHash('sha256').update(url.origin).digest('hex')}`;
+  // 官方域名迁移后沿用原钥匙串条目，自定义服务仍按完整 origin 隔离。
+  const accountOrigin = url.origin === 'https://blog.zmzai.cloud' ? 'https://muzhi.zmzai.cloud' : url.origin;
+  const service = `${namespace}.${createHash('sha256').update(accountOrigin).digest('hex')}`;
   return {
     get: async () => (await invoke('get', service)) || null,
     set: async value => { await invoke('set', service, value); },

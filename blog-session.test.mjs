@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createMuzhiGateway } from './muzhi-gateway.mjs';
+import { createBlogGateway } from './blog-gateway.mjs';
 
 function memoryStore() { let value = null; return { async get() { return value }, async set(v) { value = v }, async delete() { value = null } }; }
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
@@ -17,12 +17,12 @@ test('登录存储会话，重启验证后恢复，退出撤销并删除', async
   const origin = await listen(upstream);
   t.after(() => new Promise(r => { upstream.closeAllConnections(); upstream.close(r); }));
   const store = memoryStore();
-  const options = { muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, sessionStore: store };
-  const first = await createMuzhiGateway(options);
+  const options = { blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, sessionStore: store };
+  const first = await createBlogGateway(options);
   await first.login('x@example.test', 'password');
   assert.equal(await store.get(), 'muzhi_session=valid');
   await first.close();
-  const second = await createMuzhiGateway(options); t.after(() => second.close());
+  const second = await createBlogGateway(options); t.after(() => second.close());
   assert.equal((await second.restore()).ok, true);
   assert.equal((await second.models()).models[0].model, 'demo');
   assert.equal((await second.logout()).ok, true);
@@ -37,7 +37,7 @@ test('恢复时仅认证失败删除会话；网络故障保留以便重试', as
   const origin = await listen(upstream);
   t.after(() => new Promise(r => { upstream.closeAllConnections(); upstream.close(r); }));
   const store = memoryStore(); await store.set('muzhi_session=expired');
-  const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, sessionStore: store });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, sessionStore: store });
   t.after(() => gateway.close());
   assert.equal((await gateway.restore()).ok, false);
   assert.equal(await store.get(), null);
@@ -51,7 +51,7 @@ test('远端登出失败仍清除本地并返回未确认', async t => {
   const origin = await listen(upstream);
   t.after(() => new Promise(r => { upstream.closeAllConnections(); upstream.close(r); }));
   const store = memoryStore(); await store.set('muzhi_session=valid');
-  const gateway = await createMuzhiGateway({ muzhiUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, sessionStore: store });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true, sessionStore: store });
   t.after(() => gateway.close());
   assert.equal((await gateway.logout()).ok, false);
   assert.equal(await store.get(), null);
@@ -72,7 +72,7 @@ test('请求失效仅触发一次重新登录，旧请求迟到的 401 不能清
   const origin=await listen(upstream);
   t.after(()=>new Promise(r=>{upstream.closeAllConnections();upstream.close(r);}));
   const store=memoryStore();
-  const g=await createMuzhiGateway({muzhiUrl:origin,relayUrl:origin+'/api/v1',allowLoopbackHttp:true,sessionStore:store,onExpired:()=>{expire++;}});
+  const g=await createBlogGateway({blogUrl:origin,relayUrl:origin+'/api/v1',allowLoopbackHttp:true,sessionStore:store,onExpired:()=>{expire++;}});
   t.after(()=>g.close());
   const chat=()=>fetch(g.url+'/relay/chat/completions',{method:'POST',headers:{authorization:'Bearer '+g.capability},body:'{}'});
   await g.login('user','test');
@@ -96,7 +96,7 @@ test('客户端取消未返回首包的请求时立即停止 Relay 请求',async
   });
   const origin=await listen(upstream);
   t.after(()=>new Promise(r=>{upstream.closeAllConnections();upstream.close(r);}));
-  const g=await createMuzhiGateway({muzhiUrl:origin,relayUrl:origin+'/api/v1',allowLoopbackHttp:true});
+  const g=await createBlogGateway({blogUrl:origin,relayUrl:origin+'/api/v1',allowLoopbackHttp:true});
   t.after(()=>g.close());
   await g.login('user','test');
   const controller=new AbortController();

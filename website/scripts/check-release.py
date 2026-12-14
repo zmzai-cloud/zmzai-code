@@ -104,7 +104,7 @@ def main():
     require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
     require('checksum' in home.ids and 'download' in home.ids, '缺少校验值或下载入口')
     guide = (ROOT / 'features.html').read_text(encoding='utf-8')
-    for must in (filename, '回滚上一版本', 'Muzhi', 'Relay', '重启并更新', 'Apple Developer ID'):
+    for must in (filename, '回滚上一版本', 'ZMZAI 账号', 'Relay', '重启并更新', 'Apple Developer ID'):
         require(must in guide, f'使用文档缺少 {must}')
     for asset in re.findall(r'url\(/(fonts/[^)]+)\)', (ROOT / 'theme.css').read_text(encoding='utf-8')):
         require((ROOT / asset).is_file(), f'缺失字体 {asset}')
