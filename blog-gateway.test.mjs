@@ -77,3 +77,67 @@ test('对照用路径令牌只允许模型目录和聊天，转发时带同一 Z
   assert.equal((await fetch(`${base}/other`)).status, 404);
   assert.equal((await fetch(`${gateway.url}/wrong/api/v1/models`)).status, 404);
 });
+
+test('GLM-5.3 历史图片由 Flash 单独读取，后续文字流和工具保持原模型，缓存随登录清除', async t => {
+  const seen = [];
+  let failure = false;
+  const upstream = createServer(async (req, res) => {
+    if (req.url.endsWith('/models')) return res.end(JSON.stringify({ models: [
+      { model: 'glm-5.3', inputModalities: ['text'] },
+      { model: 'glm-5.3-flash', inputModalities: ['text', 'image'] },
+    ] }));
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const data = JSON.parse(body);
+    seen.push(data);
+    if (data.model === 'glm-5.3-flash') {
+      if (failure) return res.writeHead(503).end();
+      return res.end(JSON.stringify({ choices: [{ message: { content: '蓝色圆形 73926' } }] }));
+    }
+    res.setHeader('content-type', 'text/event-stream');
+    res.end('data: 73943\n\n');
+  });
+  const origin = await listen(upstream);
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: origin, allowLoopbackHttp: true,
+    sessionStore: { get: async () => 'muzhi_session=fixture', delete: async () => {} } });
+  t.after(async () => { await gateway.close(); await close(upstream); });
+  assert.equal((await gateway.restore()).catalog.models[0].imageReader, 'glm-5.3-flash');
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,YWJj' } };
+  const payload = { model: 'glm-5.3', stream: true, tools: [{ type: 'function' }], messages: [
+    { role: 'user', content: [image] }, { role: 'assistant', content: '73926' }, { role: 'user', content: '前面的数字加17' },
+  ] };
+  const send = data => fetch(gateway.url + '/relay/chat/completions', { method: 'POST',
+    headers: { authorization: 'Bearer ' + gateway.capability, 'content-type': 'application/json' }, body: JSON.stringify(data) });
+  for (let i = 0; i < 2; i++) assert.equal(await (await send(payload)).text(), 'data: 73943\n\n');
+  assert.deepEqual(seen.map(r => r.model), ['glm-5.3-flash', 'glm-5.3', 'glm-5.3']);
+  assert.equal(seen[0].messages.length, 1);
+  assert.deepEqual(seen[0].messages[0].content[1], image);
+  assert.equal(seen[0].tools, undefined);
+  assert.doesNotMatch(JSON.stringify(seen[0]), /前面的数字/);
+  assert.deepEqual(seen[1].tools, payload.tools);
+  assert.equal(seen[1].stream, true);
+  assert.match(seen[1].messages[0].content[0].text, /蓝色圆形/);
+  assert.doesNotMatch(JSON.stringify(seen[1]), /base64/);
+  await send({ ...payload, model: 'glm-5.4' });
+  assert.deepEqual(seen[3].messages, payload.messages);
+  await send({ ...payload, messages: payload.messages.slice(1) });
+  assert.equal(seen[4].model, 'glm-5.3');
+  await gateway.clear();
+  await gateway.restore();
+  failure = true;
+  const response = await send(payload);
+  assert.equal(response.status, 503);
+  assert.match(await response.text(), /辅助识图失败/);
+  assert.deepEqual(seen.slice(5).map(r => r.model), ['glm-5.3-flash']);
+});
+
+test('原生支持图片或没有可用辅助模型时不覆盖目录', async () => {
+  const { assistedCatalog } = await import('./vision.mjs');
+  for (const models of [
+    [{ model: 'glm-5.3', inputModalities: ['text'] }],
+    ['glm-5.3', 'glm-5.3-flash'].map(model => ({ model, inputModalities: ['text', 'image'] })),
+  ]) {
+    const catalog = { models };
+    assert.equal(assistedCatalog(catalog), catalog);
+  }
+});

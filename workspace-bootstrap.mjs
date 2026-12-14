@@ -24,3 +24,11 @@ WorkspaceRegistry.prototype[Service.init] = async function () {
   const replacement = await this.create(target, '默认工作区');
   await this.setState({ ...this.requireState(), defaultWorkspaceId: replacement.id });
 };
+
+// Agent presets each install tool-web. Hide its stock search when no backend
+// exists, leaving the independently namespaced, paid Relay MCP tool intact.
+import { WebRuntime } from '@deepseek-ai/dsh-web';
+const searchReady = WebRuntime.prototype.searchReady;
+WebRuntime.prototype.searchReady = async function (provider) {
+  return this.listProviders().search.length > 0 && searchReady.call(this, provider);
+};

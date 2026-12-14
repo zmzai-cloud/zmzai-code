@@ -127,6 +127,8 @@ async function showAccount(info) {
   // Same unit conversion used by the Relay dashboard.
   const detail = info.error || '可用余额  ¥' + (info.availableMicros * 8 / 1e6).toFixed(2)
     + '\n本次登录已成功发起 ' + info.requests + ' 次模型请求，含自动生成标题等请求。'
+    + (info.tools ? '\nMCP 工具已成功调用 ' + info.mcpCalls + ' 次，合计 ¥' + (info.mcpMicros / 125000).toFixed(6)
+      + '\n' + info.tools.map(t => t.name + '  ¥' + (t.priceMicros / 125000).toFixed(6) + '/次').join('\n') : '')
     + '\n每轮 Token 用量可在消息底部查看，实际费用以 Relay 账单为准。';
   const result = await dialog.showMessageBox(window, { type: 'info', message: '账户与用量', detail,
     buttons: info.error ? ['知道了'] : ['完成','查看用量明细','充值'], cancelId: 0, defaultId: 0 });

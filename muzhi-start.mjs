@@ -1,3 +1,4 @@
+import { relayTools } from './relay-mcp.mjs';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
@@ -37,6 +38,7 @@ export function defaultEffort(model, requested) {
 export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, onChild = () => {} } = {}) {
   const models = (catalog.models ?? []).filter(m => typeof m.model === 'string').map(m => ({
     id: m.model,
+    ...(m.imageReader ? { name: `${m.model}（Flash 辅助识图）` } : {}),
     ...(m.maxInputTokens > 0 ? { contextWindow: m.maxInputTokens } : {}),
     ...(m.maxOutputTokens > 0 ? { maxTokens: m.maxOutputTokens } : {}),
     ...(Array.isArray(m.inputModalities) && m.inputModalities.includes('image') ? { input: ['text', 'image'] } : {}),
@@ -50,6 +52,12 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   const patch = [
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
     { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 75000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models } } } },
+    ...(relayTools(catalog).length ? [{ insert: [{
+      id: 'zmzai-relay-mcp', inject: ['credentials'], name: '@deepseek-ai/dsh-mcp-client',
+      config: { serverName: 'relay', transport: 'streamable-http', url: gateway.url+'/relay/mcp',
+        headers: { Authorization: 'Bearer ${credential:ZMZAI_RELAY_API_KEY}' }, expandTemplates: true,
+        startupTimeoutMs: 5000, toolCallTimeoutMs: 60000, failOnStartupError: false },
+    }] }] : []),
     { id: 'locale', config: { preference: 'zh' } },
     ...['llm-deepseek', 'llm-deepseek-account', 'deepseek-account', 'web-search-deepseek', 'web-deepseek-api',
       'ui-message-feedback', 'ui-settings-session-log', 'message-feedback', 'command-feedback',

@@ -1,3 +1,5 @@
+import { relayTools, serveMcp } from './relay-mcp.mjs';
+import { assistedCatalog, VisionError, withImageDescriptions } from './vision.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -18,7 +20,8 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   const relay = endpoint(relayUrl, allowLoopbackHttp);
   const capability = randomBytes(32).toString('hex');
   const pathCapability = allowPathCapability ? randomBytes(32).toString('hex') : undefined;
-  let cookie = null;
+  let cookie = null, visionCache = null;
+  let tools = [], mcpCalls = 0, mcpMicros = 0;
   let address, requests = 0, activeStreams = 0;
   // A delayed 401 belongs to its originating session, never to a subsequent login.
   async function expired(active) {
@@ -36,11 +39,11 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     if (!response.ok || active !== cookie) throw Error('获取余额失败');
     const { availableMicros } = await response.json();
     if (!Number.isSafeInteger(availableMicros) || availableMicros < 0) throw Error('余额格式不正确');
-    return { availableMicros, requests };
+    return { availableMicros, requests, ...(tools.length || mcpCalls ? { mcpCalls, mcpMicros, tools } : {}) };
   }
 
   async function login(email, password) {
-    cookie = null;
+    cookie = null; visionCache = null; tools = []; mcpCalls = mcpMicros = 0;
     const response = await fetch(`${blog}/api/auth/login`, {
       method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(blog).origin },
       body: JSON.stringify({ email, password }), redirect: 'manual', signal: AbortSignal.timeout(15000),
@@ -52,19 +55,25 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     try { await sessionStore?.set(session); } catch (error) { cookie = null; throw error; }
     return { ok: true };
   }
-  async function clear() { cookie = null; await sessionStore?.delete(); }
+  async function clear() { cookie = null; visionCache = null; tools = []; mcpCalls = mcpMicros = 0; await sessionStore?.delete(); }
   async function models() {
     if (!cookie) throw new Error('未登录');
     const active = cookie;
-    const response = await fetch(`${relay}/models`, { headers: { cookie }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+    const response = await fetch(`${relay}/models`, { headers: { cookie, "x-zmzai-code-tools":"1" }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
     if (response.status === 401 && active === cookie) await clear();
     if (!response.ok) throw new Error(`Relay 模型目录请求失败：HTTP ${response.status}`);
-    return response.json();
+    const catalog = await response.json();
+    if (active !== cookie) throw Error('登录状态已变更');
+    tools = relayTools(catalog);
+    const local = assistedCatalog(catalog);
+    visionCache = local === catalog ? null : (visionCache ?? new Map());
+    return local;
   }
   async function restore() {
     const saved = await sessionStore?.get();
     if (!saved) return { ok: false };
     if (typeof saved !== 'string' || !/^muzhi_session=[A-Za-z0-9._~-]+$/.test(saved)) { await clear(); return { ok: false }; }
+    if (cookie !== saved) visionCache = null;
     cookie = saved;
     try { return { ok: true, catalog: await models() }; }
     catch (error) { cookie = null; if (/HTTP 401$/.test(error.message)) return { ok: false }; throw error; }
@@ -83,6 +92,25 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   }
   const server = createServer(async (req, res) => {
     try {
+      if (req.url === '/relay/mcp') {
+        if (!cookie || !sameToken(req.headers.authorization, 'Bearer '+capability)) return res.writeHead(401).end();
+        const active = cookie;
+        const controller = new AbortController();
+        res.once('close',()=>{ if (!res.writableFinished) controller.abort(); });
+        await serveMcp(req,res,tools,async payload=>{
+          if (cookie !== active || controller.signal.aborted) throw Error('会话已结束');
+          onActivity(++activeStreams);
+          try {
+            const response = await fetch(relay+'/mcp',{method:'POST',headers:{cookie:active,'content-type':'application/json'},
+              redirect:'error',body:JSON.stringify(payload),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(55000)])});
+            if (response.status === 401) await expired(active);
+            if (response.ok && active === cookie) { mcpCalls++; mcpMicros += payload.priceMicros; }
+            if (response.ok && active !== cookie) throw Error('会话已变更');
+            return response;
+          } finally { onActivity(--activeStreams); }
+        });
+        return;
+      }
       const pathBase = pathCapability ? `/${pathCapability}/api/v1` : '';
       if (pathCapability && req.url === `${pathBase}/models` && req.method === 'GET') {
         if (!cookie) { res.writeHead(401).end(); return; }
@@ -102,7 +130,18 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       const controller = new AbortController();
       res.once('close', () => { if (!res.writableFinished) controller.abort(); });
       const headers = { 'content-type': req.headers['content-type'] || 'application/json', cookie };
-      const response = await fetch(`${relay}/chat/completions`, { method: 'POST', headers, body: req, duplex: 'half', redirect: 'manual', signal: controller.signal });
+      const send = (body, signal) => {
+        if (active !== cookie) throw new VisionError(401, '请重新登录');
+        return fetch(`${relay}/chat/completions`, { method: 'POST', headers, body, duplex: 'half', redirect: 'manual', signal });
+      };
+      const body = visionCache ? await withImageDescriptions(req, visionCache, async payload => {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+        const result = await send(JSON.stringify(payload), signal);
+        if (result.status === 401) await expired(active);
+        if (result.ok && active === cookie) requests++;
+        return result;
+      }) : req;
+      const response = await send(body, controller.signal);
       if (response.status === 401) await expired(active);
       if (response.ok && active === cookie) requests++;
       if (res.destroyed) { await response.body?.cancel(); return; }
@@ -110,9 +149,13 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       for (const name of ['content-type', 'retry-after', 'x-request-id']) { const value = response.headers.get(name); if (value) out[name] = value; }
       res.writeHead(response.status, out);
       if (response.body) Readable.fromWeb(response.body).on('error', () => res.destroy()).pipe(res); else res.end();
-    } catch {
+    } catch (error) {
       if (res.destroyed) return;
       if (res.headersSent) { res.destroy(); return; }
+      if (error instanceof VisionError) {
+        res.writeHead(error.status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: error.message })); return;
+      }
       res.writeHead(502, { 'content-type': 'application/json' });
       res.end('{"error":"上游连接失败"}');
     }
