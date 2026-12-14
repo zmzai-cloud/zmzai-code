@@ -110,6 +110,27 @@ async function smoke() {
     console.log('已验证 ZMZAI Code ' + version + ' 的签名完整性、桌面窗口、中文登录页和更新菜单');
     if (live) await runLive(page, electronApp);
     else {
+      if (!version.includes('-')) {
+        const offline = await electronApp.evaluate(async ({ Menu, dialog, BrowserWindow }) => {
+          const original = globalThis.fetch, originalDialog = dialog.showMessageBox;
+          let attempts = 0;
+          try {
+            globalThis.fetch = async () => { attempts++; throw Error('GitHub offline'); };
+            const detail = await new Promise(resolve => {
+              const timeout = setTimeout(() => resolve('timeout'), 10000);
+              dialog.showMessageBox = async (_, options) => {
+                clearTimeout(timeout);
+                resolve(options.detail);
+                return { response: 0 };
+              };
+              Menu.getApplicationMenu().getMenuItemById('check-updates').click();
+            });
+            return { attempts, detail, running: BrowserWindow.getAllWindows()[0].isVisible() };
+          } finally { globalThis.fetch = original; dialog.showMessageBox = originalDialog; }
+        });
+        assert.deepEqual(offline, { attempts: 3, detail: 'GitHub offline', running: true });
+        console.log('GitHub 离线重试后，窗口仍可用');
+      }
       // 认证服务指向不可用的本地端口，确认失败后仍能重试，完全不使用真实账户。
       await page.locator('#email').fill('offline@example.invalid');
       await page.locator('#password').fill('fixture');

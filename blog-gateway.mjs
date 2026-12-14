@@ -13,13 +13,13 @@ function sameToken(actual, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onExpired = () => {} } = {}) {
+export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {} } = {}) {
   const blog = endpoint(blogUrl, allowLoopbackHttp);
   const relay = endpoint(relayUrl, allowLoopbackHttp);
   const capability = randomBytes(32).toString('hex');
   const pathCapability = allowPathCapability ? randomBytes(32).toString('hex') : undefined;
   let cookie = null;
-  let address, requests = 0;
+  let address, requests = 0, activeStreams = 0;
   // A delayed 401 belongs to its originating session, never to a subsequent login.
   async function expired(active) {
     if (!active || active !== cookie) return;
@@ -97,6 +97,8 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       }
       if (!cookie || (headerChat && !sameToken(req.headers.authorization, `Bearer ${capability}`))) { res.writeHead(401).end(); return; }
       const active = cookie;
+      onActivity(++activeStreams);
+      res.once('close', () => onActivity(--activeStreams));
       const controller = new AbortController();
       res.once('close', () => { if (!res.writableFinished) controller.abort(); });
       const headers = { 'content-type': req.headers['content-type'] || 'application/json', cookie };

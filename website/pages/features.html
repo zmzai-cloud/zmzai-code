@@ -13,10 +13,10 @@
     <p class="lead">准备一台 Apple Silicon Mac、一个有 Relay 模型权限的 ZMZAI 账号，以及一份可以在本机运行测试的项目。</p>
     <section id="install">
       <h2>01　下载与安装</h2>
-<!-- available -->      <p>在苹果菜单的「关于本机」中确认芯片为 Apple Silicon。当前提供 macOS ARM64 调试包，使用 ad-hoc 签名，未经 Apple Developer ID 签名和公证。</p>
+<!-- available -->      <p>在苹果菜单的「关于本机」中确认芯片为 Apple Silicon。macOS ARM64 调试版使用 ad-hoc 签名，未经 Apple Developer ID 签名和公证。</p>
       <ol>
         <li><a href="/download.html">下载 ZIP 文件</a>，在终端运行下方命令，核对官网给出的 SHA-256 值。若不一致，请停止安装。</li>
-        <li>解压 ZIP，将应用拖入「应用程序」。</li>
+        <li>解压 ZIP，将 <code>ZMZAI Code.app</code> 拖入「应用程序」，保留原文件名。</li>
         <li>已有同名应用时，先退出并备份。首次打开若被系统拦截，请确认安装来源并遵循系统安全提示。</li>
       </ol>
       <pre><code id="command">shasum -a 256 ~/Downloads/${filename}</code></pre>
@@ -50,7 +50,7 @@
     </section>
     <section id="update">
       <h2>06　更新与回滚</h2>
-      <p>在「ZMZAI Code」菜单里勾选「自动更新」，应用会在后台检查并下载新版，退出时安装已校验的更新。也可以手动选择「检查更新」，等待下载和校验完成后保存工作，再点「重启并更新」。</p>
+      <p>在「ZMZAI Code」菜单里勾选「自动更新」，应用会从 GitHub 后台下载新版，支持断点续传。菜单显示下载进度，退出时校验并安装。也可以手动选择「检查更新」，等待下载和校验完成后保存工作，再点「重启并更新」。</p>
       <p>新版出现问题时，在同一菜单选择「回滚上一版本」，保存工作并确认退出。回滚需要本机有上一版本的备份，会暂停自动更新。请通过 Git 或备份单独恢复项目改动。</p>
     </section>
   </div>

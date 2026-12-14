@@ -56,11 +56,13 @@ jobs:
           git merge-base --is-ancestor "$revision" HEAD
           git cat-file -e "$revision:website/index.html"
           git restore --source="$revision" --worktree -- website/
+          git restore --source=HEAD --worktree -- website/release.json website/scripts/
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - name: 根据 GitHub 正式版生成官网
+      - name: 同步正式 Release
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: python3 scripts/prepare-live.py
       - name: 检查页面、下载链接和部署包
         run: |
@@ -83,13 +85,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.check.outputs.revision }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: 根据 GitHub 正式版生成官网
-        if: github.event_name != 'pull_request'
+      - name: 发布前重新确认 Latest，回退布局不回退版本
+        working-directory: .
         env:
+          REVISION: ${{ needs.check.outputs.revision }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare-live.py
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: |
+          git restore --source="$REVISION" --worktree -- website/
+          git restore --source=HEAD --worktree -- website/release.json website/scripts/
+          python3 website/scripts/prepare-live.py
       - run: ./scripts/package.sh
       - name: 通过受限静态站点接收器发布
         env:

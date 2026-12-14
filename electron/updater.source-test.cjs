@@ -58,37 +58,38 @@ test("download stays explicit when auto update is off and install verifies again
   const source = readFileSync(join(__dirname, "updater.cjs"), "utf8");
   assert.match(source, /\["available", "paused", "error"\]\.includes\(state\.status\)/);
   assert.match(source, /await verify\(downloaded, release\)/);
-  assert.match(source, /redirect: "error"/);
-  assert.doesNotMatch(source, /quitAndInstall|autoUpdater|execSync|xattr|showMessageBox/);
-  const pkg = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8"));
-  assert.deepEqual(pkg.build.publish, { provider: "generic", url: "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code/" });
+  assert.equal(require("../package.json").build.publish, null);
 });
 
-test("mirror URLs are optional, validated per artifact, and never block updates", () => {
-  const name = "ZMZAI-Code-0.5.1-macOS-arm64.zip";
-  const mirror = `https://mirror.example/releases/harness/v0.5.1/${name}`;
-  const withMirrors = manifest();
-  withMirrors.platforms["darwin-arm64"].mirrors = [mirror, mirror, `http://insecure.example/v0.5.1/${name}`];
-  assert.deepEqual(selectRelease(withMirrors, "0.5.0", "darwin", "arm64").mirrors, [mirror]);
-  for (const mirrors of [
-    `https://mirror.example/v0.5.1/other.zip`,
-    [`https://user:pass@mirror.example/v0.5.1/${name}`],
-    [`https://mirror.example/v0.5.1/${name}?token=1`],
-    [`https://mirror.example/v0.5.1/${name}#fragment`],
-    Array.from({ length: 4 }, (_, index) => `https://m${index}.example/v0.5.1/${name}`),
-  ]) {
-    const m = manifest();
-    m.platforms["darwin-arm64"].mirrors = mirrors;
-    assert.deepEqual(selectRelease(m, "0.5.0", "darwin", "arm64").mirrors, []);
-  }
+const { generateKeyPairSync, sign } = require("node:crypto");
+const keys = generateKeyPairSync("ed25519");
+const updatePublicKey = keys.publicKey.export({type:"spki",format:"der"}).toString("base64");
+const { repo, githubFetch, latest, verifyManifest } = require("./github.cjs");
+function signed(data) {
+  const payload = JSON.stringify({ repository: repo, channel: "stable", ...data });
+  return { payload, signature: sign(null, Buffer.from(payload), keys.privateKey).toString("base64") };
+}
+test("拒绝伪造签名、预发布和其他仓库的清单", () => {
+  for (const envelope of [{}, {...signed(manifest()),payload:"{}"},signed({channel:"preview"}),signed({repository:"other"})])
+    assert.throws(() => verifyManifest(envelope, updatePublicKey));
 });
-
+test("GitHub 多跳保留 Range，拒绝跨站、明文及重定向循环", async () => {
+  const urls = ["/zmzai-cloud/zmzai-code/releases/download/v2/file", "https://release-assets.githubusercontent.com/file?sig=1"];
+  const result = await githubFetch(async (url, options) => {
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.headers.Range, "bytes=4-");
+    return urls.length ? new Response(null,{status:302,headers:{location:urls.shift()}}) : new Response("ok");
+  }, latest, {headers:{Range:"bytes=4-"}});
+  assert.equal(await result.text(),"ok");
+  for (const location of [latest, "https://evil.example", "http://objects.githubusercontent.com/file", "https://github.com/other/repo"])
+    await assert.rejects(githubFetch(async () => new Response(null,{status:302,headers:{location}}),latest,{}));
+});
 
 const vm = require("node:vm");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 async function harness(platform, { body = "fixture", autoUpdate = false, execPath: execPathOption, manifest: manifestOption, profile, current = "0.5.0", spawn: spawnOption, fetch: fetchOption } = {}) {
-  const root = profile ?? await fs.mkdtemp(join(os.tmpdir(), "lectern-update-test-"));
+  const root = profile ?? await fs.mkdtemp(join(os.tmpdir(), "zmzai-code-update-"));
   const calls = [];
   const spawnCalls = [];
   const execPath = execPathOption ?? (platform === "darwin"
@@ -100,6 +101,7 @@ async function harness(platform, { body = "fixture", autoUpdate = false, execPat
   };
   const context = { module: { exports: {} },
     require: (name) => {
+      if (name === "../package.json") return { updatePublicKey };
       if (name === "electron") return electron;
       if (name === "node:child_process") {
         if (spawnOption) return { spawn: spawnOption };
@@ -112,8 +114,10 @@ async function harness(platform, { body = "fixture", autoUpdate = false, execPat
     Buffer, AbortSignal, AbortController, setTimeout, clearTimeout,
     fetch: async (url, options) => {
       calls.push(["fetch", url, options?.redirect, options?.headers]);
-      if (fetchOption) return fetchOption(url, options);
-      return new Response(url.endsWith(".json") ? JSON.stringify(manifestOption ?? manifest()) : body);
+      const response = fetchOption ? await fetchOption(url, options)
+        : new Response(url.endsWith(".json") ? JSON.stringify(manifestOption ?? manifest()) : body);
+      if (!url.endsWith(".json") || !response.ok) return response;
+      return Response.json(signed(await response.json()));
     },
   };
   vm.runInNewContext(readFileSync(join(__dirname, "updater.cjs"), "utf8"), context);
@@ -154,7 +158,7 @@ const { backupPath } = require("./mac-install.cjs");
 
 // 只将网络源和最后的系统 open 重定向到测试夹具。执行实际下载、校验、解压、签名验证和替换脚本。
 // 可指定 PACKAGED_UPDATE_ZIP、PACKAGED_PREVIOUS_ZIP，用实际 ZIP 替代小型签名夹具。
-async function macScenario(t, { badSignature, wrongName, failMove, failRollback, archive, previous } = {}) {
+async function macScenario(t, { wrongVersion, badSignature, wrongName, failMove, failRollback, archive, previous } = {}) {
   const work = await fs.mkdtemp(join(os.tmpdir(), "zmzai-mac-"));
   t.after(() => fs.rm(work, { recursive: true, force: true }));
   const root = join(work, "用户的 Mac's Apps", "ZMZAI Code.app");
@@ -173,7 +177,7 @@ async function macScenario(t, { badSignature, wrongName, failMove, failRollback,
   assert.ok(version, "需要原始升级 ZIP 文件名");
   if (!archive) {
     const candidate = join(work, "source", "ZMZAI Code.app");
-    await signedBundle(candidate, version, wrongName);
+    await signedBundle(candidate, wrongVersion ? "0.5.0" : version, wrongName);
     if (badSignature) await fs.appendFile(join(candidate, "Contents/MacOS/ZMZAI Code"), "tampered");
     archive = join(work, "update.zip");
     run("/usr/bin/ditto", ["-c", "-k", "--keepParent", candidate, archive]);
@@ -225,7 +229,7 @@ async function macScenario(t, { badSignature, wrongName, failMove, failRollback,
   const log = await fs.readFile(join(profile, "logs/update-install.log"), "utf8");
   assert.equal(existsSync(opened), false, "后台更新不应自动拉起用户应用");
   const next = await boot();
-  if (badSignature || wrongName || failMove) {
+  if (badSignature || wrongName || wrongVersion || failMove) {
     assert.notEqual(status, 0, log);
     assert.match(next.getState().installError, /安装未完成|更新安装失败/);
     if (failMove) assert.match(log, /injected rename failure/);
@@ -282,6 +286,7 @@ test("macOS 自动更新并手工回滚后，保留设置并暂停重新安装",
 test("macOS 落位失败时恢复正在使用的版本与上一版备份", mac, t => macScenario(t, { failMove: true }));
 test("macOS 手工回滚失败后仍能使用当前版本和原有设置", mac, t => macScenario(t, { failRollback: true }));
 test("macOS 拒绝会导致 Electron 找不到辅助进程的主包名称", mac, t => macScenario(t, { wrongName: true }));
+test("macOS 安装包内版本与签名清单不一致时拒绝替换", mac, t => macScenario(t, { wrongVersion: true }));
 test("macOS 签名被破坏的 ZIP 即使散列正确也不能替换当前应用", mac, t => macScenario(t, { badSignature: true }));
 if (process.env.PACKAGED_UPDATE_ZIP) {
   test("macOS 真机安装包升级与回滚", mac, t => macScenario(t, {
@@ -306,7 +311,7 @@ test("关闭自动更新仍允许手动下载，不破坏其他设置", async t 
   assert.equal(await fs.readFile(path, "utf8"), "{invalid");
 });
 
-for (const platform of ["darwin", "win32"]) {
+for (const platform of ["darwin"]) {
   test(`${platform}: manual install is deferred to quit and runs exactly once`, async () => {
     const h = await harness(platform);
     assert.equal((await h.updater.check()).status, "available");
@@ -326,25 +331,17 @@ for (const platform of ["darwin", "win32"]) {
     assert.equal(h.spawnCalls.length, 1);
     assert.equal(h.calls.filter((c) => c === "quit").length, 1);
 
-    if (platform === "darwin") {
-      const script = h.spawnCalls[0].args[1];
-      assert.match(script, /ditto -x -k/);
-      assert.ok(script.includes('mv "$root" "$stage/previous"'));
-      assert.ok(script.includes('rollback.noindex/previous.zip'));
-      assert.match(script, /open '\/Applications\/ZMZAI Code\.app'/);
-      assert.match(script, /update-install\.log/);
-      assert.match(script, /last-install\.txt/);
-    } else {
-      const script = readFileSync(h.spawnCalls[0].args[3], "utf8");
-      assert.match(script, /ZMZAI-Code-Setup-0\.5\.1\.exe" \/S --updated/);
-      assert.match(script, /%ERRORLEVEL%/);
-      assert.match(script, /last-install\.txt/);
-      assert.match(script, /start "" "C:\\Program Files\\ZMZAI Code\\ZMZAI Code\.exe"/);
-    }
+    const script = h.spawnCalls[0].args[1];
+    assert.match(script, /ditto -x -k/);
+    assert.ok(script.includes('mv "$root" "$stage/previous"'));
+    assert.ok(script.includes('rollback.noindex/previous.zip'));
+    assert.match(script, /open '\/Applications\/ZMZAI Code\.app'/);
+    assert.match(script, /update-install\.log/);
+    assert.match(script, /last-install\.txt/);
   });
 }
 
-for (const platform of ["darwin", "win32"]) {
+for (const platform of ["darwin"]) {
   test(`${platform}: auto update downloads immediately; quit install does not relaunch`, async () => {
     const h = await harness(platform, { autoUpdate: true });
     assert.equal((await h.updater.check()).status, "available");
@@ -353,16 +350,10 @@ for (const platform of ["darwin", "win32"]) {
 
     assert.equal(await h.updater.installOnQuitIfReady(), true);
     assert.equal(h.spawnCalls.length, 1);
-    if (platform === "darwin") {
-      const script = h.spawnCalls[0].args[1];
-      assert.ok(script.includes('mv "$root" "$stage/previous"'));
-      assert.ok(script.includes('rollback.noindex/previous.zip'));
-      assert.doesNotMatch(script, /\n.*open '/);
-    } else {
-      const script = readFileSync(h.spawnCalls[0].args[3], "utf8");
-      assert.match(script, /\/S --updated/);
-      assert.doesNotMatch(script, /start "" "C:\\Program Files\\ZMZAI Code\\ZMZAI Code\.exe"/);
-    }
+    const script = h.spawnCalls[0].args[1];
+    assert.ok(script.includes('mv "$root" "$stage/previous"'));
+    assert.ok(script.includes('rollback.noindex/previous.zip'));
+    assert.doesNotMatch(script, /\n.*open '/);
   });
 }
 
@@ -374,7 +365,7 @@ test("auto update off keeps quit from installing a ready package", async () => {
   assert.equal(h.spawnCalls.length, 0);
 });
 
-test("update state exposes the release notes consumed by the hover card", async () => {
+test("更新状态包含菜单展示的中文更新说明", async () => {
   const h = await harness("darwin");
   const checked = await h.updater.check();
   // updater 跑在 vm 沙箱里，对象原型跨 realm——按 JSON 值比较。
@@ -383,7 +374,7 @@ test("update state exposes the release notes consumed by the hover card", async 
 });
 
 test("install without a ready package or with a corrupted package cannot quit the app", async () => {
-  const notReady = await harness("win32");
+  const notReady = await harness("darwin");
   assert.equal(await notReady.updater.install(), false);
   assert.equal(notReady.calls.includes("quit"), false);
   for (const body of ["corrupt", "oversized fixture", "short"]) {
@@ -395,10 +386,10 @@ test("install without a ready package or with a corrupted package cannot quit th
   }
 });
 test("rechecks downloaded package before quitting", async () => {
-  const h = await harness("win32");
+  const h = await harness("darwin");
   await h.updater.check(); await h.updater.download();
   const dirs = await fs.readdir(join(h.root, "updates"));
-  await fs.writeFile(join(h.root, "updates", dirs[0], "ZMZAI-Code-Setup-0.5.1.exe"), "tampered");
+  await fs.writeFile(join(h.root, "updates", dirs[0], "ZMZAI-Code-0.5.1-macOS-arm64.zip"), "tampered");
   assert.equal(await h.updater.install(), false);
   assert.equal(h.calls.includes("quit"), false);
   assert.equal(await h.updater.installOnQuitIfReady(), false);
@@ -492,24 +483,8 @@ test("a hash mismatch discards the partial file and downloads again", async () =
   assert.equal(existsSync(join(h.root, "updates", "v0.5.1", "ZMZAI-Code-0.5.1-macOS-arm64.zip")), true);
 });
 
-test("falls back to a mirror when the primary download source fails", async () => {
-  const name = "ZMZAI-Code-0.5.1-macOS-arm64.zip";
-  const mirrored = manifest();
-  mirrored.platforms["darwin-arm64"].mirrors = [`https://mirror.example/v0.5.1/${name}`];
-  const urls = [];
-  const h = await harness("darwin", { manifest: mirrored, fetch: async (url) => {
-    urls.push(url);
-    if (url.endsWith(".json")) return new Response(JSON.stringify(mirrored));
-    if (url.includes("mirror.example")) return new Response("fixture");
-    return new Response("unavailable", { status: 503 });
-  } });
-  await h.updater.check();
-  assert.equal((await h.updater.download()).status, "ready");
-  assert.equal(urls.filter((url) => url.includes("mirror.example")).length, 1);
-});
-
 test("install failures are recorded on disk and surfaced on the next launch", async () => {
-  const failed = await harness("win32");
+  const failed = await harness("darwin");
   await fs.mkdir(join(failed.root, "updates"), { recursive: true });
   await fs.writeFile(join(failed.root, "updates", "last-install.txt"), "fail 0.5.1 32\n");
   failed.updater.cleanupOnStartup();
@@ -517,13 +492,13 @@ test("install failures are recorded on disk and surfaced on the next launch", as
   assert.match(failed.updater.getState().installError, /update-install\.log/);
   assert.equal(existsSync(join(failed.root, "updates", "last-install.txt")), false);
 
-  const stale = await harness("win32");
+  const stale = await harness("darwin");
   await fs.mkdir(join(stale.root, "updates"), { recursive: true });
   await fs.writeFile(join(stale.root, "updates", "last-install.txt"), "ok 0.5.1\n");
   stale.updater.cleanupOnStartup();
   assert.match(stale.updater.getState().installError, /仍运行 v0\.5\.0/);
 
-  const current = await harness("win32");
+  const current = await harness("darwin");
   await fs.mkdir(join(current.root, "updates"), { recursive: true });
   await fs.writeFile(join(current.root, "updates", "last-install.txt"), "ok 0.5.0\n");
   current.updater.cleanupOnStartup();
@@ -531,14 +506,14 @@ test("install failures are recorded on disk and surfaced on the next launch", as
 });
 
 test("startup cleanup keeps fresh partial downloads for resume", async () => {
-  const h = await harness("win32");
+  const h = await harness("darwin");
   const dir = join(h.root, "updates", "v0.5.1");
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(join(dir, "ZMZAI-Code-Setup-0.5.1.exe.partial"), "part");
-  await fs.writeFile(join(dir, "ZMZAI-Code-Setup-0.5.1.exe"), "full");
+  await fs.writeFile(join(dir, "ZMZAI-Code-0.5.1-macOS-arm64.zip.partial"), "part");
+  await fs.writeFile(join(dir, "invalid.zip"), "full");
   h.updater.cleanupOnStartup();
-  assert.equal(existsSync(join(dir, "ZMZAI-Code-Setup-0.5.1.exe.partial")), true);
-  assert.equal(existsSync(join(dir, "ZMZAI-Code-Setup-0.5.1.exe")), false);
+  assert.equal(existsSync(join(dir, "ZMZAI-Code-0.5.1-macOS-arm64.zip.partial")), true);
+  assert.equal(existsSync(join(dir, "invalid.zip")), false);
 });
 
 test('startup retains exactly one rollback archive', async t => {
@@ -574,39 +549,60 @@ for (const mode of ["withdrawn", "changed", "offline"]) {
   });
 }
 
-for (const mode of ["delta", "no map", "bad cache", "no range", "wrong range"]) {
-  test("macOS 增量下载与完整包回退 " + mode, async t => {
-    const { gzipSync } = require("node:zlib");
-    const ranges = [];
-    let full = 0;
-    const h = await harness("darwin", { fetch: async (url, options) => {
-      if (url.endsWith(".json")) return new Response(JSON.stringify(manifest()));
-      if (url.endsWith(".blockmap")) {
-        if (mode === "no map") return new Response(null, { status: 404 });
-        const tail = url.includes("0.5.0") ? "B" : "C";
-        return new Response(gzipSync(JSON.stringify({ version: "2", files: [
-          { offset: 0, sizes: [5, 2], checksums: ["A".repeat(24), tail.repeat(24)] },
-        ] })));
-      }
-      if (options.headers.Range) {
-        ranges.push(options.headers.Range);
-        if (mode === "no range") return new Response("fixture");
-        return new Response("re", { status: 206, headers: {
-          "Content-Range": mode === "wrong range" ? "bytes 0-1/7" : "bytes 5-6/7",
-        } });
-      }
-      full++;
-      return new Response("fixture");
-    } });
-    t.after(() => fs.rm(h.root, { recursive: true, force: true }));
-    const dir = join(h.root, "updates", "v0.5.0");
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(join(dir, "ZMZAI-Code-0.5.0-macOS-arm64.zip"), mode === "bad cache" ? "aaaaa00" : "fixtu00");
-    h.updater.cleanupOnStartup();
-    await h.updater.check();
-    assert.equal((await h.updater.download()).status, "ready");
-    assert.deepEqual(ranges, mode === "no map" ? [] : ["bytes=5-6"]);
-    assert.equal(full, mode === "delta" ? 0 : 1);
-    assert.equal(await fs.readFile(join(h.root, "updates", "v0.5.1", "ZMZAI-Code-0.5.1-macOS-arm64.zip"), "utf8"), "fixture");
-  });
-}
+test("GitHub 断网只影响更新，重试有上限且不退出", async () => {
+  const h = await harness("darwin", {autoUpdate:true,fetch:async()=>{ throw Error("offline"); }});
+  assert.equal((await h.updater.check()).status,"error");
+  assert.equal(fetchCount(h.calls),3);
+  assert.ok(!h.calls.includes("quit"));
+});
+test("任务忙时拒绝重启，完成后仍可使用缓存并重试", async () => {
+  const h = await harness("darwin", {autoUpdate:true});
+  await h.updater.check();
+  await waitFor(()=>h.updater.getState().status==="ready");
+  assert.equal(await h.updater.install(()=>false),false);
+  assert.ok(!h.calls.includes("quit"));
+  const restarted = await harness("darwin",{profile:h.root});
+  restarted.updater.cleanupOnStartup();
+  await restarted.updater.check();
+  await waitFor(()=>restarted.updater.getState().status==="ready");
+  assert.equal(fetchCount(restarted.calls),1);
+  assert.equal(await restarted.updater.install(()=>true),true);
+});
+
+test("网络断流后自动重试，重新解析 GitHub 跳转并从磁盘偏移续传", async t => {
+  const ranges = [];
+  let redirects = 0;
+  const h = await harness("darwin", { fetch: async (url, options) => {
+    if (url.endsWith(".json")) return Response.json(manifest());
+    if (url.startsWith("https://github.com/")) {
+      redirects++;
+      return new Response(null, {status:302, headers:{location:"https://release-assets.githubusercontent.com/asset?token="+redirects}});
+    }
+    ranges.push(options.headers.Range);
+    if (ranges.length === 1) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.from("fix"));
+          setTimeout(()=>controller.error(Error("socket closed")),30);
+        }
+      }));
+    }
+    return new Response("ture",{status:206,headers:{"content-range":"bytes 3-6/7"}});
+  }});
+  t.after(()=>fs.rm(h.root,{recursive:true,force:true}));
+  const progress = [];
+  h.updater.subscribe(state=>progress.push(state.percent));
+  await h.updater.check();
+  assert.equal((await h.updater.download()).status,"ready");
+  assert.deepEqual(ranges,[undefined,"bytes=3-"]);
+  assert.equal(redirects,2);
+  assert.ok(progress.includes(42));
+  assert.equal(progress.at(-1),100);
+});
+
+test("预发布版不读取正式通道", async t => {
+  const h = await harness("darwin", {current:"1.1.0-rc.1"});
+  t.after(()=>fs.rm(h.root,{recursive:true,force:true}));
+  assert.equal((await h.updater.check()).status,"unavailable");
+  assert.equal(fetchCount(h.calls),0);
+});

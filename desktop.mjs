@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, Notification } from 'electron';
 import { spawn } from 'node:child_process';
 import { dirname, join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ const policy = createDesktopPolicy();
 let window, loginWindow, backend, quitting = false, loggingOut = false, logoutResult, dshOrigin;
 const alternateHome = process.env.ZMZAI_DESKTOP_HOME;
 if (alternateHome && !isAbsolute(alternateHome)) throw Error('桌面数据目录必须是绝对路径');
-app.setPath('userData', alternateHome || join(app.getPath('appData'), 'zmzai-dsh-desktop'));
+app.setPath('userData', alternateHome || join(app.getPath('appData'), 'zmzai-code-desktop'));
 
 async function stopBackend() {
   const child = backend;
@@ -30,6 +30,39 @@ const shutdown = createShutdown({ stopBackend, updater, exit: () => app.exit(0),
   onError: () => dialog.showErrorBox('退出收尾失败', '更新或回滚未能完成。请重新启动后检查当前版本。'),
 });
 
+let activeStreams = 0;
+function notesText(state) {
+  return state.releaseNotes?.sections.map(section =>
+    [section.title, ...section.items.map(item => '• ' + item)].join('\n')).join('\n\n') || '';
+}
+
+async function canRestart() {
+  if (!window || window.isDestroyed() || quitting || loggingOut || activeStreams) return false;
+  if (!dshOrigin) return true;
+  try {
+    const busy = await window.webContents.executeJavaScript(
+      `Boolean(document.querySelector('[data-chat-running], [aria-label="停止生成"], [data-chat-call-id] [data-state="running"]'))`);
+    return !busy && !activeStreams;
+  } catch { return false; }
+}
+
+function updateStatus(state) {
+  if (!window || window.isDestroyed() || quitting) return;
+  const downloading = state.status === 'downloading';
+  window.setProgressBar(downloading ? state.percent / 100 : -1);
+  const menu = Menu.getApplicationMenu();
+  const check = menu?.getMenuItemById('check-updates');
+  if (check) check.label = downloading ? `下载更新 ${state.percent}%` : '检查更新';
+  const install = menu?.getMenuItemById('install-update');
+  if (install) install.label = state.status === 'ready' ? `重启并更新至 ${state.version}` : '重启并更新';
+  if (state.status === 'ready' && Notification.isSupported()) {
+    const notice = new Notification({ title: `ZMZAI Code ${state.version} 已下载`,
+      body: '完成当前任务后，可在应用菜单选择「重启并更新」。', silent: true });
+    notice.on('click', () => { if (window && !quitting) void installUpdate(); });
+    notice.show();
+  }
+}
+
 async function checkUpdates() {
   const state = await updater.check({ manual: true });
   const text = state.status === 'available' ? `发现版本 ${state.version}，正在后台下载。`
@@ -39,13 +72,21 @@ async function checkUpdates() {
     : state.status === 'current' ? '当前已是最新版本。'
       : state.status === 'ready' ? `版本 ${state.version} 已准备好，可重启安装。`
         : state.error || '暂时无法检查更新。';
-  if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: state.status === 'error' ? 'warning' : 'info', message: '检查更新', detail: text });
+  if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: state.status === 'error' ? 'warning' : 'info', message: '检查更新', detail: [text, notesText(state)].filter(Boolean).join('\n\n') });
 }
 
 async function installUpdate() {
   if (updater.getState().status === 'ready') {
-    if (!await updater.install() && window && !window.isDestroyed()) {
-      await dialog.showMessageBox(window, { type: 'warning', message: '更新未安装', detail: '请检查网络并重新检查更新，确认下载的版本仍可用。' });
+    if (!window || window.isDestroyed()) return;
+    const state = updater.getState();
+    const answer = await dialog.showMessageBox(window, {
+      message: `重启并更新至 ${state.version}？`,
+      detail: [notesText(state), '请先保存工作，并确认所有会话和后台任务已经结束。'].filter(Boolean).join('\n\n'),
+      buttons: ['稍后', '重启并更新'], defaultId: 0, cancelId: 0,
+    });
+    if (answer.response !== 1) return;
+    if (!await updater.install(canRestart) && window && !window.isDestroyed()) {
+      await dialog.showMessageBox(window, { type: 'warning', message: '更新未安装', detail: updater.getState().error || '工作台正在运行任务或暂时无法确认任务状态，请稍后重试。' });
     }
     return;
   }
@@ -57,7 +98,12 @@ async function rollbackUpdate() {
     const result = await dialog.showMessageBox(window, { type: 'question', message: '回滚到上一版本并退出？',
       detail: '请先保存工作。回滚后将暂停自动更新，避免再次安装当前版本。旧版没有自动更新开关时，可从官网获取新版本。',
       buttons: ['取消', '回滚并退出'], defaultId: 0, cancelId: 0 });
-    if (result.response !== 1 || updater.rollback()) return;
+    if (result.response !== 1) return;
+    if (!await canRestart()) {
+      await dialog.showMessageBox(window, { message: '请等待任务结束后再回滚。' });
+      return;
+    }
+    if (updater.rollback()) return;
   }
   if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: 'info', message: '没有可回滚的上一版本' });
 }
@@ -87,6 +133,7 @@ async function showAccount(info) {
 }
 
 function startBackend() {
+  activeStreams = 0;
   policy.reset();
   dshOrigin = undefined;
   backend = spawn(process.execPath, [join(root, 'muzhi-start.mjs')], {
@@ -97,7 +144,8 @@ function startBackend() {
   let stderr = '';
   backend.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2048); });
   backend.on('message', message => {
-    if ((message?.type === 'login-ready' || message?.type === 'dsh-ready') && typeof message.url === 'string' && policy.add(message.url)) {
+    if (message?.type === 'activity') activeStreams = message.count;
+    else if ((message?.type === 'login-ready' || message?.type === 'dsh-ready') && typeof message.url === 'string' && policy.add(message.url)) {
       if (message.type === 'dsh-ready') dshOrigin = new URL(message.url).origin;
       if (window && !window.isDestroyed()) void window.loadURL(message.url);
     } else if (message?.type === 'account') void showAccount(message);
@@ -151,21 +199,24 @@ function createWindow() {
       { id: 'account', label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
       { id: 'logout', label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
         if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
+        else if (item.checked && !alternateHome) void updater.check({ manual: true });
       } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] },
     { label: '视图', submenu: [{ role: 'reload', label: '重新加载' }, { role: 'togglefullscreen', label: '切换全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭窗口' }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  updater.subscribe(updateStatus);
   updater.cleanupOnStartup();
   const installError = updater.getState().installError;
   if (installError) {
     const showInstallError = () => { if (window && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'warning', message: '上次更新未完成', detail: installError }); };
     if (window.isVisible()) showInstallError(); else window.once('show', showInstallError);
   }
-  if (!alternateHome && updater.configure()) {
-    const initial = setTimeout(() => { void updater.check(); }, 5000); initial.unref();
-    const periodic = setInterval(() => { void updater.check(); }, 6 * 60 * 60 * 1000); periodic.unref();
+  if (process.platform !== 'win32' && !alternateHome && updater.configure()) {
+    const automaticCheck = () => { if (!quitting && updater.autoUpdateEnabled()) void updater.check(); };
+    const initial = setTimeout(automaticCheck, 5000); initial.unref();
+    const periodic = setInterval(automaticCheck, 6 * 60 * 60 * 1000); periodic.unref();
   }
   startBackend();
 }

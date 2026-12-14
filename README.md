@@ -2,13 +2,13 @@
 
 中文桌面编程工作台。通过 ZMZAI 账号登录，使用现有 Relay 模型，在项目目录里读代码、改文件、查看差异和运行测试。
 
-[下载 macOS Apple Silicon 版](https://github.com/zmzai-cloud/zmzai-code/releases/tag/zmzai-code-v1.0.0) · [使用指南](https://code.zmzai.cloud/features.html) · [四轮项目验证](docs/evaluation-1.0.0.md) · [官网维护](website/README.md) · [反馈问题](https://github.com/zmzai-cloud/zmzai-code/issues)
+[下载 macOS Apple Silicon 版](https://github.com/zmzai-cloud/zmzai-code/releases) · [使用指南](https://code.zmzai.cloud/features.html) · [四轮项目验证](docs/evaluation-1.0.0.md) · [官网维护](website/README.md) · [反馈问题](https://github.com/zmzai-cloud/zmzai-code/issues)
 
 **当前构建为 ad-hoc 调试版，尚未通过 Apple Developer ID 签名和公证。** 仅验证了 Apple Silicon Mac。macOS 可能阻止首次打开。下载前请确认来源，解压前可将 ZIP 的 SHA-256 与发布页核对。
 
 ## 开始使用
 
-1. 从 1.0.1 起，解压后将 `ZMZAI Code.app` 拖入「应用程序」。从旧版切换时请先退出旧应用，手动换装一次，避免两个程序共用数据目录。
+1. 解压后将 `ZMZAI Code.app` 拖入「应用程序」。从旧版切换时请先退出旧应用，手动换装一次，避免两个程序共用数据目录。
 2. 登录 ZMZAI 账号。会话存放在系统钥匙串，应用不保存密码。使用「账户与用量」查看可用余额和请求数，费用以 Relay 账单为准。
 3. 打开自己的项目，或使用 `~/ZMZAI Code/default-workspace`。升级会保留旧文件和原项目的路径，不导入旧产品的历史会话。
 4. 可先发「阅读这个项目，列出入口和测试命令，先别改文件」。发送前核对模型、推理强度和访问模式。支持该档位的 GLM 5.3 与 Flash 新会话初始使用「最小」，需要时从输入框切换。
@@ -47,19 +47,8 @@ PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/upda
 
 ## 发布维护
 
-通过 `ZMZAI_RELEASE_CONFIG` 指定本机 OSS 配置文件，默认沿用相邻旧项目的配置。不要将凭据写入仓库。确认安装和回滚通过后，先上传并回读独立品牌下载包，再发布新版更新清单。清单维护应串行进行。
-
-```sh
-node scripts/publish-debug.mjs download --debug
-node scripts/publish-debug.mjs publish --debug
-node scripts/publish-debug.mjs rollback <备份对象键> <当前版本> --debug
-node scripts/publish-debug.mjs withdraw <当前版本> --debug
-```
-
-新版清单和下载共用 `releases/zmzai-code` 中的同一份 ZIP。新版清单发布前，检查更新可能显示服务暂不可用。撤回版本时还需同步调整官网和 GitHub 下载入口。已安装的用户可从本机菜单回滚。旧版客户端可能仍会安装已缓存的更新。历史稳定更新通道保持独立。
-
-macOS 自动更新可复用上一次自动安装的 ZIP。发布时保留同名的 `.zip.blockmap` 文件，发布脚本会在切换清单前上传并核对分块索引。客户端在启动清理时仅保留当前版本的 ZIP，沿用七天过期规则。首次安装、索引缺失、分段请求不受支持或重建校验失败时使用完整包。两种下载方式都需要通过整包 SHA-512 校验。
+参见[发布、下载、更新与回滚操作手册](docs/releases.md)。标签触发 GitHub Actions，审批通过后发布。官网和客户端使用 GitHub Releases 的同一份签名清单和安装包。
 
 ## 开源说明
 
-本项目使用 DeepSeek Harness 等开源组件，相关许可和版权声明以各依赖包附带的文件为准。历史实现保留在 [legacy-lectern](https://github.com/zmzai-cloud/zmzai-code/tree/legacy-lectern) 分支。
+本项目使用 DeepSeek 等开源组件，相关许可和版权声明以各依赖包附带的文件为准。

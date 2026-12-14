@@ -1,13 +1,16 @@
-const { app, BrowserWindow } = require("electron");
+const { app } = require("electron");
 const { mkdir, open, rename, rm, stat, unlink } = require("node:fs/promises");
-const { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { createReadStream, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { createHash, randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { dirname, join, resolve } = require("node:path");
 const { macInstallScript, hasBackup, shq } = require("./mac-install.cjs");
 const { selectRelease } = require("./update-contract.cjs");
 
-const RELEASE_HOST = "https://zmzai.oss-cn-beijing.aliyuncs.com/releases/zmzai-code";
+const { latest, artifactURL, githubFetch, verifyManifest } = require("./github.cjs");
+const { updatePublicKey } = require("../package.json");
+let onStatus = () => {};
+function subscribe(fn) { onStatus = fn; }
 const MANIFEST_ATTEMPTS = 3;
 const DOWNLOAD_ATTEMPTS = 3;
 const RETRY_BASE_MS = Math.max(1, Number(process.env?.ZMZAI_UPDATE_RETRY_MS) || 600);
@@ -29,13 +32,11 @@ let downloadJob = null;
 
 function publish(next) {
   state = { ...state, ...next };
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send("update:status", state);
-  }
+  try { onStatus(state); } catch { /* 窗口关闭或系统通知不可用时仍应完成下载。 */ }
   return state;
 }
 function configure() {
-  return app.isPackaged && ((process.platform === "darwin" && process.arch === "arm64") || (process.platform === "win32" && process.arch === "x64"));
+  return app.isPackaged && process.platform === "darwin" && process.arch === "arm64" && /^\d+\.\d+\.\d+$/.test(app.getVersion());
 }
 function fail(error) { return publish({ status: "error", error: error?.message ?? String(error) }); }
 function sleep(ms) { return new Promise((resolveSleep) => setTimeout(resolveSleep, ms)); }
@@ -70,6 +71,7 @@ function setAutoUpdateEnabled(enabled) {
   try {
     const { temp, path } = stagePreference(enabled);
     try { renameSync(temp, path); } finally { rmSync(temp, { force: true }); }
+    if (!enabled && state.status === "downloading") pause();
     return true;
   } catch { return false; }
 }
@@ -88,16 +90,16 @@ async function request(url, timeout) {
   let lastError;
   for (let attempt = 0; attempt < MANIFEST_ATTEMPTS; attempt++) {
     try {
-      const result = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(timeout), cache: "no-store" });
+      const result = await githubFetch(fetch, url, { signal: AbortSignal.timeout(timeout), cache: "no-store" });
       if (!result.ok || !result.body) {
         const error = new Error(`更新服务请求失败 (${result.status})`);
         error.status = result.status;
         throw error;
       }
-      return result;
+      return await parseResponse(result);
     } catch (error) {
       lastError = error;
-      if (!isRetryable(error) || attempt + 1 === MANIFEST_ATTEMPTS) break;
+      if (error.invalidManifest || !isRetryable(error) || attempt + 1 === MANIFEST_ATTEMPTS) break;
       await sleep(RETRY_BASE_MS * 2 ** attempt);
     }
   }
@@ -111,14 +113,19 @@ async function parseResponse(result) {
     if (size > 65536) throw new Error("更新清单过大");
     chunks.push(Buffer.from(chunk));
   }
-  return selectRelease(JSON.parse(Buffer.concat(chunks).toString("utf8")), app.getVersion(), process.platform, process.arch);
+  try {
+    const manifest = verifyManifest(JSON.parse(Buffer.concat(chunks).toString("utf8")), updatePublicKey);
+    return selectRelease(manifest, app.getVersion(), process.platform, process.arch);
+  } catch (error) {
+    error.invalidManifest = true;
+    throw error;
+  }
 }
 
 // Check again at the point of installation. A cached ZIP may have been withdrawn
 // hours after it finished downloading. Do not hold quit open for network retries.
 async function confirmRelease() {
-  const result = await fetch(RELEASE_HOST + "/latest-desktop.json", {
-    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(4500),
+  const result = await githubFetch(fetch, latest, { cache: "no-store", signal: AbortSignal.timeout(4500),
   });
   if (!result.ok || !result.body) throw Error("更新通道暂不可用，请稍后重新检查更新");
   const current = await parseResponse(result);
@@ -129,11 +136,11 @@ async function confirmRelease() {
 
 async function check({ manual = false } = {}) {
   if (!configure()) return publish({ status: "unavailable", error: "当前运行环境不支持更新" });
+  if (manual && state.status === "paused") { void download().catch(fail); return state; }
   if (["checking", "downloading", "paused", "ready"].includes(state.status)) return state;
   publish({ status: "checking", error: null });
   try {
-    const result = await request(`${RELEASE_HOST}/latest-desktop.json`, 30000);
-    release = await parseResponse(result);
+    release = await request(latest, 12000);
     const next = publish({
       status: release ? "available" : "current",
       version: release?.version ?? app.getVersion(),
@@ -143,7 +150,7 @@ async function check({ manual = false } = {}) {
     });
     // 自动更新第一级：检查到新版即静默后台下载（不打扰；下载不中止任务，
     // 重启安装才需要用户确认/空闲）。关闭偏好时退回手动下载。
-    if (release && (manual || autoUpdateEnabled())) void download();
+    if (release && (manual || autoUpdateEnabled())) void download().catch(fail);
     return next;
   } catch (error) { return fail(error); }
 }
@@ -171,7 +178,7 @@ async function fetchInto(url, partialPath, offset) {
   let file;
   try {
     const headers = offset > 0 ? { Range: `bytes=${offset}-` } : {};
-    const result = await fetch(url, { redirect: "error", cache: "no-store", headers, signal: controller.signal });
+    const result = await githubFetch(fetch, url, { cache: "no-store", headers, signal: controller.signal });
     if (result.status === 416 && offset > 0) {
       const size = await fileSize(partialPath);
       if (size === release.size) return size;
@@ -188,7 +195,7 @@ async function fetchInto(url, partialPath, offset) {
     let start = offset;
     if (result.status === 206) {
       const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(result.headers.get("content-range") ?? "");
-      if (!match || Number(match[1]) !== offset || Number(match[3]) !== release.size) {
+      if (!match || Number(match[1]) !== offset || Number(match[2]) !== release.size - 1 || Number(match[3]) !== release.size) {
         throw new Error("下载源返回的分段范围无效");
       }
       start = offset;
@@ -217,38 +224,6 @@ async function fetchInto(url, partialPath, offset) {
   }
 }
 
-async function tryDifferential(partial) {
-  const current = app.getVersion();
-  if (process.platform !== "darwin" || !/^\d+\.\d+\.\d+$/.test(current)) return false;
-  const relative = "v" + current + "/ZMZAI-Code-" + current + "-macOS-arm64.zip";
-  const base = join(updatesRoot(), relative);
-  if (!existsSync(base)) return false;
-  const controller = new AbortController();
-  downloadAbort = controller;
-  const timer = setTimeout(() => controller.abort(), 180000);
-  try {
-    await require("./differential.cjs").reconstruct({
-      base, baseURL: RELEASE_HOST + "/" + relative, url: RELEASE_HOST + "/" + release.path,
-      total: release.size, output: partial, signal: controller.signal,
-      request: (url, headers) => fetch(url, { headers, redirect: "error", signal: controller.signal }),
-      progress(size) {
-        const percent = percentOf(size);
-        if (!paused && state.percent !== percent) publish({ percent });
-      },
-    });
-    await verify(partial, release);
-    return true;
-  } catch {
-    // 已写入的前缀可以在暂停后续传。其他失败从头下载并重新校验。
-    if (!paused) await unlink(partial).catch(() => {});
-    return false;
-  } finally {
-    clearTimeout(timer);
-    controller.abort();
-    if (downloadAbort === controller) downloadAbort = null;
-  }
-}
-
 async function runDownload() {
   const dir = join(updatesRoot(), `v${release.version}`);
   const partial = join(dir, `${release.name}.partial`);
@@ -260,6 +235,13 @@ async function runDownload() {
   const publishPaused = async () => publish({ status: "paused", percent: percentOf(await fileSize(partial)), error: null });
   try {
     await mkdir(dir, { recursive: true });
+    if (await fileSize(finalPath) === release.size) {
+      try {
+        await verify(finalPath, release);
+        downloaded = finalPath;
+        return publish({ status: "ready", percent: 100, error: null });
+      } catch { await unlink(finalPath); }
+    }
     offset = await fileSize(partial);
     if (offset > release.size) { await unlink(partial).catch(() => {}); offset = 0; }
     if (offset === release.size) {
@@ -275,39 +257,31 @@ async function runDownload() {
       }
     }
     publish({ status: "downloading", percent: percentOf(offset), error: null });
-    if (!offset && !paused && await tryDifferential(partial)) {
-      if (paused) return publishPaused();
-      await rename(partial, finalPath);
-      downloaded = finalPath;
-      return publish({ status: "ready", percent: 100, error: null });
-    }
     for (let attempt = 0; attempt < DOWNLOAD_ATTEMPTS; attempt++) {
       if (paused) return publishPaused();
-      const sources = [`${RELEASE_HOST}/${release.path}`, ...release.mirrors];
-      for (const url of sources) {
+      const url = artifactURL(release.path);
+      try {
+        offset = await fetchInto(url, partial, offset);
         try {
-          offset = await fetchInto(url, partial, offset);
-          try {
-            await verify(partial, release);
-          } catch {
-            hashFailures += 1;
-            await unlink(partial).catch(() => {});
-            offset = 0;
-            throw new Error(hashFailures >= 2 ? "更新包校验失败，请稍后重试或手动下载安装包" : "更新包校验失败，正在重新下载");
-          }
-          if (paused) return publishPaused();
-          downloaded = finalPath;
-          await rm(finalPath, { force: true });
-          await rename(partial, finalPath);
-          return publish({ status: "ready", percent: 100, error: null });
-        } catch (error) {
-          lastError = error;
-          if (paused) return publishPaused();
-          if (hashFailures >= 2) throw error;
-          offset = await fileSize(partial);
-          if (offset >= release.size) { await unlink(partial).catch(() => {}); offset = 0; }
-          await sleep(RETRY_BASE_MS * 2 ** Math.min(attempt, 3));
+          await verify(partial, release);
+        } catch {
+          hashFailures += 1;
+          await unlink(partial).catch(() => {});
+          offset = 0;
+          throw new Error(hashFailures >= 2 ? "更新包校验失败，请稍后重试或手动下载安装包" : "更新包校验失败，正在重新下载");
         }
+        if (paused) return publishPaused();
+        downloaded = finalPath;
+        await rm(finalPath, { force: true });
+        await rename(partial, finalPath);
+        return publish({ status: "ready", percent: 100, error: null });
+      } catch (error) {
+        lastError = error;
+        if (paused) return publishPaused();
+        if (hashFailures >= 2) throw error;
+        offset = await fileSize(partial);
+        if (offset >= release.size) { await unlink(partial).catch(() => {}); offset = 0; }
+        if (attempt + 1 < DOWNLOAD_ATTEMPTS) await sleep(RETRY_BASE_MS * 2 ** attempt);
       }
     }
     throw lastError;
@@ -321,6 +295,7 @@ async function download() {
   if (!release || state.version !== release.version) return state;
   if (!["available", "paused", "error"].includes(state.status)) return state;
   if (downloadJob) return downloadJob;
+  publish({ status: "downloading", error: null });
   paused = false;
   downloadJob = runDownload().finally(() => { downloadJob = null; downloadAbort = null; });
   return downloadJob;
@@ -370,8 +345,7 @@ function readInstallResult() {
 
 /** 启动清理：
  *  - mac 上一版本 ZIP：保留，直到下一次成功升级或手工回滚。
- *  - 下载目录：保留 7 天内的 .partial 供断点续传，删除已完整的包（进程内状态不跨启动，
- *    没有清单指纹的完整包无法安全复用）与过期残留。 */
+ *  - 下载目录：保留 7 天内的 .partial 供断点续传，完整包复用前重新校验，清理过期残留。 */
 function cleanupOnStartup() {
   if (!app.isPackaged) return;
   readInstallResult();
@@ -383,8 +357,7 @@ function cleanupOnStartup() {
       const dir = join(root, entry.name);
       const age = Date.now() - statSync(dir).mtimeMs;
       for (const file of readdirSync(dir)) {
-        // 最多缓存当前版本的一个 ZIP，沿用原有的七天过期规则。
-        if (entry.name === "v" + app.getVersion() && file === "ZMZAI-Code-" + app.getVersion() + "-macOS-arm64.zip") continue;
+        if (file === "ZMZAI-Code-" + entry.name.slice(1) + "-macOS-arm64.zip") continue;
         if (!file.endsWith(".partial")) rmSync(join(dir, file), { force: true, recursive: true });
       }
       if (age > PARTIAL_MAX_AGE_MS || readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true });
@@ -393,8 +366,6 @@ function cleanupOnStartup() {
     console.warn(`[updater] 清理旧更新包失败（不影响使用）：${error?.message ?? error}`);
   }
 }
-
-function winq(value) { return `"${String(value)}"`; }
 
 function canRollback() {
   if (!configure() || process.platform !== 'darwin') return false;
@@ -433,20 +404,13 @@ function rollbackOnQuitIfRequested() {
   return true;
 }
 
-/** 执行替换（detached，宿主进程随后退出）。relaunch=true 仅用于用户确认过的
- *  「重启并更新」；用户主动退出触发的后台安装不重启应用，下次打开即新版。
- *  - mac：解压 ZIP → 核验解压产物 → 生成单份回滚 ZIP → 新 .app 就位
- *    （失败回滚）→ 按需 open。子 shell set -e 保证任何一步失败立即中止——解压
- *    核验通过之前绝不动旧 app。结果写 last-install.txt / logs/update-install.log，
- *    下次启动据此提示失败原因。
- *  - win：安装器 /S 静默装回原路径，记录退出码；成功才按需启动新 exe。 */
 function performInstall({ relaunch = false } = {}) {
   mkdirSync(updatesRoot(), { recursive: true });
   mkdirSync(dirname(installLogPath()), { recursive: true });
   if (process.platform === "darwin") {
     const root = macAppRoot();
     const steps = macInstallScript({ root, profile: app.getPath("userData"), mode: "update",
-      source: downloaded, version: release.version });
+      source: downloaded, version: release.version, sha512: release.sha512 });
     const script = [
       "sleep 1",
       `( ${steps} ) >> ${shq(installLogPath())} 2>&1`,
@@ -459,30 +423,19 @@ function performInstall({ relaunch = false } = {}) {
     child.unref();
     return;
   }
-  const scriptPath = `${downloaded}.install.cmd`;
-  const relaunchLine = relaunch ? [`if "%CODE%"=="0" start "" ${winq(process.execPath)}`] : [];
-  writeFileSync(scriptPath, [
-    "@echo off",
-    "ping -n 3 127.0.0.1 >nul",
-    `${winq(downloaded)} /S --updated >> ${winq(installLogPath())} 2>&1`,
-    "set CODE=%ERRORLEVEL%",
-    `if "%CODE%"=="0" (echo ok ${release.version})>${winq(installResultPath())} else (echo fail ${release.version} %CODE%)>${winq(installResultPath())}`,
-    ...relaunchLine,
-    "exit /b %CODE%",
-  ].join("\r\n") + "\r\n", { mode: 0o600 });
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", scriptPath], { detached: true, stdio: "ignore" });
-  child.unref();
+  throw Error("不支持当前平台");
 }
 
 /** 手动「重启并更新」入口：确认框在渲染层（应用内 Dialog），这里只做最终校验。
  *  真正替换统一放到 before-quit 收尾链末尾执行：此时内嵌服务与任务已停，
  *  替换脚本不会和退出中的进程抢应用目录，也能被 installStarted 防重。 */
-async function install() {
+async function install(canRestart = () => true) {
   if (state.status !== "ready" || !downloaded || installing) return false;
   installing = true;
   try {
     await verify(downloaded, release);
     await confirmRelease();
+    if (!await canRestart()) return false;
     installRequested = true;
     app.quit();
     return true;
@@ -500,7 +453,7 @@ async function installOnQuitIfReady() {
   installing = true;
   try {
     await verify(downloaded, release);
-    await confirmRelease();
+    if (!installRequested) await confirmRelease();
     installStarted = true;
     performInstall({ relaunch: installRequested });
     return true;
@@ -514,5 +467,5 @@ async function installOnQuitIfReady() {
 function getState() { return state; }
 module.exports = {
   configure, check, download, pause, install, installOnQuitIfReady, cleanupOnStartup,
-  macAppRoot, setDataDir, autoUpdateEnabled, setAutoUpdateEnabled, getState, RELEASE_HOST, canRollback, rollback, rollbackOnQuitIfRequested,
+  macAppRoot, setDataDir, autoUpdateEnabled, setAutoUpdateEnabled, getState, subscribe, canRollback, rollback, rollbackOnQuitIfRequested,
 };

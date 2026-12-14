@@ -9,7 +9,7 @@ async function signedBundle(app, version, wrongName = false) {
     await fs.mkdir(join(contents, "MacOS"), { recursive: true });
     await fs.copyFile("/usr/bin/true", join(contents, "MacOS", name));
     const plist = {
-      CFBundleExecutable: name, CFBundleDisplayName: name, CFBundleName: wrongName && dir === app ? "Other Name" : name, CFBundleIdentifier: "cloud.zmzai.dsh",
+      CFBundleExecutable: name, CFBundleDisplayName: name, CFBundleName: wrongName && dir === app ? "Other Name" : name, CFBundleIdentifier: "cloud.zmzai.code",
       CFBundleShortVersionString: version, CFBundlePackageType: "APPL",
     };
     const file = join(contents, "Info.plist");

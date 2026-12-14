@@ -34,6 +34,8 @@ def render():
     rel = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))
     version, site = rel['version'], rel['site_url']
     available = bool(version)
+    if not available:
+        rel.update(release_date="", release_note="", size=0)
 
     def template(name):
         content = re.sub(r'<!-- available -->(.*?)<!-- waiting -->(.*?)<!-- end -->',
@@ -104,15 +106,14 @@ def main():
         data = ROOT / 'release.json'
         rel = json.loads(data.read_text(encoding='utf-8'))
         version = rel['version']
-        if args.artifact.name not in (f'ZMZAI-Code-{version}-macOS-arm64.zip',
-                                      f'Lectern-{version}-arm64-mac.zip'):
+        if args.artifact.name != f'ZMZAI-Code-{version}-macOS-arm64.zip':
             parser.error('包名与 release.json 中的当前版本不一致')
         try:
             with zipfile.ZipFile(args.artifact) as package:
-                info = plistlib.loads(package.read('Lectern.app/Contents/Info.plist'))
+                info = plistlib.loads(package.read('ZMZAI Code.app/Contents/Info.plist'))
         except (OSError, KeyError, zipfile.BadZipFile, plistlib.InvalidFileException):
             parser.error('安装包不完整或缺少应用信息')
-        if info.get('CFBundleShortVersionString') != version or info.get('CFBundleDisplayName') != 'ZMZAI Code':
+        if info.get('CFBundleIdentifier') != 'cloud.zmzai.code' or info.get('CFBundleShortVersionString') != version or info.get('CFBundleDisplayName') != 'ZMZAI Code':
             parser.error('应用版本或显示名与发布说明不一致')
         with args.artifact.open('rb') as stream:
             sha256 = hashlib.sha256()

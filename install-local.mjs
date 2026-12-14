@@ -8,7 +8,7 @@ import mac from './electron/mac-install.cjs';
 const run = promisify(execFile);
 const defaults = {
   target: join('/Applications', mac.APP),
-  profile: join(homedir(), 'Library', 'Application Support', 'zmzai-dsh-desktop'),
+  profile: join(homedir(), 'Library', 'Application Support', 'zmzai-code-desktop'),
 };
 
 export async function installLocal({ source, target = defaults.target, profile = defaults.profile, mode = 'install', version }) {

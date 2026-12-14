@@ -1,0 +1,121 @@
+name: ZMZAI Code release
+on:
+  push:
+    tags: ['zmzai-code-v*']
+permissions:
+  contents: read
+env:
+  UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: 标签必须来自主分支
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(uname -m)" = arm64
+          node scripts/release.mjs prepare "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm test
+      - run: |
+          test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || npx playwright install chrome
+          npm run test:web
+      - run: npm run build:mac -- --publish never
+      - name: 核对签名与内置公钥并在临时目录验收
+        run: |
+          node scripts/verify-bundle.mjs "$GITHUB_REF_NAME"
+          export PACKAGED_UPDATE_ZIP="dist/ZMZAI-Code-${GITHUB_REF_NAME#zmzai-code-v}-macOS-arm64.zip"
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
+            node scripts/packaged-smoke.cjs
+          else
+            PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-arm64
+          path: dist/ZMZAI-Code-*-macOS-arm64.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: code-release
+    concurrency:
+      group: zmzai-code-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-arm64
+          path: dist
+      - name: 拒绝版本倒退与同名发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(./scripts/latest.sh)
+          node scripts/release.mjs guard "$GITHUB_REF_NAME" "$current"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 1; fi
+      - name: 签署清单
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: node scripts/release.mjs sign "$GITHUB_REF_NAME"
+      - name: 检查下载包与官网
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          cd ..
+          if [[ "$GITHUB_REF_NAME" != *-rc.* ]]; then
+            node scripts/release.mjs site "$GITHUB_REF_NAME" dist/zmzai-code.json
+            python3 website/scripts/sync-version.py --artifact dist/ZMZAI-Code-*-macOS-arm64.zip
+            python3 website/scripts/check-release.py
+          fi
+      - name: 附件齐全后公开 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=(--latest)
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then flags=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
+            --title "ZMZAI Code ${GITHUB_REF_NAME#zmzai-code-v}" --notes-file dist/notes.md \
+            dist/ZMZAI-Code-*-macOS-arm64.zip dist/zmzai-code.json dist/SHA256SUMS.txt
+  website:
+    needs: publish
+    if: "!contains(github.ref_name, '-rc.')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: 触发主分支官网工作流并核对正式下载入口
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run website.yml --repo "$GITHUB_REPOSITORY" --ref main
+          for i in {1..50}; do
+            if curl -fsS --max-time 10 https://code.zmzai.cloud/download.html -o page.html &&
+              grep -Fq "/releases/download/$GITHUB_REF_NAME/" page.html; then exit 0; fi
+            sleep 10
+          done
+          exit 1

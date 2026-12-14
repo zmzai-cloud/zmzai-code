@@ -1,6 +1,7 @@
 name: ZMZAI Code checks
 on:
   push:
+    branches: ["**"]
     paths-ignore: ['website/**', '.github/workflows/website.yml']
   pull_request:
     paths-ignore: ['website/**', '.github/workflows/website.yml']
@@ -23,8 +24,18 @@ jobs:
         run: |
           test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || npx playwright install chrome
           npm run test:web
+      - name: 在 CI 检出目录注入验签公钥
+        if: vars.UPDATE_PUBLIC_KEY != ''
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: node scripts/release.mjs prepare "zmzai-code-v$(node -p 'require("./package.json").version')"
       - name: 构建 Apple Silicon 调试包
         run: npm run build:mac -- --publish never
+      - name: 验证全新安装、架构及内置公钥
+        if: vars.UPDATE_PUBLIC_KEY != ''
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: node scripts/verify-bundle.mjs "zmzai-code-v$(node -p 'require("./package.json").version')"
       - name: 验证 ZIP 安装、签名、桌面渲染、登录页与回滚
         run: |
           test "$(uname -m)" = arm64

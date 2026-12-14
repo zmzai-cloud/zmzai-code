@@ -10,7 +10,7 @@ function hasBackup(profile) {
 
 // 本机安装和退出更新共用一份事务。临时应用和目标在同一卷，回滚 ZIP 只在落位成功后替换。
 // 若恢复旧应用也失败，保留唯一可恢复的原件并在日志中记录位置。
-function macInstallScript({ root, profile, source, version, mode, preference }) {
+function macInstallScript({ root, profile, source, version, mode, preference, sha512 }) {
   if (basename(root) !== APP || !['install', 'update', 'rollback'].includes(mode)) throw Error('安装参数无效');
   const backup = backupPath(profile);
   const rollback = mode === 'rollback';
@@ -36,19 +36,24 @@ function macInstallScript({ root, profile, source, version, mode, preference }) 
     '}',
     'trap cleanup EXIT',
     'candidate="$stage/ZMZAI Code.app"',
+    ...(sha512 ? [
+      'cp "$input" "$stage/verified.zip"',
+      'input="$stage/verified.zip"',
+      'test "$(/usr/bin/openssl dgst -sha512 -binary "$input" | /usr/bin/openssl base64 -A)" = ' + shq(sha512),
+    ] : []),
     'if [ -d "$input" ]; then ditto "$input" "$candidate"; else ditto -x -k "$input" "$stage"; fi',
     'test ! -L "$candidate"',
     'test -x "$candidate/Contents/MacOS/ZMZAI Code"',
     'test -x "$candidate/Contents/Frameworks/ZMZAI Code Helper (Renderer).app/Contents/MacOS/ZMZAI Code Helper (Renderer)"',
     'plist="$candidate/Contents/Info.plist"',
-    'test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$plist")" = cloud.zmzai.dsh',
+    'test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$plist")" = cloud.zmzai.code',
     'for key in CFBundleName CFBundleExecutable CFBundleDisplayName; do test "$(/usr/bin/plutil -extract "$key" raw "$plist")" = "ZMZAI Code"; done',
     ...(version ? ['test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$plist")" = ' + shq(version)] : []),
     '/usr/bin/codesign --verify --deep --strict "$candidate"',
     'test ! -e "$stage/previous"',
   ];
   if (!fresh) commands.push(
-    'test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$root/Contents/Info.plist")" = cloud.zmzai.dsh',
+    'test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$root/Contents/Info.plist")" = cloud.zmzai.code',
     '/usr/bin/codesign --verify --deep --strict "$root"',
   );
   if (mode === 'update') commands.push(

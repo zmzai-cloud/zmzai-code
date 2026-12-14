@@ -146,7 +146,7 @@ export async function main() {
     if (process.connected) send({ type: 'session-expired', url: reauthUrl });
     else console.log('登录已过期，请在本机重新登录 ' + reauthUrl);
   };
-  gateway = await createBlogGateway({ onExpired, blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
+  gateway = await createBlogGateway({ onExpired, onActivity: count => send({ type: 'activity', count }), blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
   if (process.argv.includes('--logout')) {
     try {
       const result = await gateway.logout();

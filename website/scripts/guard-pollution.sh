@@ -1,7 +1,7 @@
 #!/bin/sh
 # ZMZAI Code 官网静态页面检查
 # ─────────────────────────────────────────────
-# 背景: lectern landing 的三个 HTML(index/why/roadmap)在 09-04 反复被「看不见的
+# 背景: 官网 的三个 HTML(index/why/roadmap)在 09-04 反复被「看不见的
 # 中间态」悄悄写回带 data-page-node-id 残留的版本(roadmap.html 11496 字节/88 处
 # 残留最频繁,index/why 偶发)。原因不明(疑似编辑器扩展/同步进程/历史恢复),
 # 但污染 id 与单文件母版不重合(0%),与 _archive 备份的污染版 md5 重合。

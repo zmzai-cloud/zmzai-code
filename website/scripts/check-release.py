@@ -47,7 +47,7 @@ def require(valid, message):
 
 def live(url, size=None):
     result = subprocess.run(
-        ['curl', '-fsSI', '--retry', '2', '--max-time', '25', '--proto', '=https', '--location', '--max-redirs', '4', '--proto-redir', '=https', '-w', '%{http_code}', url],
+        ['curl', '-fsSI', '--retry', '3', '--retry-all-errors', '--max-time', '25', '--proto', '=https', '--location', '--max-redirs', '4', '--proto-redir', '=https', '-w', '%{http_code}', url],
         capture_output=True, text=True)
     if result.returncode or not result.stdout.endswith('200'):
         errors.append(f'线上链接不可用 {url} {result.stdout[-3:]} {result.stderr.strip()}')
@@ -81,7 +81,7 @@ def main():
                      'name="robots" content="noindex"' if name == '404.html' else 'rel="canonical"',
                      '没有内容' if name == '404.html' else 'aria-current="page"'):
             require(must in text, f'{name} 缺少 {must}')
-        for unwanted in ('data-page-node-id', 'zmzai-lectern', 'lectern-dsh', 'deepseek', '.exe', '.dmg'):
+        for unwanted in ('data-page-node-id', 'lectern', 'harness', 'deepseek', '.exe', '.dmg'):
             require(unwanted not in text.lower(), f'{name} 仍有旧内容 {unwanted}')
         if not version:
             for stale in ('/releases/', '.zip', 'downloadUrl', 'softwareVersion', '历史发布记录', '调试版', '1.0.0'):
