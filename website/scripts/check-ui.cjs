@@ -69,20 +69,27 @@ async function check() {
     }
     await page.locator('.topbar .small').click();
     await page.waitForURL(host + '/download.html');
-    const direct = await page.locator('.artifact .primary').getAttribute('href');
-    await page.locator('[data-copy="command"]').click();
-    const verify = await page.evaluate(() => window.lastCopied);
-    assert.equal(verify, 'shasum -a 256 ~/Downloads/' + direct.split('/').at(-1));
-    await page.setViewportSize({width:320,height:800});
-    await page.locator('.artifact summary').click();
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
-    await page.goto(host + '/#download');
-    await page.locator('.artifact summary').click();
-    await page.locator('[data-copy="checksum"]').click();
-    assert.equal(await page.evaluate(() => window.lastCopied), release.sha256);
-    assert.equal(direct, await page.locator('.artifact .primary').getAttribute('href'));
-    assert.equal(await page.locator('.artifact .primary').getAttribute('href'),
-      await page.locator('.hero .primary').getAttribute('href'));
+    if (release.version) {
+        const direct = await page.locator('.artifact .primary').getAttribute('href');
+        await page.locator('[data-copy="command"]').click();
+        const verify = await page.evaluate(() => window.lastCopied);
+        assert.equal(verify, 'shasum -a 256 ~/Downloads/' + direct.split('/').at(-1));
+        await page.setViewportSize({width:320,height:800});
+        await page.locator('.artifact summary').click();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+        await page.goto(host + '/#download');
+        await page.locator('.artifact summary').click();
+        await page.locator('[data-copy="checksum"]').click();
+        assert.equal(await page.evaluate(() => window.lastCopied), release.sha256);
+        assert.equal(direct, await page.locator('.artifact .primary').getAttribute('href'));
+        assert.equal(await page.locator('.artifact .primary').getAttribute('href'),
+          await page.locator('.hero .primary').getAttribute('href'));
+    } else {
+      assert.equal(await page.locator('h1').textContent(), '即将上线');
+      await page.goto(host + '/#download');
+      assert(await page.locator('.hero button.primary').isDisabled());
+      assert.equal(await page.locator('a[href*="/releases/"]').count(), 0);
+    }
     await page.setViewportSize({width:390,height:844});
     await page.locator('.menu').click();
     assert(await page.locator('nav').isVisible());
@@ -102,7 +109,7 @@ async function check() {
     await phone.close();
     const plain = await browser.newPage({ javaScriptEnabled:false, viewport:{width:390,height:844} });
     await plain.goto(host + '/');
-    for (const item of ['nav','#explore','#coverage','#changes','#tests','.artifact .primary']) {
+    for (const item of ['nav','#explore','#coverage','#changes','#tests','.hero .primary']) {
       assert(await plain.locator(item).isVisible(), item+' unavailable without scripts');
     }
     assert.deepEqual(errors, []);

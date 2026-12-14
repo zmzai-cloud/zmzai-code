@@ -1,6 +1,6 @@
 # ZMZAI Code 官网
 
-当前提供中文 macOS Apple Silicon 调试版。[官网](https://code.zmzai.cloud) 保留历史页面路径。应用源码与发布记录见 [zmzai-cloud/zmzai-code](https://github.com/zmzai-cloud/zmzai-code)。
+官网支持待发布和已发布两种状态。[官网](https://code.zmzai.cloud) 保留历史页面路径。应用源码与发布记录见 [zmzai-cloud/zmzai-code](https://github.com/zmzai-cloud/zmzai-code)。
 
 ## 修改与预览
 
@@ -23,16 +23,9 @@ python3 -m http.server 47419 --bind 127.0.0.1
 
 ## 更新安装包
 
-1. 确认应用构建、外部 ZIP 的字节数与摘要已独立核对，GitHub 对应发布页可用。官网只链接到 GitHub Releases 中的同名 ZIP。当前下载渠道为调试版，未通过 Apple Developer ID 签名或公证。
-2. 修改 `release.json` 中的 `version`、`release_date`、`release_note` 与 `asset_rev`。将原版本说明移到 `pages/changelog.html` 的「此前版本」中。版本号用于构造品牌 ZIP 直链及 `zmzai-code-v<版本>` 标签链接。
-3. 从本地对应版本的 ZIP 导入文件长度和 SHA-256，再运行检查。发布流程会在链接缺失或长度不一致时停止。
+未发布时，仓库内的 `release.json` 保持空版本。首页和下载页显示「即将上线」，更新日志不显示旧版记录。正式版标签使用 `zmzai-code-v<版本>`，附件使用 `ZMZAI-Code-<版本>-macOS-arm64.zip`。
 
-```sh
-python3 scripts/sync-version.py --artifact /path/to/ZMZAI-Code-1.0.0-macOS-arm64.zip
-./scripts/build-fonts.sh
-python3 scripts/check-release.py --live
-git diff --check
-```
+发布正式版后，官网工作流从主分支生成页面。部署前检查 GitHub 最新正式版的附件、大小和校验值。验证通过后仅显示该版更新说明和下载地址。草稿和预发布版本不会开启下载。使用 GitHub Actions 默认令牌创建发布时，发布工作流需显式触发主分支的 `website.yml`。
 
 ## 部署与回滚
 

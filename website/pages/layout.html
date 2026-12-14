@@ -37,7 +37,7 @@ ${nav}
     <a class="github" aria-label="GitHub 源码仓库" href="${repo}">
       <svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.79-.25.79-.56v-2.17c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.3-1.7-1.3-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.19 1.78 1.19 1.04 1.78 2.72 1.26 3.39.96.1-.75.4-1.26.74-1.55-2.58-.3-5.29-1.3-5.29-5.75 0-1.27.46-2.31 1.2-3.13-.12-.29-.52-1.48.12-3.08 0 0 .97-.31 3.19 1.19a11 11 0 0 1 5.81 0c2.22-1.5 3.19-1.19 3.19-1.19.64 1.6.24 2.79.12 3.08.75.82 1.2 1.86 1.2 3.13 0 4.46-2.72 5.45-5.31 5.74.42.36.79 1.07.79 2.15v3.21c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></svg>
     </a>
-    <a class="button small" href="/download.html"${active_download}>${download_icon}下载</a>
+    <a class="button small" href="/download.html"${active_download}>${header_action}</a>
     <button class="menu" type="button" aria-label="导航菜单" aria-expanded="false" aria-controls="navLinks" hidden><span></span><span></span></button>
   </div>
 </header>
@@ -47,7 +47,7 @@ ${body}
 <footer>
   <div class="wrap foot" id="ecosystem">
     <div><a class="brand" href="/"><img src="/logo.png" width="32" height="32" alt="">ZMZAI Code</a><p>© 2026 知末智云</p></div>
-    <div><strong>产品</strong><a href="/why.html">功能介绍</a><a href="/download.html">下载调试版</a><a href="/changelog.html">更新日志</a></div>
+    <div><strong>产品</strong><a href="/why.html">功能介绍</a><a href="/download.html">${footer_action}</a><a href="/changelog.html">更新日志</a></div>
     <div><strong>帮助</strong><a href="/features.html">快速上手</a><a href="/roadmap.html#faq">常见问题</a><a href="/why.html#local-first">数据与权限</a></div>
     <div><strong>社区</strong><a href="${repo}">GitHub ↗</a><a href="${repo}/issues">提交反馈 ↗</a><a href="https://zmzai.cloud">知末智云 ↗</a></div>
   </div>

@@ -65,23 +65,27 @@ def main():
     subprocess.run([sys.executable, str(ROOT / 'scripts/sync-version.py'), '--check'], check=True)
     rel = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))
     version = rel['version']
-    require(re.fullmatch(r'\d+\.\d+\.\d+', version), '版本号格式不正确')
-    require(date.fromisoformat(rel['release_date']), '发布日期格式不正确')
-    require(re.fullmatch(r'[a-f0-9]{64}', rel['sha256']), '缺少有效的 SHA-256')
-    require(type(rel['size']) is int and 0 < rel['size'] <= 2**31, '缺少有效的 ZIP 文件长度')
+    if version:
+        require(re.fullmatch(r'\d+\.\d+\.\d+', version), '版本号格式不正确')
+        require(date.fromisoformat(rel['release_date']), '发布日期格式不正确')
+        require(re.fullmatch(r'[a-f0-9]{64}', rel['sha256']), '缺少有效的 SHA-256')
+        require(type(rel['size']) is int and 0 < rel['size'] <= 2**31, '缺少有效的 ZIP 文件长度')
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
     tag = f'{REPO}/releases/tag/zmzai-code-v{version}'
     pages = {name: Links(name) for name in PAGES}
     for name, page in pages.items():
         text = (ROOT / name).read_text(encoding='utf-8')
-        for must in ('ZMZAI Code', '调试版', 'name="description"', 'og:image', 'apple-touch-icon',
+        for must in ('ZMZAI Code', '调试版' if version else '即将上线', 'name="description"', 'og:image', 'apple-touch-icon',
                      f'/theme.css?v={rel["asset_rev"]}', f'/theme.js?v={rel["asset_rev"]}',
                      'name="robots" content="noindex"' if name == '404.html' else 'rel="canonical"',
                      '没有内容' if name == '404.html' else 'aria-current="page"'):
             require(must in text, f'{name} 缺少 {must}')
         for unwanted in ('data-page-node-id', 'zmzai-lectern', 'lectern-dsh', 'deepseek', '.exe', '.dmg'):
             require(unwanted not in text.lower(), f'{name} 仍有旧内容 {unwanted}')
+        if not version:
+            for stale in ('/releases/', '.zip', 'downloadUrl', 'softwareVersion', '历史发布记录', '调试版', '1.0.0'):
+                require(stale not in text, f'{name} 存在过期发布内容 {stale}')
         for ref in page.refs:
             require(ref in page.ids, f'{name} 引用不存在的控件 {ref}')
         for value in page.urls:
@@ -97,23 +101,24 @@ def main():
             if target.fragment:
                 require(path in pages and target.fragment in pages[path].ids, f'{name} 锚点不存在 {value}')
     home = pages['index.html']
-    require(home.urls.count(download) == 2, '首屏与下载区应各有一个可用 ZIP 直链')
-    require(pages['download.html'].urls.count(download) == 1, '下载页 ZIP 直链缺失')
-    require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
-    require('checksum' in home.ids and 'download' in home.ids, '缺少校验值或下载入口')
-    guide = (ROOT / 'features.html').read_text(encoding='utf-8')
-    for must in (filename, '回滚上一版本', 'ZMZAI 账号', 'Relay', '重启并更新', 'Apple Developer ID'):
-        require(must in guide, f'使用文档缺少 {must}')
+    if version:
+        require(home.urls.count(download) == 2, '首屏与下载区应各有一个可用 ZIP 直链')
+        require(pages['download.html'].urls.count(download) == 1, '下载页 ZIP 直链缺失')
+        require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
+        require('checksum' in home.ids and 'download' in home.ids, '缺少校验值或下载入口')
+        guide = (ROOT / 'features.html').read_text(encoding='utf-8')
+        for must in (filename, '回滚上一版本', 'ZMZAI 账号', 'Relay', '重启并更新', 'Apple Developer ID'):
+            require(must in guide, f'使用文档缺少 {must}')
     for asset in re.findall(r'url\(/(fonts/[^)]+)\)', (ROOT / 'theme.css').read_text(encoding='utf-8')):
         require((ROOT / asset).is_file(), f'缺失字体 {asset}')
     og = (ROOT / 'og-image.png').read_bytes()
     require(struct.unpack('>II', og[16:24]) == (1200, 630), '分享图尺寸应为 1200 × 630')
-    if args.live and not errors:
+    if version and args.live and not errors:
         live(download, rel['size'])
         live(tag)
     for error in errors:
         print('✗', error, file=sys.stderr)
-    print(f'ZMZAI Code v{version} · {len(pages)} 页 · {len(errors)} 个问题')
+    print(f'ZMZAI Code {version or "即将上线"} · {len(pages)} 页 · {len(errors)} 个问题')
     return int(bool(errors))
 
 

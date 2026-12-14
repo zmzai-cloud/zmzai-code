@@ -13,15 +13,16 @@
     <p class="lead">准备一台 Apple Silicon Mac、一个有 Relay 模型权限的 ZMZAI 账号，以及一份可以在本机运行测试的项目。</p>
     <section id="install">
       <h2>01　下载与安装</h2>
-      <p>在苹果菜单的「关于本机」中确认芯片为 Apple Silicon。当前提供 macOS ARM64 调试包，使用 ad-hoc 签名，未经 Apple Developer ID 签名和公证。</p>
+<!-- available -->      <p>在苹果菜单的「关于本机」中确认芯片为 Apple Silicon。当前提供 macOS ARM64 调试包，使用 ad-hoc 签名，未经 Apple Developer ID 签名和公证。</p>
       <ol>
         <li><a href="/download.html">下载 ZIP 文件</a>，在终端运行下方命令，核对官网给出的 SHA-256 值。若不一致，请停止安装。</li>
-        <li>解压 ZIP，将应用拖入「应用程序」。为兼容更新器，解压后的文件名保留为 <code>Lectern.app</code>，应用内显示 ZMZAI Code。请保留原文件名。</li>
+        <li>解压 ZIP，将应用拖入「应用程序」。</li>
         <li>已有同名应用时，先退出并备份。首次打开若被系统拦截，请确认安装来源并遵循系统安全提示。</li>
       </ol>
       <pre><code id="command">shasum -a 256 ~/Downloads/${filename}</code></pre>
       <button type="button" class="copy" data-copy="command" hidden>复制命令</button>
-    </section>
+<!-- waiting -->      <p>即将上线。新版发布后，这里将提供下载和安装步骤。</p>
+<!-- end -->    </section>
     <section id="login">
       <h2>02　账号和模型</h2>
       <p>打开应用后，用 ZMZAI 账号登录。登录会话保存在 macOS 钥匙串里。离开公用电脑前，使用应用菜单中的「退出登录」。</p>
@@ -50,13 +51,7 @@
     <section id="update">
       <h2>06　更新与回滚</h2>
       <p>在「ZMZAI Code」菜单里勾选「自动更新」，应用会在后台检查并下载新版，退出时安装已校验的更新。也可以手动选择「检查更新」，等待下载和校验完成后保存工作，再点「重启并更新」。</p>
-      <p>新版出现问题时，在同一菜单选择「回滚上一版本」，保存工作并确认退出。回滚需要本机有上一版本的备份，会暂停自动更新。若旧版没有更新开关，后续可从官网下载安装。请通过 Git 或备份单独恢复项目改动。</p>
-      <p>如应用无法启动，请从<a href="/changelog.html">更新日志</a>找到之前可用的调试版，退出应用后再手动安装。</p>
-    </section>
-    <section id="legacy">
-      <span id="f-rewind"></span><span id="f-cmdk"></span><span id="f-tray"></span><span id="f-browser-qa"></span><span id="f-computer-use"></span><span id="f-subagents"></span><span id="f-host"></span><span id="f-memory"></span>
-      <h2>旧版用户</h2>
-      <p>新工作台不迁移历史会话。旧版功能和快捷键与当前版本有差异，可查阅<a href="/changelog.html#history">历史发布记录</a>。</p>
+      <p>新版出现问题时，在同一菜单选择「回滚上一版本」，保存工作并确认退出。回滚需要本机有上一版本的备份，会暂停自动更新。请通过 Git 或备份单独恢复项目改动。</p>
     </section>
   </div>
 </div>

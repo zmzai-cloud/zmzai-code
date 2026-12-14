@@ -40,6 +40,8 @@ nav [aria-current]{color:var(--blue)}
 .github{margin-left:auto}
 .button{display:inline-flex;justify-content:center;gap:10px;padding:0 26px;height:54px;border-radius:100px;background:var(--ink);color:white;font-size:17px;font-weight:500;box-shadow:0 2px 4px #0b223018}
 .button:hover{background:#253c5b;color:white;transform:translateY(-2px)}
+.button:disabled{cursor:default;background:#405570;color:white;transform:none}
+.intro p.compat{font-size:13px;line-height:1.5;margin:15px auto 0}
 .button.small{font-size:15px;padding:0 20px;height:40px;gap:6px}
 .small svg{width:16px}
 .secondary{background:#ffffff94;border:1px solid #ffffffed;color:var(--ink);box-shadow:0 2px 6px #1128450d}

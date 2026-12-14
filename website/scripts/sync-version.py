@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import sys
 import plistlib
 import zipfile
@@ -18,7 +19,7 @@ META = {
     'why': ('功能介绍', '在 ZMZAI Code 工作台里阅读代码、修改文件并独立验证结果，了解数据如何在本机和模型服务间流转。'),
     'features': ('快速上手', '下载安装 ZMZAI Code，登录 ZMZAI 账号，选择模型和工作区，检查文件变更、测试结果，更新或回滚应用。'),
     'roadmap': ('常见问题', '排查 ZMZAI Code 安装、登录、模型、工作区访问、任务超时和版本回滚问题。'),
-    'changelog': ('更新日志', '查看 ZMZAI Code 的当前版本、变更说明及历史发布记录。'),
+    'changelog': ('更新日志', '查看 ZMZAI Code 最新版本的更新内容。'),
     'download': ('下载与安装', '下载 ZMZAI Code macOS Apple Silicon 调试版 ZIP，核对文件大小和 SHA-256，了解签名状态和安装步骤。'),
     '404': ('页面未找到', '返回 ZMZAI Code 首页或查看安装指南。'),
 }
@@ -29,28 +30,33 @@ def read(name):
     return (PAGES / name).read_text(encoding='utf-8').strip()
 
 
-def history():
-    for line in read('archive.txt').splitlines():
-        version, note = line.split(' ', 1)
-        anchor = version.replace('.', '-')
-        path = 'tree' if version == '0.10.0' else 'releases/tag'
-        yield (f'      <a id="v{anchor}" href="{REPO}/{path}/v{version}">'
-               f'<code>v{version}</code>{escape(note)}<span>↗</span></a>')
-
-
 def render():
     rel = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))
     version, site = rel['version'], rel['site_url']
+    available = bool(version)
+
+    def template(name):
+        content = re.sub(r'<!-- available -->(.*?)<!-- waiting -->(.*?)<!-- end -->',
+                         lambda m: m[1] if available else m[2], read(name), flags=re.S)
+        return Template(content)
+
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
-    layout = Template(read('layout.html'))
-    shared = dict(**rel, repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
+    layout = template('layout.html')
+    shared = dict(**rel, header_action=ICON+'下载' if available else '即将上线',
+                  footer_action='下载调试版' if available else '即将上线', repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
                   filename=filename, download=download, download_icon=ICON,
-                  bytes=f'{rel["size"]:,}', mb=f'{rel["size"] / 1e6:.1f}', history='\n'.join(history()))
+                  bytes=f'{rel["size"]:,}', mb=f'{rel["size"] / 1e6:.1f}')
     shared['release_note'] = escape(rel['release_note'])
-    shared['artifact'] = Template(read('artifact.html')).substitute(**shared)
+    shared['artifact'] = template('artifact.html').substitute(**shared)
     links = []
-    for key, (heading, desc) in META.items():
+    meta = META.copy()
+    if not available:
+        meta.update(index=(META['index'][0], 'ZMZAI Code 即将上线。了解如何用中文在本地项目里写代码、运行测试。'),
+                    features=('快速上手', '了解 ZMZAI Code 的工作区、模型和任务操作。'),
+                    changelog=('更新日志', 'ZMZAI Code 即将上线，发布后可在这里查看更新内容。'),
+                    download=('即将上线', 'ZMZAI Code 即将上线。新版发布后将提供 macOS 安装包。'))
+    for key, (heading, desc) in meta.items():
         home = key == 'index'
         title = 'ZMZAI Code · ' + heading if home else heading + ' · ZMZAI Code'
         url = site + ('/' if home else f'/{key}.html')
@@ -58,7 +64,8 @@ def render():
             canonical = '<meta name="robots" content="noindex">'
         else:
             canonical = f'<link rel="canonical" href="{url}">'
-            links.append(f'  <url><loc>{url}</loc><lastmod>{rel["release_date"]}</lastmod></url>')
+            modified = f'<lastmod>{rel["release_date"]}</lastmod>' if available else ''
+            links.append(f'  <url><loc>{url}</loc>{modified}</url>')
         nav = []
         for item, (label, _) in META.items():
             if item in ('404', 'index', 'download'):
@@ -71,14 +78,15 @@ def render():
                 '@context': 'https://schema.org', '@type': 'SoftwareApplication',
                 'name': 'ZMZAI Code', 'applicationCategory': 'DeveloperApplication',
                 'operatingSystem': 'macOS (Apple Silicon)', 'url': url, 'description': desc,
-                'softwareVersion': version, 'datePublished': rel['release_date'],
-                'downloadUrl': download, 'sameAs': [REPO],
+                'sameAs': [REPO],
+                **({'softwareVersion': version, 'datePublished': rel['release_date'],
+                    'downloadUrl': download} if available else {}),
             }, indent=2, ensure_ascii=False) + '\n</script>'
         yield f'{key}.html', layout.substitute(
             **shared, page=key, title=title, description=desc, url=url, schema=schema, canonical=canonical,
             nav='\n'.join(nav), active_home=' aria-current="page"' if home else '',
             active_download=' aria-current="page"' if key == 'download' else '',
-            body=Template(read(f'{key}.html')).substitute(**shared)) + '\n'
+            body=template(f'{key}.html').substitute(**shared)) + '\n'
     yield 'sitemap.xml', '\n'.join(['<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', *links, '</urlset>', ''])
     yield 'robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {site}/sitemap.xml\n'

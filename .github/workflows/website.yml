@@ -1,5 +1,7 @@
 name: Code website
 on:
+  release:
+    types: [published]
   push:
     branches: [main]
     paths: ['website/**', '.github/workflows/website.yml']
@@ -20,7 +22,20 @@ defaults:
     working-directory: website
 
 jobs:
+  refresh:
+    if: github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'zmzai-code-v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: 用主分支的官网模板发布正式版
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: gh workflow run website.yml --repo "$GITHUB_REPOSITORY" --ref main
   check:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -42,11 +57,16 @@ jobs:
           git cat-file -e "$revision:website/index.html"
           git restore --source="$revision" --worktree -- website/
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: 根据 GitHub 正式版生成官网
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare-live.py
       - name: 检查页面、下载链接和部署包
         run: |
           ./scripts/guard-pollution.sh --check
           node --check theme.js
-          python3 scripts/check-release.py --live
+          python3 scripts/check-release.py
           ./scripts/package.sh
 
   deploy:
@@ -65,6 +85,11 @@ jobs:
         with:
           ref: ${{ needs.check.outputs.revision }}
           persist-credentials: false
+      - name: 根据 GitHub 正式版生成官网
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare-live.py
       - run: ./scripts/package.sh
       - name: 通过受限静态站点接收器发布
         env:
