@@ -23,7 +23,7 @@ python3 -m http.server 47419 --bind 127.0.0.1
 
 ## 更新安装包
 
-1. 确认应用构建、外部 ZIP 的字节数与摘要已独立核对，GitHub 对应发布页可用。官网主链接使用 GitHub Release 的同名 ZIP，国内备用链接使用 OSS。两个渠道必须发布同一文件。当前下载渠道为调试版，未通过 Apple Developer ID 签名或公证。
+1. 确认应用构建、外部 ZIP 的字节数与摘要已独立核对，GitHub 对应发布页可用。官网只链接到 GitHub Releases 中的同名 ZIP。当前下载渠道为调试版，未通过 Apple Developer ID 签名或公证。
 2. 修改 `release.json` 中的 `version`、`release_date`、`release_note` 与 `asset_rev`。将原版本说明移到 `pages/changelog.html` 的「此前版本」中。版本号用于构造品牌 ZIP 直链及 `zmzai-code-v<版本>` 标签链接。
 3. 从本地对应版本的 ZIP 导入文件长度和 SHA-256，再运行检查。发布流程会在链接缺失或长度不一致时停止。
 

@@ -43,10 +43,9 @@ def render():
     version, site = rel['version'], rel['site_url']
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
-    fallback = f'{rel["oss_base"]}/v{version}/{filename}'
     layout = Template(read('layout.html'))
     shared = dict(**rel, repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
-                  filename=filename, download=download, fallback=fallback, download_icon=ICON,
+                  filename=filename, download=download, download_icon=ICON,
                   bytes=f'{rel["size"]:,}', mb=f'{rel["size"] / 1e6:.1f}', history='\n'.join(history()))
     shared['release_note'] = escape(rel['release_note'])
     shared['artifact'] = Template(read('artifact.html')).substitute(**shared)
