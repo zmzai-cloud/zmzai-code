@@ -29,6 +29,14 @@ const storage = {
   async exists(key) { assertKey(key); try { await client.head(key); return true; } catch (error) { if (absent(error)) return false; throw error; } },
   async put(key, body) { assertKey(key); await client.put(key, body, { headers: headers(key) }); },
   async putFile(key, path) { assertKey(key); await client.put(key, path, { headers: { ...headers(key), 'x-oss-forbid-overwrite': 'true' } }); },
+  async publishMap(key, path, size) {
+    assertKey(key);
+    const map = await readFile(path + '.blockmap');
+    require('../electron/differential.cjs').parseMap(map, size);
+    const target = key + '.blockmap';
+    if (!await storage.exists(target)) await storage.putFile(target, path + '.blockmap');
+    if (!map.equals(await storage.get(target))) throw Error('分块索引校验失败');
+  },
   async delete(key) { assertKey(key); await client.delete(key); },
 };
 async function verify({ key, size, sha512 }) {

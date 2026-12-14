@@ -58,6 +58,8 @@ node scripts/publish-debug.mjs withdraw <当前版本> --debug
 
 新版清单和下载共用 `releases/zmzai-code` 中的同一份 ZIP。新版清单发布前，检查更新可能显示服务暂不可用。撤回版本时还需同步调整官网和 GitHub 下载入口。已安装的用户可从本机菜单回滚。旧版客户端可能仍会安装已缓存的更新。历史稳定更新通道保持独立。
 
+macOS 自动更新可复用上一次自动安装的 ZIP。发布时保留同名的 `.zip.blockmap` 文件，发布脚本会在切换清单前上传并核对分块索引。客户端在启动清理时仅保留当前版本的 ZIP，沿用七天过期规则。首次安装、索引缺失、分段请求不受支持或重建校验失败时使用完整包。两种下载方式都需要通过整包 SHA-512 校验。
+
 ## 开源说明
 
 本项目使用 DeepSeek Harness 等开源组件，相关许可和版权声明以各依赖包附带的文件为准。历史实现保留在 [legacy-lectern](https://github.com/zmzai-cloud/zmzai-code/tree/legacy-lectern) 分支。

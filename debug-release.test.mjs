@@ -89,3 +89,22 @@ test('独立品牌下载地址只允许固定通道，已发布的文件不能�
   assert.equal('releases/zmzai-code/' + result.manifest.platforms['darwin-arm64'].path, key);
   assert.equal(uploads,1);
 });
+
+test('复用已上传的 ZIP 时只做一次公开整包核验，失败时不更新清单', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'code-map-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const artifactPath = join(dir, 'ZMZAI-Code-1.0.0-macOS-arm64.zip');
+  await writeFile(artifactPath, 'fixture');
+  const s = storage(), events = [];
+  s.exists = async () => true;
+  const read = s.get;
+  s.get = async key => { assert.ok(!key.endsWith('.zip')); return read(key); };
+  s.publishMap = async (key, path, size) => {
+    events.push([key, path, size]);
+  };
+  const args = { storage:s, artifactPath, version:'1.0.0', stamp:'20261212T000000Z' };
+  await assert.rejects(publishDebug({...args, verify:async () => false}), /核验/);
+  assert.equal(s.data.size, 0);
+  await publishDebug({...args, verify:async () => { events.push('verified'); return true; }});
+  assert.deepEqual(events, ['verified', ['releases/zmzai-code/v1.0.0/ZMZAI-Code-1.0.0-macOS-arm64.zip', artifactPath, 7]]);
+});

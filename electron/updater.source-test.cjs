@@ -573,3 +573,40 @@ for (const mode of ["withdrawn", "changed", "offline"]) {
     assert.equal(h.spawnCalls.length, 0);
   });
 }
+
+for (const mode of ["delta", "no map", "bad cache", "no range", "wrong range"]) {
+  test("macOS 增量下载与完整包回退 " + mode, async t => {
+    const { gzipSync } = require("node:zlib");
+    const ranges = [];
+    let full = 0;
+    const h = await harness("darwin", { fetch: async (url, options) => {
+      if (url.endsWith(".json")) return new Response(JSON.stringify(manifest()));
+      if (url.endsWith(".blockmap")) {
+        if (mode === "no map") return new Response(null, { status: 404 });
+        const tail = url.includes("0.5.0") ? "B" : "C";
+        return new Response(gzipSync(JSON.stringify({ version: "2", files: [
+          { offset: 0, sizes: [5, 2], checksums: ["A".repeat(24), tail.repeat(24)] },
+        ] })));
+      }
+      if (options.headers.Range) {
+        ranges.push(options.headers.Range);
+        if (mode === "no range") return new Response("fixture");
+        return new Response("re", { status: 206, headers: {
+          "Content-Range": mode === "wrong range" ? "bytes 0-1/7" : "bytes 5-6/7",
+        } });
+      }
+      full++;
+      return new Response("fixture");
+    } });
+    t.after(() => fs.rm(h.root, { recursive: true, force: true }));
+    const dir = join(h.root, "updates", "v0.5.0");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(join(dir, "ZMZAI-Code-0.5.0-macOS-arm64.zip"), mode === "bad cache" ? "aaaaa00" : "fixtu00");
+    h.updater.cleanupOnStartup();
+    await h.updater.check();
+    assert.equal((await h.updater.download()).status, "ready");
+    assert.deepEqual(ranges, mode === "no map" ? [] : ["bytes=5-6"]);
+    assert.equal(full, mode === "delta" ? 0 : 1);
+    assert.equal(await fs.readFile(join(h.root, "updates", "v0.5.1", "ZMZAI-Code-0.5.1-macOS-arm64.zip"), "utf8"), "fixture");
+  });
+}

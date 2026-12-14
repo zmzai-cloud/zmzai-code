@@ -217,6 +217,38 @@ async function fetchInto(url, partialPath, offset) {
   }
 }
 
+async function tryDifferential(partial) {
+  const current = app.getVersion();
+  if (process.platform !== "darwin" || !/^\d+\.\d+\.\d+$/.test(current)) return false;
+  const relative = "v" + current + "/ZMZAI-Code-" + current + "-macOS-arm64.zip";
+  const base = join(updatesRoot(), relative);
+  if (!existsSync(base)) return false;
+  const controller = new AbortController();
+  downloadAbort = controller;
+  const timer = setTimeout(() => controller.abort(), 180000);
+  try {
+    await require("./differential.cjs").reconstruct({
+      base, baseURL: RELEASE_HOST + "/" + relative, url: RELEASE_HOST + "/" + release.path,
+      total: release.size, output: partial, signal: controller.signal,
+      request: (url, headers) => fetch(url, { headers, redirect: "error", signal: controller.signal }),
+      progress(size) {
+        const percent = percentOf(size);
+        if (!paused && state.percent !== percent) publish({ percent });
+      },
+    });
+    await verify(partial, release);
+    return true;
+  } catch {
+    // 已写入的前缀可以在暂停后续传。其他失败从头下载并重新校验。
+    if (!paused) await unlink(partial).catch(() => {});
+    return false;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (downloadAbort === controller) downloadAbort = null;
+  }
+}
+
 async function runDownload() {
   const dir = join(updatesRoot(), `v${release.version}`);
   const partial = join(dir, `${release.name}.partial`);
@@ -243,6 +275,12 @@ async function runDownload() {
       }
     }
     publish({ status: "downloading", percent: percentOf(offset), error: null });
+    if (!offset && !paused && await tryDifferential(partial)) {
+      if (paused) return publishPaused();
+      await rename(partial, finalPath);
+      downloaded = finalPath;
+      return publish({ status: "ready", percent: 100, error: null });
+    }
     for (let attempt = 0; attempt < DOWNLOAD_ATTEMPTS; attempt++) {
       if (paused) return publishPaused();
       const sources = [`${RELEASE_HOST}/${release.path}`, ...release.mirrors];
@@ -345,6 +383,8 @@ function cleanupOnStartup() {
       const dir = join(root, entry.name);
       const age = Date.now() - statSync(dir).mtimeMs;
       for (const file of readdirSync(dir)) {
+        // 最多缓存当前版本的一个 ZIP，沿用原有的七天过期规则。
+        if (entry.name === "v" + app.getVersion() && file === "ZMZAI-Code-" + app.getVersion() + "-macOS-arm64.zip") continue;
         if (!file.endsWith(".partial")) rmSync(join(dir, file), { force: true, recursive: true });
       }
       if (age > PARTIAL_MAX_AGE_MS || readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true });

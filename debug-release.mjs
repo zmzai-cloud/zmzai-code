@@ -24,13 +24,19 @@ export async function publishDebug({version,artifactPath,storage,verify,stamp}) 
   if(old&&!newer(version,parseManifest(old).version)) throw Error('版本必须高于现有版本');
   const staged=await (storage.exists ? storage.exists(key) : storage.get(key));
   const hash=await digest(artifactPath);
-  if (staged) {
-    // 官网可提前上传同一份 ZIP，只有字节完全相同才复用。
-    const remote = await storage.get(key);
-    if (!remote || remote.length !== file.size || createHash('sha512').update(remote).digest('base64') !== hash) throw Error('版本文件已存在');
-  } else if(storage.putFile) await storage.putFile(key,artifactPath);
-  else await storage.put(key,await readFile(artifactPath));
+  // 有 HEAD 的存储只需一次公开下载校验，避免再拉取一份完整安装包。
+  if (!staged) {
+    if (storage.putFile) await storage.putFile(key, artifactPath);
+    else await storage.put(key, await readFile(artifactPath));
+  } else if (!storage.exists && (staged.length !== file.size ||
+      createHash('sha512').update(staged).digest('base64') !== hash)) {
+    throw Error('版本文件已存在');
+  }
   if(!await verify({key,size:file.size,sha512:hash})) throw Error('远端安装包核验失败');
+  if (storage.publishMap) {
+    try { await storage.publishMap(key, artifactPath, file.size); }
+    catch { console.warn('未能发布分块索引，此版本使用完整下载'); }
+  }
   const current=await storage.get(stable);
   if(!((old===null&&current===null)||(old&&current&&old.equals(current)))) throw Error('更新通道已变化');
   let backupKey=null;

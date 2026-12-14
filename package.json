@@ -78,6 +78,7 @@
       "zmzai-theme.mjs",
       "assets/**",
       "electron/updater.cjs",
+      "electron/differential.cjs",
       "electron/mac-install.cjs",
       "electron/update-contract.cjs",
       "desktop-lifecycle.mjs",
