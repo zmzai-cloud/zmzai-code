@@ -1,19 +1,41 @@
 <section class="hero">
   <img class="sky" src="/sky.png?v=${asset_rev}" alt="" width="1942" height="809" fetchpriority="high">
-  <div class="intro wrap">
-    <h1>和 AI 一起写代码</h1>
-    <p>用中文描述需求，让 ZMZAI Code 在本地项目里改代码、跑测试。</p>
-    <div class="actions">
-      <!-- available --><a class="button primary" href="${download}"><svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M17.1 1c.2 1.5-.5 3-1.3 3.9-.9 1-2.2 1.8-3.7 1.7-.2-1.5.5-2.9 1.3-3.8A5.8 5.8 0 0 1 17.1 1Zm4.5 16.3c-.4 1.1-.8 2-1.5 3-1 1.5-2 2.9-3.6 2.9-1.4 0-1.9-.9-3.8-.9-1.8 0-2.4.9-3.8.9-1.5.1-2.7-1.5-3.7-3C2.9 16.9 1.1 11 4 7.9a5.8 5.8 0 0 1 4.7-2.1c1.6 0 3.1 1.1 4 1.1.9 0 2.8-1.3 4.7-1.1 1 .1 3 .4 4.3 2.3-3.6 2.2-3.4 7.2-.1 9.2Z"/></svg>下载 macOS 版</a><!-- waiting --><button class="button primary" type="button" disabled>即将上线</button><!-- end -->
-      <a class="button secondary" href="/features.html">快速上手 <span>→</span></a>
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>桌面 AI 编程工作台<span class="mono">macOS · Windows</span></p>
+      <h1>中文说需求，<br>本地改代码。</h1>
+      <p class="lead">打开本地项目，用中文交代任务。它在你的工作区里读代码、改文件、跑测试，模型通过 ZMZAI 账号和 Relay 调用。</p>
+      <div class="actions">
+        <!-- available --><a class="button primary" href="${download}"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path d="M17.1 1c.2 1.5-.5 3-1.3 3.9-.9 1-2.2 1.8-3.7 1.7-.2-1.5.5-2.9 1.3-3.8A5.8 5.8 0 0 1 17.1 1Zm4.5 16.3c-.4 1.1-.8 2-1.5 3-1 1.5-2 2.9-3.6 2.9-1.4 0-1.9-.9-3.8-.9-1.8 0-2.4.9-3.8.9-1.5.1-2.7-1.5-3.7-3C2.9 16.9 1.1 11 4 7.9a5.8 5.8 0 0 1 4.7-2.1c1.6 0 3.1 1.1 4 1.1.9 0 2.8-1.3 4.7-1.1 1 .1 3 .4 4.3 2.3-3.6 2.2-3.4 7.2-.1 9.2Z"/></svg>下载 macOS 版</a><!-- waiting --><button class="button primary" type="button" disabled>即将上线</button><!-- end -->
+        <a class="button secondary" href="#workflow">看一次改动示例 <span aria-hidden="true">↓</span></a>
+      </div>
+      <!-- available --><a class="compat" href="/download.html">Windows x64 下载与安装说明 ↗</a><!-- waiting --><p class="compat">支持 Apple Silicon Mac 和 Windows x64</p><!-- end -->
     </div>
-    <!-- available --><a class="compat" href="/download.html">Windows x64 下载与安装说明 ↗</a><!-- waiting --><p class="compat">支持 Apple Silicon Mac 和 Windows x64</p><!-- end -->
+    <aside class="hero-card" aria-label="一次任务里的四件事">
+      <div class="hero-card-head"><span class="mono">WORKFLOW</span><span>一次任务里的四件事</span></div>
+      <ol class="steps">
+        <li><span class="n">01</span><div><b>读代码</b><p>沿着入口和调用关系定位实现</p></div></li>
+        <li><span class="n">02</span><div><b>改文件</b><p>在工作区内编辑，差异留在磁盘</p></div></li>
+        <li><span class="n">03</span><div><b>跑测试</b><p>调用项目已有命令并收集输出</p></div></li>
+        <li><span class="n">04</span><div><b>核对结果</b><p>检查改动、复跑测试，再继续追问</p></div></li>
+      </ol>
+    </aside>
   </div>
-  <figure id="workflow" class="window" data-panels aria-label="订单免邮任务交互示例">
+</section>
+
+<section class="wrap showcase" id="workflow">
+  <header class="section-head">
+    <div>
+      <p class="eyebrow"><span class="idx">01</span>交互示例</p>
+      <h2>从一句需求，<br>到可核对的改动。</h2>
+    </div>
+    <p class="section-note">点左侧会话，查看一次「订单满 99 元免邮」的排查、修改与补测试。示例只在本地切换，不请求模型。</p>
+  </header>
+  <figure class="window" data-panels aria-label="订单免邮任务交互示例">
     <div class="rail">
       <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-      <b><img src="/logo.png" width="29" height="29" alt="">ZMZAI Code</b>
-      <div class="project"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h7l2 3h9v11zM3 11h18"/></svg>storefront</div>
+      <b><img src="/logo.png" width="22" height="22" alt="">ZMZAI Code</b>
+      <div class="project"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h7l2 3h9v11zM3 11h18"/></svg>storefront</div>
       <div class="tabs threads" aria-label="切换示例会话" hidden>
         <button aria-controls="explore">梳理结算流程</button>
         <button aria-controls="patch" data-default>修复免邮计算</button>
@@ -25,14 +47,14 @@
       <div class="titlebar"><b>订单结算</b><span>交互示例</span></div>
       <div id="explore" class="thread">
         <p class="question">先别改代码。购物车和结算页在哪里计算运费？</p>
-        <div class="answer"><img src="/logo.png" alt="" width="29" height="29">
+        <div class="answer"><img src="/logo.png" alt="" width="24" height="24">
           <p>两个页面都从 <code>shipping.ts</code> 取运费。购物车单独判断是否显示免邮提示，刚好满 99 元时，两处判断不一致。</p>
           <ul class="trace"><li><code>Cart.tsx</code>满 99 元就显示免邮</li><li><code>shipping.ts</code>超过 99 元才免运费</li><li><code>Checkout.tsx</code>把运费加到订单金额上</li></ul>
         </div>
       </div>
       <div id="patch" class="thread">
         <p class="question">订单刚好满 99 元，结算时还收了运费。帮我修好，再跑一下测试。</p>
-        <div class="answer"><img src="/logo.png" alt="" width="29" height="29">
+        <div class="answer"><img src="/logo.png" alt="" width="24" height="24">
           <p>找到了。运费计算漏掉了等于 99 元的情况。已修正判断条件，保留原来的运费标准，并补上了边界测试。</p>
           <div class="diff" data-panels>
             <div class="tabs" aria-label="查看修改与测试" hidden>
@@ -55,7 +77,7 @@
       </div>
       <div id="coverage" class="thread">
         <p class="question">这个问题之前为什么没被测出来？把缺的用例补上。</p>
-        <div class="answer"><img src="/logo.png" alt="" width="29" height="29">
+        <div class="answer"><img src="/logo.png" alt="" width="24" height="24">
           <p>原有用例只检查了低于和高于门槛的金额。我在 <code>shipping.test.ts</code> 里增加了刚好 99 元的订单。</p>
           <ul class="trace"><li>修复前复现了问题，预期 0 元，实际 8 元。</li><li>修复后重跑运费测试，3 个用例全部通过。</li><li>这次只验证了运费函数，尚未跑完整的下单流程。</li></ul>
         </div>
@@ -64,41 +86,53 @@
     </div>
   </figure>
 </section>
+
 <section class="wrap proof">
-  <div>
-    <span class="kicker">实机记录 · ZMZAI Code</span>
-    <h2>我们用它给自己<br>补了一条测试</h2>
+  <div class="proof-copy">
+    <p class="eyebrow"><span class="idx">02</span>实机记录</p>
+    <h2>我们用它，<br>给自己补了一条测试。</h2>
     <p>如果更新器把更高的版本当成回滚目标，会发生什么？我们把更新模块的副本交给 ZMZAI Code，只允许改测试文件，禁止联网和发布。</p>
     <p>它补了一条用例，验证更新器会拒绝这次回滚，并保持发布清单不变。我们在工作台外重新运行了这组测试，11 项全部通过。</p>
-    <a class="link" href="/why.html">了解工作台的协作方式 →</a>
+    <dl class="stats">
+      <div><dt>11 / 11</dt><dd>工作台外独立复跑</dd></div>
+      <div><dt>13 秒</dt><dd>本次记录用时</dd></div>
+      <div><dt>1 个文件</dt><dd>只改了测试文件</dd></div>
+    </dl>
+    <div class="proof-links">
+      <a class="link" href="/why.html">了解工作台的协作方式 →</a>
+      <a class="link quiet" href="${repo}/tree/main/docs">四轮真实项目验证 ↗</a>
+    </div>
   </div>
   <figure>
-    <a href="/workbench.png?v=${asset_rev}"><img src="/workbench.png?v=${asset_rev}" alt="放大查看实际任务。工作台展示了新用例的断言、运行命令和测试结果。" loading="lazy" width="2640" height="1696"></a>
-    <figcaption>macOS 桌面应用 · <a href="/workbench.png?v=${asset_rev}">放大截图 ↗</a></figcaption>
+    <a href="/workbench.png?v=${asset_rev}" aria-label="放大查看 ZMZAI Code 工作台实机截图"><img src="/workbench.png?v=${asset_rev}" alt="实际任务。工作台展示了新用例的断言、运行命令和测试结果。" loading="lazy" width="2640" height="1696"></a>
+    <figcaption><span>macOS 桌面应用 · 实机截图</span><a href="/workbench.png?v=${asset_rev}">放大查看 ↗</a></figcaption>
   </figure>
 </section>
+
 <section class="wrap prompts" id="features">
   <span id="loop"></span><span id="v11"></span>
-  <div>
-    <h2>第一次打开项目，<br>可以这样问</h2>
+  <div class="prompts-intro">
+    <p class="eyebrow"><span class="idx">03</span>第一次打开项目</p>
+    <h2>可以这样<br>问第一句。</h2>
     <p>选好本地项目，复制一条指令到工作台，再根据回复继续追问。</p>
     <a class="link" href="/features.html#workspace">设置工作区和权限 →</a>
   </div>
   <div class="ideas">
     <article>
-      <h3>接手陌生项目</h3><button type="button" class="copy" data-copy="read" hidden>复制指令</button>
+      <div class="idea-head"><span class="idea-n mono">A</span><h3>接手陌生项目</h3><button type="button" class="copy" data-copy="read" hidden>复制指令</button></div>
       <p id="read">先不要改文件。从首页的搜索框开始，追踪一次输入到结果展示的过程。列出经过的文件、函数和请求接口。</p>
     </article>
     <article>
-      <h3>定位偶发故障</h3><button type="button" class="copy" data-copy="fix" hidden>复制指令</button>
+      <div class="idea-head"><span class="idea-n mono">B</span><h3>定位偶发故障</h3><button type="button" class="copy" data-copy="fix" hidden>复制指令</button></div>
       <p id="fix">快速切换筛选条件时，旧请求有时会覆盖新结果。先用测试复现，再做最小修改。重新运行测试，贴出命令和结果。</p>
     </article>
     <article>
-      <h3>提交前再检查一次</h3><button type="button" class="copy" data-copy="verify" hidden>复制指令</button>
+      <div class="idea-head"><span class="idea-n mono">C</span><h3>提交前再检查一次</h3><button type="button" class="copy" data-copy="verify" hidden>复制指令</button></div>
       <p id="verify">检查当前分支和主分支的差异，重点看错误处理和遗漏的测试。按影响范围列出问题，附上文件位置和复现步骤。只审查，不改代码。</p>
     </article>
   </div>
 </section>
+
 <section class="download" id="download">
   <div class="wrap download-grid">
     <div>

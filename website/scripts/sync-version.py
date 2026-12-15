@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGES = ROOT / 'pages'
 REPO = 'https://github.com/zmzai-cloud/zmzai-code'
 META = {
-    'index': ('桌面 AI 编程工作台', '用中文描述需求，让 ZMZAI Code 在你的本地项目中查找实现、修改代码、运行测试。查看交互示例和工作台实拍，下载 Mac 或 Windows 版。'),
+    'index': ('桌面 AI 编程工作台', '打开本地项目，用中文交代任务：ZMZAI Code 在工作区里读代码、改文件、看差异、运行测试。使用 ZMZAI 账号与 Relay 模型，查看交互示例、实机记录与下载方式。'),
     'why': ('功能介绍', '在 ZMZAI Code 工作台里阅读代码、修改文件并独立验证结果，了解数据如何在本机和模型服务间流转。'),
     'features': ('快速上手', '下载安装 ZMZAI Code，登录 ZMZAI 账号，选择模型和工作区，检查文件变更、测试结果，更新或回滚应用。'),
     'roadmap': ('常见问题', '排查 ZMZAI Code 安装、登录、模型、工作区访问、任务超时和版本回滚问题。'),
