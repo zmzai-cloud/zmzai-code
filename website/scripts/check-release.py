@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 from datetime import date
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -112,6 +113,8 @@ def main():
         require(home.urls.count(download) == 2, '首屏与下载区应各有一个可用 ZIP 直链')
         require(pages['download.html'].urls.count(download) == 1, '下载页 ZIP 直链缺失')
         require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
+        changelog = (ROOT / 'changelog.html').read_text(encoding='utf-8')
+        require(bool(rel['release_note']) and escape(rel['release_note']) in changelog, '更新日志缺少当前发布说明')
         require('checksum' in home.ids and 'download' in home.ids, '缺少校验值或下载入口')
         guide = (ROOT / 'features.html').read_text(encoding='utf-8')
         for must in (filename, '回滚上一版本', 'ZMZAI 账号', 'Relay', '重启并更新', 'Apple Developer ID'):

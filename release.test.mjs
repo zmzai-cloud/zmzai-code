@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, createHash } from 'node:crypto';
-import { parseTag, newer, metadata, seal, siteInfo } from './scripts/release.mjs';
+import { parseTag, newer, metadata, seal, siteInfo, readReleaseNotes } from './scripts/release.mjs';
 import github from './electron/github.cjs';
 import contract from './electron/update-contract.cjs';
 
@@ -43,7 +43,8 @@ test('同一签名清单生成官网七页、客户端更新地址、中文说�
   await writeFile(file,'fixture');
   const {secret,key}=keys();
   await writeFile(join(tmp,parseTag(tag).winName),'windows');
-  const data=await metadata(tag,tmp,['修复登录问题。'],'2026-12-14');
+  const items=readReleaseNotes();
+  const data=await metadata(tag,tmp,items,'2026-12-14');
   const signed=seal(data,secret,key);
   assert.throws(()=>siteInfo(signed,key,'zmzai-code-v2.3.3'));
   const info=siteInfo(signed,key,tag);
@@ -62,7 +63,7 @@ test('同一签名清单生成官网七页、客户端更新地址、中文说�
   const incomplete=structuredClone(data);
   delete incomplete.platforms['win32-x64'];
   assert.throws(()=>siteInfo(seal(incomplete,secret,key),key,tag));
-  assert.ok((await readFile(join(site,'changelog.html'),'utf8')).includes('修复登录问题。'));
+  assert.equal(info.release_note,items.join(' '));
   assert.equal(release.version,info.version);
   assert.equal(release.sha512,createHash('sha512').update('fixture').digest('base64'));
   assert.equal(info.sha256,createHash('sha256').update('fixture').digest('hex'));

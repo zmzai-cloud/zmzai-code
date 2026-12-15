@@ -36,6 +36,10 @@ export function prepare(tag, key) {
   save('package.json', { ...read('package.json'), version, updatePublicKey: key });
 }
 
+export function readReleaseNotes() {
+  return readFileSync('RELEASE_NOTES.md','utf8').trim().split(/\r?\n/).filter(Boolean).map(x=>x.replace(/^- /,''));
+}
+
 export async function metadata(tag, directory, items, date) {
   const { version, channel, name, winName } = parseTag(tag);
   if (!items.some(item => /[一-鿿]/.test(item))) throw Error('请填写中文更新说明');
@@ -89,7 +93,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     case 'prepare': prepare(tag,key); break;
     case 'guard': newer(tag, extra); break;
     case 'sign': {
-      const items = readFileSync('RELEASE_NOTES.md','utf8').trim().split(/\r?\n/).filter(Boolean).map(x=>x.replace(/^- /,''));
+      const items = readReleaseNotes();
       const data = await metadata(tag, 'dist', items, new Date().toISOString().slice(0,10));
       const mac = data.platforms['darwin-arm64'], win = data.platforms['win32-x64'];
       const envelope = seal(data,secret,key);
