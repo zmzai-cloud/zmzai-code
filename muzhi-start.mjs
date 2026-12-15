@@ -1,5 +1,5 @@
 import { relayTools } from './relay-mcp.mjs';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -117,6 +117,28 @@ export async function terminateChild(child, timeoutMs = 5000) {
   });
 }
 
+// 自定义渠道代理配置：用户可在 <home>/custom-providers.json 里注册需要本地网关
+// 代理（含辅助识图）的自定义 provider。格式见 blog-gateway.mjs 的
+// parseCustomProviders；vision 目标（哪些模型用哪个 reader 识图）也在同文件
+// 的 vision.targets 数组声明。文件缺失时无代理——行为与旧版完全一致。
+export async function loadCustomProviderConfig(home = process.env.HOME) {
+  const file = join(home, 'custom-providers.json');
+  try {
+    const raw = await readFile(file, 'utf8');
+    const config = JSON.parse(raw);
+    const providers = Array.isArray(config.providers) ? config.providers : [];
+    const vision = Array.isArray(config.vision) ? config.vision : [];
+    if (!providers.length && !vision.length) return null;
+    return {
+      providers: JSON.stringify(providers),
+      vision: JSON.stringify(vision),
+    };
+  } catch (error) {
+    if (error?.code !== 'ENOENT') console.error(`自定义渠道配置 ${file} 无法读取，已忽略`, error?.message);
+    return null;
+  }
+}
+
 export async function main() {
   const token = randomBytes(24).toString('hex');
   let dsh, gateway, runningUrl, reauthUrl;
@@ -158,7 +180,13 @@ export async function main() {
     if (process.connected) send({ type: 'session-expired', url: reauthUrl });
     else console.log('登录已过期，请在本机重新登录 ' + reauthUrl);
   };
+  // 自定义渠道代理：注入 providers 注册与识图目标（环境变量形态交给 gateway 解析），
+  // 显式环境变量优先于配置文件。
+  const custom = await loadCustomProviderConfig();
+  if (custom?.providers) process.env.ZMZAI_CUSTOM_PROVIDERS ??= custom.providers;
+  if (custom?.vision) process.env.ZMZAI_VISION_TARGETS ??= custom.vision;
   gateway = await createBlogGateway({ allowLoopbackHttp: process.env.ZMZAI_SESSION_EPHEMERAL === '1' && !!process.env.ZMZAI_DESKTOP_HOME, onExpired, onActivity: count => send({ type: 'activity', count }), blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
+  if (process.env.ZMZAI_CUSTOM_PROVIDERS) console.log(`自定义渠道代理已启用（${JSON.parse(process.env.ZMZAI_CUSTOM_PROVIDERS).map(p => p.name).join('、')}），网关 ${gateway.url}/custom/<name>/chat/completions`);
   if (process.argv.includes('--logout')) {
     try {
       const result = await gateway.logout();

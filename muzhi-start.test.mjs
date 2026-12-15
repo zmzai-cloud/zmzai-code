@@ -91,3 +91,26 @@ test('Auth 默认地址、旧环境变量和新配置优先级', async () => {
   assert.equal(resolveBlogUrl({ MUZHI_URL: 'https://old.example' }), 'https://old.example');
   assert.equal(resolveBlogUrl({ BLOG_URL: 'https://new.example', MUZHI_URL: 'https://old.example' }), 'https://new.example');
 });
+
+test('自定义渠道配置文件：有效注入环境变量，缺失或损坏时安全跳过', async () => {
+  const { loadCustomProviderConfig } = await import('./muzhi-start.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'custom-providers-'));
+  t_cfg(dir);
+  // 缺失 → null（不抛错）
+  assert.equal(await loadCustomProviderConfig(dir), null);
+  // 有效配置
+  await writeFile(join(dir, 'custom-providers.json'), JSON.stringify({
+    providers: [{ name: 'yingdao', baseURL: 'https://newapi.example/v1', apiKey: 'sk-x', textOnlyModels: ['glm-5.3'] }],
+    vision: [{ target: 'glm-5.3', reader: 'glm-5.3-flash' }],
+  }));
+  const loaded = await loadCustomProviderConfig(dir);
+  assert.deepEqual(JSON.parse(loaded.providers), [{ name: 'yingdao', baseURL: 'https://newapi.example/v1', apiKey: 'sk-x', textOnlyModels: ['glm-5.3'] }]);
+  assert.deepEqual(JSON.parse(loaded.vision), [{ target: 'glm-5.3', reader: 'glm-5.3-flash' }]);
+  // 损坏 JSON → null（不抛错）
+  await writeFile(join(dir, 'custom-providers.json'), '{broken');
+  assert.equal(await loadCustomProviderConfig(dir), null);
+  // 空配置 → null
+  await writeFile(join(dir, 'custom-providers.json'), '{}');
+  assert.equal(await loadCustomProviderConfig(dir), null);
+});
+function t_cfg(dir) { /* 清理由外层 rm 处理 */ }

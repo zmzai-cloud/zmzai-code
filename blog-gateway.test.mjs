@@ -127,7 +127,7 @@ test('GLM-5.3 历史图片由 Flash 单独读取，后续文字流和工具保�
   failure = true;
   const response = await send(payload);
   assert.equal(response.status, 503);
-  assert.match(await response.text(), /辅助识图失败/);
+  assert.match(await response.text(), /辅助识图（glm-5.3-flash）失败/);
   assert.deepEqual(seen.slice(5).map(r => r.model), ['glm-5.3-flash']);
 });
 
@@ -139,5 +139,70 @@ test('原生支持图片或没有可用辅助模型时不覆盖目录', async ()
   ]) {
     const catalog = { models };
     assert.equal(assistedCatalog(catalog), catalog);
+  }
+});
+
+test('自定义渠道代理：纯文本模型带图先经辅助识图，凭据校验与多模态透传', async t => {
+  const seen = [];
+  const upstream = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const data = body ? JSON.parse(body) : {};
+    seen.push({ path: req.url, auth: req.headers.authorization, model: data.model, messages: data.messages });
+    if (req.url === '/api/login') { res.setHeader('set-cookie', 'muzhi_session=custom-session; Path=/'); res.end('{}'); return; }
+    if (req.url.endsWith('/models')) return res.end(JSON.stringify({ models: [
+      { model: 'glm-5.3', inputModalities: ['text'] },
+      { model: 'glm-5.3-flash', inputModalities: ['text', 'image'] },
+    ] }));
+    if (data.model === 'glm-5.3-flash') return res.end(JSON.stringify({ choices: [{ message: { content: '条纹图：蓝红黄' } }] }));
+    res.setHeader('content-type', 'text/event-stream');
+    res.end('data: custom-ok\n\n');
+  });
+  const origin = await listen(upstream);
+  // 自定义 provider 指向同一个测试上游（https 限制仅约束注册时的 baseURL 格式，
+  // 测试用 http 上游需要 allowLoopbackHttp；注册仍校验 https——这里放行 http 便于联调，
+  // 生产配置用 https）
+  process.env.ZMZAI_CUSTOM_PROVIDERS = JSON.stringify([
+    { name: 'yingdao', baseURL: origin, apiKey: 'custom-key', textOnlyModels: ['glm-5.3'] },
+  ]);
+  t.after(() => { delete process.env.ZMZAI_CUSTOM_PROVIDERS; });
+  process.env.ZMZAI_VISION_TARGETS = JSON.stringify([{ target: 'glm-5.3', reader: 'glm-5.3-flash' }]);
+  t.after(() => { delete process.env.ZMZAI_VISION_TARGETS; });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: origin, allowLoopbackHttp: true,
+    sessionStore: { get: async () => 'muzhi_session=custom-session', delete: async () => {} } });
+  t.after(async () => { await gateway.close(); await close(upstream); });
+  await gateway.restore();
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,YWJj' } };
+  const send = (data, path = '/custom/yingdao/chat/completions') => fetch(gateway.url + path, { method: 'POST',
+    headers: { authorization: 'Bearer ' + gateway.capability, 'content-type': 'application/json' }, body: JSON.stringify(data) });
+  // 凭据错误与未注册渠道
+  assert.equal((await fetch(gateway.url + '/custom/yingdao/chat/completions', { method: 'POST', headers: { authorization: 'Bearer wrong' } })).status, 401);
+  assert.equal((await send({ model: 'glm-5.3' }, '/custom/other/chat/completions')).status, 404);
+  // 纯文本模型带图：先 flash 识图（返回 JSON 描述），再原模型收文字（SSE）
+  assert.equal(await (await send({ model: 'glm-5.3', messages: [{ role: 'user', content: [image, { type: 'text', text: '看图' }] }] })).text(), 'data: custom-ok\n\n');
+  // 多模态模型（textOnly 集合外）：图片原样透传（flash 请求也返回识图 JSON，断言状态即可）
+  assert.equal((await send({ model: 'glm-5.3-flash', messages: [{ role: 'user', content: [image] }] })).status, 200);
+  const calls = seen.filter(s => s.path === '/chat/completions');
+  assert.deepEqual(calls.map(c => c.model), ['glm-5.3-flash', 'glm-5.3', 'glm-5.3-flash']);
+  // 识图请求：描述指令在前、图片在后
+  assert.deepEqual(calls[0].messages[0].content[1], image);
+  assert.match(calls[1].messages[0].content[0].text, /条纹图/);
+  assert.doesNotMatch(JSON.stringify(calls[1]), /base64/);
+  assert.equal(calls[0].auth, 'Bearer custom-key');
+  assert.deepEqual(calls[2].messages[0].content[0], image);
+  assert.equal(calls[2].auth, 'Bearer custom-key');
+});
+
+test('ZMZAI_CUSTOM_PROVIDERS 配置校验', async () => {
+  const bad = [
+    'not-json', 'null', JSON.stringify({ name: 'x' }),
+    JSON.stringify([{ name: 'bad name', baseURL: 'https://a.example', apiKey: 'k' }]),
+    JSON.stringify([{ name: 'ok', baseURL: 'http://a.example', apiKey: 'k' }]),
+    JSON.stringify([{ name: 'ok', baseURL: 'https://a.example' }]),
+  ];
+  for (const raw of bad) {
+    process.env.ZMZAI_CUSTOM_PROVIDERS = raw;
+    try { await assert.rejects(createBlogGateway({ blogUrl: 'https://b.example', relayUrl: 'https://b.example/api/v1' }), Error); }
+    finally { delete process.env.ZMZAI_CUSTOM_PROVIDERS; }
   }
 });

@@ -1,5 +1,5 @@
 import { relayTools, serveMcp } from './relay-mcp.mjs';
-import { assistedCatalog, VisionError, withImageDescriptions } from './vision.mjs';
+import { assistedCatalog, assistedModelNames, VisionError, withImageDescriptions } from './vision.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -15,14 +15,42 @@ function sameToken(actual, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// 自定义 provider 代理注册（ZMZAI_CUSTOM_PROVIDERS，JSON）：
+//   [{"name":"yingdao","baseURL":"https://newapi.example/v1","apiKey":"sk-...","textOnlyModels":["glm-5.3"]}]
+// 注册后网关暴露 /custom/<name>/chat/completions：转发到上游并执行与 Relay 同源的辅助识图。
+// textOnlyModels 声明该 provider 上游确为纯文本的模型——请求带图时先经 reader 识图再转发，
+// 避免上游 400（content.type 只收 text）。密钥仅驻留本进程内存。
+function parseCustomProviders(raw, allowLoopbackHttp) {
+  if (!raw) return new Map();
+  let list;
+  try { list = JSON.parse(raw); } catch { throw new Error('ZMZAI_CUSTOM_PROVIDERS 不是有效 JSON'); }
+  if (!Array.isArray(list)) throw new Error('ZMZAI_CUSTOM_PROVIDERS 必须是数组');
+  const registry = new Map();
+  for (const item of list) {
+    const name = typeof item?.name === 'string' ? item.name.trim() : '';
+    const baseURL = typeof item?.baseURL === 'string' ? item.baseURL.trim().replace(/\/$/, '') : '';
+    const apiKey = typeof item?.apiKey === 'string' ? item.apiKey : '';
+    if (!/^[a-z0-9_-]{1,32}$/i.test(name)) throw new Error(`自定义 provider 名称非法: ${name}`);
+    const httpsOk = /^https:\/\//.test(baseURL);
+    const loopbackOk = allowLoopbackHttp && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(baseURL);
+    if (!httpsOk && !loopbackOk) throw new Error(`自定义 provider ${name} 的 baseURL 必须是 HTTPS`);
+    if (!apiKey) throw new Error(`自定义 provider ${name} 缺少 apiKey`);
+    const textOnly = new Set(Array.isArray(item.textOnlyModels) ? item.textOnlyModels.filter(m => typeof m === 'string') : []);
+    registry.set(name, { baseURL, apiKey, textOnly });
+  }
+  return registry;
+}
+
 export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {} } = {}) {
   const blog = endpoint(blogUrl, allowLoopbackHttp);
   const relay = endpoint(relayUrl, allowLoopbackHttp);
   const capability = randomBytes(32).toString('hex');
   const pathCapability = allowPathCapability ? randomBytes(32).toString('hex') : undefined;
+  const customProviders = parseCustomProviders(process.env.ZMZAI_CUSTOM_PROVIDERS, allowLoopbackHttp);
+  const customVisionCache = new Map();
   let cookie = null, visionCache = null;
   let tools = [], mcpCalls = 0, mcpMicros = 0;
-  let address, requests = 0, activeStreams = 0;
+  let address, requests = 0, activeStreams = 0, assistedNames = new Set();
   // A delayed 401 belongs to its originating session, never to a subsequent login.
   async function expired(active) {
     if (!active || active !== cookie) return;
@@ -81,6 +109,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     if (active !== cookie) throw Error('登录状态已变更');
     tools = relayTools(catalog);
     const local = assistedCatalog(catalog);
+    assistedNames = assistedModelNames(local);
     visionCache = local === catalog ? null : (visionCache ?? new Map());
     return local;
   }
@@ -134,6 +163,51 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       }
       const pathChat = pathCapability && req.url === `${pathBase}/chat/completions` && req.method === 'POST';
       const headerChat = req.url === '/relay/chat/completions' && req.method === 'POST';
+      // 自定义 provider 代理：/custom/<name>/chat/completions（仅注册过的 provider）。
+      // 与 Relay 路径同构：textOnly 模型的带图请求先经辅助识图（reader 为该 provider
+      // 目录中多模态的模型，由 vision.mjs 的 targets 声明），再转发上游。
+      const customMatch = req.method === 'POST' ? /^\/custom\/([a-z0-9_-]{1,32})\/chat\/completions$/i.exec(req.url ?? '') : null;
+      if (customMatch && !pathChat && !headerChat) {
+        const provider = customProviders.get(customMatch[1]);
+        if (!provider) { res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"未注册的自定义渠道"}'); return; }
+        if (!sameToken(req.headers.authorization, `Bearer ${capability}`)) { res.writeHead(401).end(); return; }
+        onActivity(++activeStreams);
+        res.once('close', () => onActivity(--activeStreams));
+        const controller = new AbortController();
+        res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+        const forward = (body, signal) => fetch(`${provider.baseURL}/chat/completions`, {
+          method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
+          body, duplex: 'half', redirect: 'error', signal,
+        });
+        // provider 声明为纯文本的模型走识图链（目录 assisted 集合与 textOnlyModels 的并集）
+        const needsVision = model => provider.textOnly.has(model) || assistedNames.has(model);
+        let body = req;
+        try {
+          const chunks = []; let size = 0;
+          for await (const chunk of req) { size += chunk.length; if (size > 64 * 1024 * 1024) throw new VisionError(413, '请求过大，请减少图片数量或压缩图片'); chunks.push(chunk); }
+          const raw = Buffer.concat(chunks);
+          if (raw.includes('image_url')) {
+            const payload = JSON.parse(raw.toString());
+            if (needsVision(payload?.model)) {
+              body = await withImageDescriptions(raw.toString(), new Set([payload.model]), customVisionCache, async visionPayload => {
+                // 识图调用也走该 provider 上游（同渠道的 reader 模型，能力已验证）
+                return forward(JSON.stringify(visionPayload), AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]));
+              });
+            } else body = raw;
+          } else body = raw;
+        } catch (error) {
+          if (res.destroyed) return;
+          if (error instanceof VisionError) { res.writeHead(error.status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: error.message })); return; }
+          res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":"请求体不是有效的 JSON"}'); return;
+        }
+        const response = await forward(body, controller.signal);
+        if (res.destroyed) { await response.body?.cancel(); return; }
+        const out = { 'cache-control': 'no-store' };
+        for (const name of ['content-type', 'retry-after', 'x-request-id']) { const value = response.headers.get(name); if (value) out[name] = value; }
+        res.writeHead(response.status, out);
+        if (response.body) Readable.fromWeb(response.body).on('error', () => res.destroy()).pipe(res); else res.end();
+        return;
+      }
       if (!pathChat && !headerChat) {
         if (onHttp && await onHttp(req, res, { login, exchange, models, url: address })) return;
         res.writeHead(404).end(); return;
@@ -149,13 +223,18 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
         if (active !== cookie) throw new VisionError(401, '请重新登录');
         return fetch(`${relay}/chat/completions`, { method: 'POST', headers, body, duplex: 'half', redirect: 'manual', signal });
       };
-      const body = visionCache ? await withImageDescriptions(req, visionCache, async payload => {
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
-        const result = await send(JSON.stringify(payload), signal);
-        if (result.status === 401) await expired(active);
-        if (result.ok && active === cookie) requests++;
-        return result;
-      }) : req;
+      let body = req;
+      if (visionCache) {
+        const chunks = []; let size = 0;
+        for await (const chunk of req) { size += chunk.length; if (size > 64 * 1024 * 1024) throw new VisionError(413, '请求过大，请减少图片数量或压缩图片'); chunks.push(chunk); }
+        body = await withImageDescriptions(Buffer.concat(chunks).toString(), assistedNames, visionCache, async payload => {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+          const result = await send(JSON.stringify(payload), signal);
+          if (result.status === 401) await expired(active);
+          if (result.ok && active === cookie) requests++;
+          return result;
+        });
+      }
       const response = await send(body, controller.signal);
       if (response.status === 401) await expired(active);
       if (response.ok && active === cookie) requests++;
@@ -175,7 +254,17 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       res.end('{"error":"上游连接失败"}');
     }
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  // 自定义 provider 代理需要稳定端口（用户在 DSH 设置里把 provider baseURL 指向
+  // http://127.0.0.1:<port>/custom/<name>）——ZMZAI_GATEWAY_PORT 指定固定端口；
+  // 未指定（或被占用）时回退随机端口，Relay 路径不受影响。
+  const fixedPort = Number(process.env.ZMZAI_GATEWAY_PORT);
+  const listenPort = Number.isInteger(fixedPort) && fixedPort > 0 && fixedPort < 65536 ? fixedPort : 0;
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(listenPort, '127.0.0.1', resolve); });
+  } catch (error) {
+    if (!listenPort) throw error;
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  }
   address = `http://127.0.0.1:${server.address().port}`;
   return { url: address, capability, pathCapability, login, models, account, profile, restore, logout, clear, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
 }
