@@ -164,6 +164,22 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     edit('const interruptible=running&&(continuable||sending&&subagent===null)',
       'const interruptible=running&&!primaryStops&&(continuable||subagent===null)');
     edit('"aria-label":primaryLabel,"aria-busy":sending', '"aria-label":primaryLabel,"data-retry":primaryRetries||void 0,"aria-busy":sending');
+    // A todo snapshot survives turn/end, so an `in_progress` row keeps
+    // announcing active work after the turn stopped. Only a running turn
+    // may claim 进行中; while idle those rows count and render as pending.
+    edit('function TodoDock({useProjection,t}){return(0,react_jsx_runtime.jsx)(TodoPanel,{todos:useProjection(`todos`)??[],t})}',
+      'function TodoDock({useSession,useProjection,t}){return(0,react_jsx_runtime.jsx)(TodoPanel,{todos:useProjection(`todos`)??[],running:useSession(s=>s.running),t})}');
+    edit('function statusDotState(status){switch(status){case`completed`:return`done`;case`in_progress`:return`ongoing`;',
+      'function statusDotState(status,running){switch(status){case`completed`:return`done`;case`in_progress`:return running?`ongoing`:`idle`;');
+    edit('function statusLabel(status,t){switch(status){case`completed`:return t(`todo.status.completed`);case`in_progress`:return t(`todo.status.inProgress`);',
+      'function statusLabel(status,t,running){switch(status){case`completed`:return t(`todo.status.completed`);case`in_progress`:return running?t(`todo.status.inProgress`):t(`todo.status.pending`);');
+    edit('function progressLabel(todos,t){const done=todos.filter(item=>item.status===`completed`).length;const active=todos.filter(item=>item.status===`in_progress`).length;',
+      'function progressLabel(todos,t,running){const done=todos.filter(item=>item.status===`completed`).length;const active=running?todos.filter(item=>item.status===`in_progress`).length:0;');
+    edit('function TodoPanel({todos,t}){const[collapsed,setCollapsed]',
+      'function TodoPanel({todos,running,t}){const[collapsed,setCollapsed]');
+    edit('children:progressLabel(todos,t)}', 'children:progressLabel(todos,t,running)}');
+    edit('"aria-label":statusLabel(item.status,t)', '"aria-label":statusLabel(item.status,t,running)');
+    edit('state:statusDotState(item.status)}', 'state:statusDotState(item.status,running)}');
   } else if (name === 'dsh-client-ui-settings-account') {
     // Blog handles sign-in. Preserve the upstream sign-out action if a user
     // already has a separate provider session, and never attach diagnostics.

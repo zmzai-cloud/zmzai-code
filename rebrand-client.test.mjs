@@ -107,7 +107,16 @@ test('构建时校验真实客户端的集成点，重复执行仍可解析，�
       assert.ok(!output.includes('id:`signin`'));
       assert.ok(output.includes('id:`signout`'));
     }
-    if (unit === 'conversation') assert.ok(output.includes('running&&!primaryStops&&(continuable||subagent===null)'));
+    if (unit === 'conversation') {
+      assert.ok(output.includes('running&&!primaryStops&&(continuable||subagent===null)'));
+      // Idle sessions must not keep announcing an in_progress todo row:
+      // the dock feeds the turn's running flag, and every helper folds
+      // in_progress back to pending while no turn is running.
+      assert.ok(output.includes('running:useSession(s=>s.running),t})}'));
+      assert.ok(output.includes('return running?`ongoing`:`idle`;'));
+      assert.ok(output.includes('return running?t(`todo.status.inProgress`):t(`todo.status.pending`);'));
+      assert.ok(output.includes('const active=running?todos.filter(item=>item.status===`in_progress`).length:0;'));
+    }
     if (unit === 'tool') assert.ok(output.includes('data-command-summary'));
     if (unit === 'chat') assert.ok(output.includes('data-zmzai-mark'));
   }
