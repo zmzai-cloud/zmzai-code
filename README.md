@@ -30,7 +30,7 @@
 
 ## 开发与验证
 
-需要 macOS、Node.js 24.9 或更新版本、Swift 编译器和 Chrome。打包后使用应用无需单独安装 Swift。
+需要 macOS、Swift 编译器和 Chrome。开发推荐 Node.js 24.24.0，支持范围为 `^24.22.3 || >=26.13.1`。打包后使用应用无需单独安装 Swift。
 
 ```sh
 npm ci

@@ -1,4 +1,4 @@
-// 无参数仅检查隔离的桌面登录页。需要真实模型时，显式传 --live，并从 stdin 输入一行 JSON。
+// 无参数检查隔离的桌面登录页和工作台启动。需要真实模型时，显式传 --live，并从 stdin 输入一行 JSON。
 const assert = require('node:assert/strict');
 const { _electron } = require('playwright');
 const { createInterface } = require('node:readline');
@@ -75,6 +75,9 @@ async function smoke() {
   const desktop = join(home, 'desktop');
   let electronApp;
   try {
+    execFileSync(executablePath, [join(__dirname, 'packaged-harness.mjs'), resources], {
+      cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 60000,
+    });
     await mkdir(desktop, { mode: 0o700 });
     electronApp = await _electron.launch({
       executablePath,

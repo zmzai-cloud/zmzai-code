@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startDsh, terminateChild } from './muzhi-start.mjs';
 import { chromium } from 'playwright';
+import pkg from './package.json' with { type: 'json' };
 
 test('隔离工作台首次使用新目录，升级保留旧目录和会话，用户指定的目录不变', {skip: !process.env.WEB_SMOKE}, async t => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-default-')));
@@ -18,6 +19,12 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
     const page = await browser.newPage();
     const app = await startDsh({models:[{model:'example'}]}, {url:'http://127.0.0.1:1',capability:'test'}, {homeDir, workspace});
     try {
+      if (checkStarters) await page.addInitScript(() => {
+        window.zmzaiAccount = {
+          show: () => { window.accountAction = 'show'; },
+          logout: () => { window.accountAction = 'logout'; },
+        };
+      });
       await page.goto(app.url);
       const next=page.getByRole('button',{name:'继续',exact:true});
       await Promise.race([next.waitFor(),page.locator('[data-composer-input]').last().waitFor()]);
@@ -36,9 +43,16 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
           await editor.press('Backspace');
           await buttons.first().waitFor({timeout:3000});
         }
-        await page.getByRole('button', {name:'工作台菜单'}).click();
+        const menu = page.getByRole('button', {name:'工作台菜单'});
+        for (const [name, action] of [['账户与用量', 'show'], ['退出登录', 'logout']]) {
+          await menu.click();
+          await page.getByRole('menuitem', {name, exact:true}).click({timeout:5000});
+          assert.equal(await page.evaluate(() => window.accountAction), action);
+        }
+        await menu.click();
         await page.getByText('设置', {exact:true}).click();
         const settings = page.getByRole('dialog', {name:'设置'});
+        await settings.getByText('当前版本：' + pkg.version, {exact:true}).waitFor({timeout:5000});
         await settings.getByRole('button', {name:'模型', exact:true}).click();
         const rows = settings.getByRole('listitem');
         await rows.getByText('ZMZAI Relay', {exact:true}).waitFor({timeout:5000});

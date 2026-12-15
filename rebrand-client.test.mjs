@@ -108,7 +108,7 @@ test('构建时校验真实客户端的集成点，重复执行仍可解析，�
       assert.ok(output.includes('id:`signout`'));
     }
     if (unit === 'conversation') {
-      assert.ok(output.includes('running&&!primaryStops&&(continuable||subagent===null)'));
+      assert.ok(output.includes('running&&steeringAvailable&&!primaryStops'));
       // Idle sessions must not keep announcing an in_progress todo row:
       // the dock feeds the turn's running flag, and every helper folds
       // in_progress back to pending while no turn is running.

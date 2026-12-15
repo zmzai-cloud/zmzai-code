@@ -98,14 +98,15 @@ function commandSummary(card, state) {
 function customizeWorkbench(name, source, { required = true } = {}) {
   const tag = '/* zmzai-code:workbench */';
   if (name === 'dsh-client-ui-settings-general') {
-    const field = /t\(`general\.currentVersion`,\{version:`[\w.+-]+`\}\)/g;
+    const field = /t\(`general\.currentVersion`,\{version(?::`[\w.+-]+`)?\}\)/g;
     if (required && source.match(field)?.length !== 1) throw Error('无法确认工作台版本栏');
     return source.replace(field, () => 't(`general.currentVersion`,{version:`' + appVersion + '`})');
   }
+  const userIcon = '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconUserOutlineRegular,{size:14})';
   function accountMenu(code) {
     if (name !== 'dsh-client-ui-settings-account' || code.includes('zmzaiAccount')) return code;
     const menu = code.replace('...signedIn?[{id:`signout`',
-      '...window.zmzaiAccount?[{id:`usage`,label:`账户与用量`,icon:(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconUserOutlineMedium,{size:16})},{id:`help`,label:`使用指南`},{id:`exitAccount`,label:`退出登录`,icon:(0,react_jsx_runtime.jsx)(LogoutIcon,{})}]:signedIn?[{id:`signout`')
+      '...window.zmzaiAccount?[{id:`usage`,label:`账户与用量`,icon:' + userIcon + '},{id:`help`,label:`使用指南`},{id:`exitAccount`,label:`退出登录`,icon:(0,react_jsx_runtime.jsx)(LogoutIcon,{})}]:signedIn?[{id:`signout`')
       .replace('else if(id===`contact`||id===`help`)', 'else if(id===`usage`||id===`exitAccount`){setOpen(false);id===`usage`?window.zmzaiAccount.show():window.zmzaiAccount.logout()}else if(id===`contact`||id===`help`)');
     if (required && (!menu.includes('zmzaiAccount.show()') || !menu.includes('id:`exitAccount`'))) throw Error('工作台账号菜单接口已变化');
     return menu;
@@ -138,7 +139,7 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     edit('if(needsSetup(row,anyUsable)&&', 'const isRelay=row.entry.provider===`zmzai-relay`;if(!isRelay&&needsSetup(row,anyUsable)&&');
     edit('row.entry.declared===true?(0,react_jsx_runtime.jsx)(`span`', 'isRelay||row.entry.declared===true?(0,react_jsx_runtime.jsx)(`span`');
     edit('children:t(`customTag`)', 'children:isRelay?(t(`customTag`)===`自定义`?`内置`:`Built-in`):t(`customTag`)');
-    edit('[`rowActions`],children:[row.entry.provider===`deepseek-account`?null:', '[`rowActions`],children:isRelay?null:[row.entry.provider===`deepseek-account`?null:');
+    edit('[`rowActions`],children:[row.entry.provider===`deepseek-account`||open?null:', '[`rowActions`],children:isRelay?null:[row.entry.provider===`deepseek-account`||open?null:');
     edit('ctx.slots.inject(`settings.onboarding`,()=>ctx.slots.register({name:`settings.onboarding`,id:`deepseek-official`,children:{"settings.models.sign-in":{kind:`single`,scope:`root`}},order:0,inject:deepSeekOnboardingInjected},DeepSeekOnboardingDialog))', '');
   } else if (name === 'dsh-client-ui-model-selection') {
     // This label is identical in en and zh in the upstream dictionary.
@@ -161,8 +162,8 @@ function customizeWorkbench(name, source, { required = true } = {}) {
       'children:part.text},index)),node.data.toolCallCount>0&&` · `+t(`message.turnProcess.toolCalls.other`,{count:node.data.toolCallCount}),node.data.subagentCount>0&&` · `+t(`message.turnProcess.subagents.other`,{count:node.data.subagentCount})]}),canCollapse');
   } else if (name === 'dsh-client-ui-conversation') {
     // Keep the native cancel action reachable even with an unsent draft.
-    edit('const interruptible=running&&(continuable||sending&&subagent===null)',
-      'const interruptible=running&&!primaryStops&&(continuable||subagent===null)');
+    edit('const interruptible=running&&steeringAvailable&&sending',
+      'const interruptible=running&&steeringAvailable&&!primaryStops');
     edit('"aria-label":primaryLabel,"aria-busy":sending', '"aria-label":primaryLabel,"data-retry":primaryRetries||void 0,"aria-busy":sending');
     // A todo snapshot survives turn/end, so an `in_progress` row keeps
     // announcing active work after the turn stopped. Only a running turn
@@ -184,7 +185,7 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     // Blog handles sign-in. Preserve the upstream sign-out action if a user
     // already has a separate provider session, and never attach diagnostics.
     edit('children:signedIn?label:t(`more`)', 'children:signedIn?label:t(`settings`)===`设置`?`工作台`:t(`more`)');
-    edit('id:`signin`,label:t(`signIn`),icon:(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconUserOutlineMedium,{size:16})',
+    edit('id:`signin`,label:t(`signIn`),icon:' + userIcon,
       'id:`help`,label:t(`settings`)===`设置`?`使用指南`:`User guide`');
     edit('else if(id===`contact`){setOpen(false);contactUs()}else if(id===`signin`)beginSignIn();',
       'else if(id===`contact`||id===`help`){setOpen(false);window.open(`https://github.com/zmzai-cloud/zmzai-code`+(id===`contact`?`/issues`:`#readme`),`_blank`,`noopener,noreferrer`)}');

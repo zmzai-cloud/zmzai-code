@@ -54,7 +54,9 @@ git push origin refs/tags/zmzai-code-v1.1.0
 
 ## 隔离验证
 
-在 macOS arm64 上使用 Node.js 24.9 或更高版本、Xcode 命令行工具和 Chrome。以下测试用临时数据目录和模拟服务，不替换“应用程序”中的客户端。
+在 macOS arm64 上使用 Node.js（`^24.22.3 || >=26.13.1`）、Xcode 命令行工具和 Chrome。以下测试用临时数据目录和模拟服务，不替换“应用程序”中的客户端。
+
+升级 Harness 或 Electron 后，须用打包后的可执行文件验证工作台启动。登录页不会加载 Harness 的原生模块。Harness 0.3.0-rc.2 使用的 `node-addon-require-builtin` 0.1.10 支持 Electron 44.11.5，在 44.12.2 下启动失败。保留 `@deepseek-ai/dsh-host-webserver` 和 `@deepseek-ai/dsh-session-data` 直接依赖，避免打包时遗漏 Web 服务依赖和会话模块。Mac 和 Windows 验收脚本都会运行 `scripts/packaged-harness.mjs`。
 
 ```sh
 npm ci

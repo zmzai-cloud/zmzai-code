@@ -26,6 +26,9 @@ async function verify() {
       assert.equal(pe.readUInt32LE(start), 0x4550);
       assert.equal(pe.readUInt16LE(start + 4), 0x8664);
     }
+    execFileSync(executablePath, [join(__dirname, 'packaged-harness.mjs'), root], {
+      cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 60000,
+    });
     const profile = join(home, 'profile');
     app = await _electron.launch({ executablePath, args: ['--disable-gpu', '--user-data-dir=' + profile],
       cwd: home, timeout: 60000, env: { ...process.env, ZMZAI_DESKTOP_HOME: profile,
