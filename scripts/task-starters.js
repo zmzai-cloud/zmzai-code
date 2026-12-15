@@ -35,8 +35,21 @@
     }
     container.append(bar);
   }
+  // The same composer survives the first send and switching sessions.
+  // Only its stack changes class when the empty conversation ends or returns.
+  const watched = new WeakSet();
   function refresh() {
-    document.querySelectorAll(hero).forEach(mount);
+    document.querySelectorAll('[data-composer-seat] [class*="_composerStack"]').forEach(container => {
+      function sync() {
+        if (container.matches(hero)) mount(container);
+        else container.querySelector('[data-zmzai-starters]')?.remove();
+      }
+      if (!watched.has(container)) {
+        watched.add(container);
+        new MutationObserver(sync).observe(container, {attributeFilter:['class']});
+      }
+      sync();
+    });
   }
   refresh();
   new MutationObserver(records => {

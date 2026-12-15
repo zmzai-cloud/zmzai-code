@@ -119,7 +119,28 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     }
     output = output.replace(from, () => to);
   }
-  if (name === 'dsh-client-ui-model-selection') {
+  if (name === 'dsh-client-ui-approval') {
+    // Escalation copy crams "<headline>：<justification>" into the card title,
+    // so the long justification renders as heading text and its unbreakable
+    // tokens (tool JSON) overflow the flex row and clip the card. Split the
+    // title from the description and let both wrap anywhere.
+    edit('const reason=approval.displayReason===void 0?approval.reason:props.resolveReason(approval.displayReason);return props.renderFactorySlot(`conversation.approval.card`,{requestKey:approval.key,title:reason??props.t(`escalation`,{toolName:approval.toolName}),',
+      'const reason=approval.displayReason===void 0?approval.reason:props.resolveReason(approval.displayReason);let title=reason??props.t(`escalation`,{toolName:approval.toolName});let description;if(reason!==void 0){const zhColon=reason.indexOf(`：`);const enColon=reason.indexOf(`: `);const colon=zhColon<0?enColon:(enColon<0?zhColon:Math.min(zhColon,enColon));if(colon>0){title=reason.slice(0,colon);description=reason.slice(colon+1).trim()}}return props.renderFactorySlot(`conversation.approval.card`,{requestKey:approval.key,title,description,');
+    edit('mna1RW_headline{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:24px}',
+      'mna1RW_headline{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:24px;min-width:0;overflow-wrap:anywhere}');
+    edit('mna1RW_description{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px;line-height:20px}',
+      'mna1RW_description{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px;line-height:20px;overflow-wrap:anywhere}');
+  }
+  if (name === 'dsh-client-ui-settings-models') {
+    // Relay is provisioned at sign-in. Keep the generic editor for user routes only.
+    edit('return rows.toSorted((left,right)=>(left.provider===`deepseek-account`?0:left.provider===`deepseek-official`?1:2)-(right.provider===`deepseek-account`?0:right.provider===`deepseek-official`?1:2))',
+      'return rows.toSorted((left,right)=>Number(right.provider===`zmzai-relay`)-Number(left.provider===`zmzai-relay`))');
+    edit('if(needsSetup(row,anyUsable)&&', 'const isRelay=row.entry.provider===`zmzai-relay`;if(!isRelay&&needsSetup(row,anyUsable)&&');
+    edit('row.entry.declared===true?(0,react_jsx_runtime.jsx)(`span`', 'isRelay||row.entry.declared===true?(0,react_jsx_runtime.jsx)(`span`');
+    edit('children:t(`customTag`)', 'children:isRelay?(t(`customTag`)===`自定义`?`内置`:`Built-in`):t(`customTag`)');
+    edit('[`rowActions`],children:[row.entry.provider===`deepseek-account`?null:', '[`rowActions`],children:isRelay?null:[row.entry.provider===`deepseek-account`?null:');
+    edit('ctx.slots.inject(`settings.onboarding`,()=>ctx.slots.register({name:`settings.onboarding`,id:`deepseek-official`,children:{"settings.models.sign-in":{kind:`single`,scope:`root`}},order:0,inject:deepSeekOnboardingInjected},DeepSeekOnboardingDialog))', '');
+  } else if (name === 'dsh-client-ui-model-selection') {
     // This label is identical in en and zh in the upstream dictionary.
     edit('const effortLabel=currentChoice', 'const isZh=t(`menu.model`)===`模型`;const localEffort=' + effortName.toString() + ';const effortLabel=currentChoice');
     edit('reasoning.efforts.find(level=>level.id===effectiveEffort)?.name??effectiveEffort',
@@ -206,7 +227,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
   replacements.set('hero.headline\u0000让想法落地', '今天改点什么？');
   replacements.set('__productTitle\u0000DeepSeek Harness', 'ZMZAI Code');
   replacements.set('message\u0000The DSH process exited before this turn finished.', 'The ZMZAI Code process exited before this turn finished.');
-  for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account']) if (packages.includes(name)) activePackages.add(name);
+  for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-approval', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account', 'dsh-client-ui-settings-models']) if (packages.includes(name)) activePackages.add(name);
   for (const name of packages) {
     const src = path.join(scope, name, 'src');
     const locales = walkFiles(src, file => /(?:locale|locales|i18n)[^/]*\.(?:ts|tsx)$/.test(path.basename(file)) || /\/locales?\/[^/]+\.(?:ts|tsx)$/.test(file));

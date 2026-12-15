@@ -141,6 +141,8 @@ body [data-composer-placeholder] { color: var(--zm-caption); }
 [data-zmzai-starters] span { grid-column: 2; color: var(--zm-muted); font-size: 12px; line-height: 1.55; }
 [data-zmzai-starters] button:is(:hover,:focus-visible) { background: var(--zm-tint); border-color: var(--zm-action); }
 [class*="_composerHero"]:has([data-composer-input] [data-lexical-text], [data-composer-input] [contenteditable=false], [data-composer-input][contenteditable=false]) [data-zmzai-starters] { visibility:hidden; }
+/* Starters are blank-session drafting aids; leave the composer once a conversation has turns. */
+body:has([data-chat-turn], [data-message-bubble]) [data-zmzai-starters] { display:none; }
 @media(max-width:900px) {
   [data-zmzai-starters] { gap: 6px; }
   [data-zmzai-starters] button { display: block; text-align: center; padding: 10px 2px; }

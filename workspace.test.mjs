@@ -21,7 +21,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
       await page.goto(app.url);
       const next=page.getByRole('button',{name:'继续',exact:true});
       await Promise.race([next.waitFor(),page.locator('[data-composer-input]').last().waitFor()]);
-      if(await next.isVisible()) await next.click();
+      if (checkStarters) await next.click({timeout:10000});
       await page.locator('[data-composer-input]').last().waitFor();
       if (checkStarters) {
         const editor = page.locator('[data-composer-input]').last();
@@ -36,6 +36,26 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
           await editor.press('Backspace');
           await buttons.first().waitFor({timeout:3000});
         }
+        await page.getByRole('button', {name:'工作台菜单'}).click();
+        await page.getByText('设置', {exact:true}).click();
+        const settings = page.getByRole('dialog', {name:'设置'});
+        await settings.getByRole('button', {name:'模型', exact:true}).click();
+        const rows = settings.getByRole('listitem');
+        await rows.getByText('ZMZAI Relay', {exact:true}).waitFor({timeout:5000});
+        assert.equal(await rows.count(), 1);
+        assert.equal(await rows.getByText('内置', {exact:true}).isVisible(), true);
+        assert.equal(await rows.getByRole('button').count(), 0);
+        await settings.getByRole('button', {name:'添加模型提供商'}).click();
+        await settings.getByText('自定义模型 API', {exact:true}).click();
+        await settings.getByRole('textbox', {name:'Provider ID'}).waitFor({timeout:5000});
+        await settings.getByRole('button', {name:'关闭', exact:true}).click();
+        await editor.fill('检查快捷卡片');
+        await editor.press('Enter');
+        await page.locator('[data-chat-flow-kind="user"]').first().waitFor({timeout:5000});
+        await page.locator('[data-zmzai-starters]').waitFor({state:'detached', timeout:2000});
+        await page.getByRole('button', {name:'新建会话', exact:true}).first().click();
+        await buttons.first().waitFor({timeout:5000});
+        assert.equal(await buttons.count(), 3);
       }
       for (let i=0;i<50;i++) {
         if ((await read().catch(()=>null))?.global?.defaultWorkspaceId) break;

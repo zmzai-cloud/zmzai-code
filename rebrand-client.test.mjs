@@ -82,7 +82,7 @@ test('仅依据实际前台 Node 测试命令的完整终端汇总展示各项�
 test('构建时校验真实客户端的集成点，重复执行仍可解析，版本与应用一致', async () => {
   const { Script } = await import('node:vm');
   const pkg = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
-  for (const unit of ['chat', 'tool', 'model-selection', 'conversation', 'settings-account', 'settings-general']) {
+  for (const unit of ['chat', 'tool', 'model-selection', 'approval', 'conversation', 'settings-account', 'settings-models', 'settings-general']) {
     const name = 'dsh-client-ui-' + unit;
     const src = await readFile(new URL('./node_modules/@deepseek-ai/' + name + '/lib/client.js', import.meta.url), 'utf8');
     const output = customizeWorkbench(name, src);
@@ -90,6 +90,17 @@ test('构建时校验真实客户端的集成点，重复执行仍可解析，�
     assert.equal(customizeWorkbench(name, output), output);
     assert.throws(() => customizeWorkbench(name, 'const upstreamChanged=true'), /接口发生变化|版本栏/);
     if (unit === 'settings-general') assert.ok(output.includes('t(`general.currentVersion`,{version:`' + pkg.version + '`})'));
+    if (unit === 'approval') {
+      // The escalation title splits into a short headline plus description, and
+      // both wrap long unbreakable justification tokens instead of clipping.
+      assert.ok(output.includes('const zhColon=reason.indexOf(`：`)'));
+      assert.ok(output.includes('title,description,'));
+      assert.ok((output.match(/overflow-wrap:anywhere/g) || []).length >= 2);
+    }
+    if (unit === 'settings-models') {
+      assert.ok(output.includes('isRelay=row.entry.provider===`zmzai-relay`'));
+      assert.ok(!output.includes('id:`deepseek-official`'));
+    }
     if (unit === 'settings-account') {
       assert.ok(output.includes('https://github.com/zmzai-cloud/zmzai-code'));
       assert.ok(output.includes('noopener,noreferrer'));
