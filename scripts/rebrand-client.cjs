@@ -93,6 +93,38 @@ function commandSummary(card, state) {
   return state === 'ok' && card.exitCode === 0 ? '退出码 0' : null;
 }
 
+// Injected into the workspace module, where React and the native menu hook live.
+// Some desktop gestures deliver button 2 down/up without a contextmenu event.
+// Let the normal event win on either side of mouseup, then reuse the row's More button.
+function useSessionMenu(useContextMenu) {
+  const { getTriggerProps } = useContextMenu();
+  const press = react.useRef(null);
+  return (target, handlers, opener) => {
+    const bindings = getTriggerProps(target, handlers, opener);
+    if (!target) return bindings;
+    return {
+      ...bindings,
+      onMouseDown(event) {
+        press.current = event.button === 2 ? { x: event.clientX, y: event.clientY } : null;
+      },
+      onContextMenu(event) {
+        if (!event.defaultPrevented) press.current = null;
+        bindings.onContextMenu(event);
+      },
+      onMouseUp(event) {
+        const start = press.current;
+        if (!start || event.button !== 2 || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+        const row = event.currentTarget;
+        setTimeout(() => {
+          if (press.current !== start || !row.isConnected || !row.matches(':hover')) return;
+          press.current = null;
+          row.querySelector('[data-context-menu-trigger]')?.click();
+        }, 80);
+      },
+    };
+  };
+}
+
 // Scope every integration point to one component of the pinned client. Fail
 // the build on upstream drift rather than silently changing unrelated code.
 function customizeWorkbench(name, source, { required = true } = {}) {
@@ -120,17 +152,32 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     }
     output = output.replace(from, () => to);
   }
+  if (name === 'dsh-client-ui-workspace') {
+    // Search results originally only exposed an unarchive button. Share the
+    // session target and factory so access checks and active-task prompts match.
+    edit('const{getTriggerProps}=useContextMenu();const row=node;',
+      'const getTriggerProps=useSessionMenu(useContextMenu);const row=node;');
+    for (const component of ['SearchResults', 'SearchResultItem']) {
+      const props = 'useContextMenu,renderFactorySlot,';
+      edit('jsx)(' + component + ',{', 'jsx)(' + component + ',{' + props);
+      edit('function ' + component + '({', 'function ' + component + '({' + props);
+    }
+    edit('const selected=result.id===currentId;',
+      'const getTriggerProps=useSessionMenu(useContextMenu),opener=react.useId(),target={kind:`session`,value:{sessionId:result.id,displayTitle:result.title}};const selected=result.id===currentId;');
+    edit('onClick:()=>{onOpen(result.id)},children:',
+      '...getTriggerProps(target,{onKeyDown:e=>{if(e.target===e.currentTarget&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&(e.key===`Enter`||e.key===` `)){e.preventDefault();onOpen(result.id)}}},opener),onClick:()=>{onOpen(result.id)},children:');
+    const actions = '(`span`,{className:Rows_module_css_default.rowActions,children:';
+    const more = 'renderFactorySlot(`contextMenu.button`,{target,label:t(`actions.session.aria`,{name:result.title||t(`session.untitled`)}),size:`row`,opener})';
+    edit('result.archived&&canUnarchive&&(0,react_jsx_runtime.jsx)' + actions,
+      '(0,react_jsx_runtime.jsxs)' + actions + '[' + more + ',result.archived&&canUnarchive&&');
+    edit('IconUnarchiveOutlineRegular,{size:14})})})})]})',
+      'IconUnarchiveOutlineRegular,{size:14})})})]})]})');
+    edit('function SearchResultItem(', useSessionMenu.toString() + '\nfunction SearchResultItem(');
+  }
   if (name === 'dsh-client-ui-approval') {
-    // Escalation copy crams "<headline>：<justification>" into the card title,
-    // so the long justification renders as heading text and its unbreakable
-    // tokens (tool JSON) overflow the flex row and clip the card. Split the
-    // title from the description and let both wrap anywhere.
+    // Keep the permission and its justification separate. The theme handles wrapping.
     edit('const reason=approval.displayReason===void 0?approval.reason:props.resolveReason(approval.displayReason);return props.renderFactorySlot(`conversation.approval.card`,{requestKey:approval.key,title:reason??props.t(`escalation`,{toolName:approval.toolName}),',
       'const reason=approval.displayReason===void 0?approval.reason:props.resolveReason(approval.displayReason);let title=reason??props.t(`escalation`,{toolName:approval.toolName});let description;if(reason!==void 0){const zhColon=reason.indexOf(`：`);const enColon=reason.indexOf(`: `);const colon=zhColon<0?enColon:(enColon<0?zhColon:Math.min(zhColon,enColon));if(colon>0){title=reason.slice(0,colon);description=reason.slice(colon+1).trim()}}return props.renderFactorySlot(`conversation.approval.card`,{requestKey:approval.key,title,description,');
-    edit('mna1RW_headline{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:24px}',
-      'mna1RW_headline{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:24px;min-width:0;overflow-wrap:anywhere}');
-    edit('mna1RW_description{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px;line-height:20px}',
-      'mna1RW_description{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px;line-height:20px;overflow-wrap:anywhere}');
   }
   if (name === 'dsh-client-ui-settings-models') {
     // Relay is provisioned at sign-in. Keep the generic editor for user routes only.
@@ -244,7 +291,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
   replacements.set('hero.headline\u0000让想法落地', '今天改点什么？');
   replacements.set('__productTitle\u0000DeepSeek Harness', 'ZMZAI Code');
   replacements.set('message\u0000The DSH process exited before this turn finished.', 'The ZMZAI Code process exited before this turn finished.');
-  for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-approval', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account', 'dsh-client-ui-settings-models']) if (packages.includes(name)) activePackages.add(name);
+  for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-workspace', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-approval', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account', 'dsh-client-ui-settings-models']) if (packages.includes(name)) activePackages.add(name);
   for (const name of packages) {
     const src = path.join(scope, name, 'src');
     const locales = walkFiles(src, file => /(?:locale|locales|i18n)[^/]*\.(?:ts|tsx)$/.test(path.basename(file)) || /\/locales?\/[^/]+\.(?:ts|tsx)$/.test(file));

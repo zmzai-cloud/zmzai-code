@@ -75,11 +75,6 @@ body:not([data-ds-dark-theme]), body[data-ds-dark-theme] {
 }
 [class*="_brandName"]::after { content: "ZMZAI Code"; font-size: 17px; font-weight: 680; letter-spacing: -.035em; }
 [class*="_fishHitbox"]::before { width: 34px; height: 34px; }
-[data-composer-seat] [class*="_headline"] { color: var(--zm-ink); font-weight: 620; letter-spacing: .01em; }
-[data-composer-seat] [class*="_previewBadge"] {
-  background: var(--zm-secondary); border: 1px solid var(--zm-rule); border-radius: 4px;
-  font-weight: 500; color: var(--zm-muted); letter-spacing: .02em;
-}
 body button[class$="_newSession"]:has([class*="_newSessionLabel "]) {
   background: var(--zm-ink); color: var(--zm-paper);
   border: 1px solid transparent; border-radius: 6px; font-weight: 550;
@@ -92,6 +87,10 @@ body button[class$="_newSession"]:has([class*="_newSessionLabel "]) [class*="_ne
   background: var(--zm-tint); color: var(--zm-action); box-shadow: inset 2px 0 0 var(--zm-action); font-weight: 550;
 }
 [data-sidebar-list-area] [data-row-key^="workspace:"] [class$="_title"] { font-weight: 550; }
+[data-sidebar-list-area] [class*="_searchResultRow"]:focus-within [class$="_rowActions"],
+[data-sidebar-list-area] [class*="_searchResultRow"]:has([data-context-menu-trigger][aria-expanded="true"]) [class$="_rowActions"] {
+  display: inline-flex;
+}
 [data-sidebar-scrollport], [data-conversation-region] { --dsw-alias-state-business-primary: var(--zm-ink); }
 
 /* A compact composer with an always legible, distinct action for each state. */
@@ -124,8 +123,14 @@ body [data-composer-placeholder] { color: var(--zm-caption); }
 
 /* New conversation: align drafts with the composer rather than the sidebar. */
 [data-composer-seat] [class*="_composerHero"] { width: min(100%, 760px); }
-[data-composer-seat] [class*="_headline"] { font-size: 29px; letter-spacing: -.035em; }
-[data-composer-seat] [class*="_previewBadge"] { letter-spacing: 0; }
+/* Approval cards and the context meter also have a headline in the composer. */
+[class*="_composerHero"] [class$="_headline"]:has(> [class$="_fishHitbox"]) {
+  color: var(--zm-ink); font-size: 31px; font-weight: 650; letter-spacing: -.04em;
+}
+[class*="_composerHero"] [class$="_previewBadge"] {
+  background: var(--zm-tint); color: var(--zm-action); border: 0; border-radius: 6px;
+  font-weight: 500; letter-spacing: 0;
+}
 [data-composer-seat] [class*="_heroWorkspaceRow"] { margin-bottom: 4px; }
 [data-zmzai-starters] {
   display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px;
@@ -150,6 +155,23 @@ body:has([data-chat-turn], [data-message-bubble]) [data-zmzai-starters] { displa
   [data-zmzai-starters] strong { font-size: 12px; }
 }
 @media(max-height:540px) { [data-zmzai-starters] { display:none; } }
+
+/* Keep the decision buttons outside the scrollable request details. */
+[data-approval-key] [class$="_strip"] { color: var(--zm-wait); }
+[data-approval-key] [data-approval-scroll] { gap: 8px; }
+[data-approval-scroll] [class$="_headline"] {
+  min-width: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6; font-weight: 600;
+}
+[data-approval-scroll] [class$="_description"] {
+  overflow-wrap: anywhere; font-size: 14px; line-height: 1.6;
+}
+[data-approval-scroll] [class$="_command"] {
+  font: 12px/1.65 var(--zm-code); color: var(--zm-muted);
+  white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere;
+}
+[data-approval-scroll] [class$="_command"]:has([data-slot="conversation.approval.detail"]:not(:empty)) {
+  padding: 10px 12px; background: var(--zm-secondary); border-radius: 8px;
+}
 
 /* Leave all native controls intact, including partial output and errors. */
 [data-message-bubble] { background: var(--zm-secondary); color: var(--zm-ink); border-radius: 9px; }
@@ -199,12 +221,6 @@ body [class*="_composerHero"] [data-composer-card]{
 }
 body [class*="_composerHero"] [data-composer-card]:focus-within{
   box-shadow:0 0 0 1.5px var(--zm-action),0 0 0 5px color-mix(in srgb,var(--zm-action) 8%,transparent),0 15px 36px #1029620f;
-}
-body [data-composer-seat] [class*="_headline"]{
-  color:var(--zm-ink);font-size:31px;font-weight:650;letter-spacing:-.04em;
-}
-body [data-composer-seat] [class*="_previewBadge"]{
-  background:var(--zm-tint);color:var(--zm-action);border:0;border-radius:6px;
 }
 body [data-zmzai-starters] button{
   border:1px solid var(--zm-rule);background:var(--zm-paper);box-shadow:0 3px 10px #12234605;gap:6px 10px;

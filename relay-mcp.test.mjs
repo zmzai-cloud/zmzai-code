@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { createBlogGateway } from './blog-gateway.mjs';
 import { startDsh,terminateChild } from './muzhi-start.mjs';
 
-async function fixture(t){
+async function fixture(t, toolCall){
   const paid=[],tools=[],messages=[];
   const server=createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');
@@ -22,12 +22,13 @@ async function fixture(t){
       return res.end(JSON.stringify({text:'fixture-answer-762'}));
     }
     const names=body.tools?.map(t=>t.function.name)??[];
-    const name=names.find(n=>n.endsWith('web_search')&&n!=='web_search');
+    const name=toolCall===null ? undefined : toolCall?.name ?? names.find(n=>n.endsWith('web_search')&&n!=='web_search');
     if(names.length)tools.push(...names);
     const final=body.messages.some(m=>m.role==='tool');
     if(final)messages.push(...body.messages.filter(m=>m.role==='tool'));
-    const call=name&&!final;
-    const delta=call?{role:'assistant',tool_calls:[{index:0,id:'call_01',type:'function',function:{name,arguments:'{"search_query":"test"}'}}]}:
+    const call=names.includes(name)&&!final;
+    const args=JSON.stringify(toolCall?.args ?? {search_query:'test'});
+    const delta=call?{role:'assistant',tool_calls:[{index:0,id:'call_01',type:'function',function:{name,arguments:args}}]}:
       {role:'assistant',content:'TESTFINISHED'};
     if(!body.stream)return res.end(JSON.stringify({choices:[{index:0,message:delta,finish_reason:'stop'}]}));
     res.writeHead(200,{'content-type':'text/event-stream'});
@@ -59,8 +60,7 @@ test('Relay MCP 只开放允许的工具，拒绝无凭据请求和未授权工�
   assert.match(paid[0].requestId,/^[a-f0-9-]{36}$/);
 });
 
-test('工作台真实发现并调用 MCP 搜索，工具结果回到模型',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
-  const {gateway,catalog,paid,tools,messages}=await fixture(t);
+async function openWorkbench(t, {gateway,catalog}){
   const homeDir=await mkdtemp(join(tmpdir(),'code-mcp-'));
   const browser=await chromium.launch({channel:'chrome'});
   let child;
@@ -71,8 +71,105 @@ test('工作台真实发现并调用 MCP 搜索，工具结果回到模型',{ski
   await p.goto(app.url);
   const ed=p.locator('[data-composer-input=true]').last();
   await p.getByRole('button',{name:'继续',exact:true}).first().click({timeout:15000});
-  await ed.waitFor();await p.waitForTimeout(1200);await ed.click();await ed.fill('请测试搜索');await ed.press('End');await ed.press('Space');
-  await p.getByRole('button',{name:'发送消息'}).first().click();
+  await ed.waitFor();await p.waitForTimeout(1200);
+  return {page:p, async send(text){
+    await ed.click();await ed.fill(text);await ed.press('End');await ed.press('Space');
+    await p.getByRole('button',{name:'发送消息'}).first().click();
+  }};
+}
+
+test('会话菜单支持列表和搜索中的右键、更多按钮及归档恢复',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
+  const {page,send} = await openWorkbench(t, await fixture(t, null));
+  page.setDefaultTimeout(10000);
+  const button = name => page.getByRole('button',{name,exact:true});
+  const menu = page.getByRole('menu');
+  const archive = menu.getByText('归档会话',{exact:true});
+  const row = page.locator('[data-row-key^="session:"]').first();
+  await send('检查项目说明');
+  await row.getByText('TESTFINISHED',{exact:true}).waitFor();
+  const key = await row.getAttribute('data-row-key');
+  const original = page.locator('[data-row-key="'+key+'"]');
+  await original.click({button:'right'});
+  await archive.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+
+  // Simulate a desktop client that only delivers the secondary press and release.
+  await original.hover();
+  await original.evaluate(el=>{
+    for (const type of ['mousedown','mouseup']) {
+      el.dispatchEvent(new MouseEvent(type,{button:2,bubbles:true,cancelable:true}));
+    }
+  });
+  await archive.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+
+  await button('搜索会话').click();
+  await page.getByPlaceholder('搜索会话名称').fill('TESTFINISHED');
+  const result = page.getByRole('tree',{name:'搜索结果'}).getByRole('treeitem');
+  await result.hover();
+  await result.locator('[data-context-menu-trigger]').click();
+  await archive.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  await result.click({button:'right'});
+  await archive.click();
+  await result.waitFor({state:'hidden'});
+  await button('清除搜索').click();
+  await button('视图选项').click();
+  await page.getByText('仅显示已归档',{exact:true}).click();
+  await original.hover();
+  await original.locator('[data-context-menu-trigger]').click();
+  await menu.getByText('取消归档',{exact:true}).click();
+  await page.getByText('查看其他会话',{exact:true}).click();
+  await original.click();
+  await page.getByText('检查项目说明',{exact:true}).waitFor();
+});
+
+test('审批卡独立于欢迎标题排版，窄窗口中的长说明和多行命令不溢出',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
+  const justification = '目标目录 D:\\项目\\示例 位于工作区之外，需要临时访问以核对三个项目文件的校验值。';
+  const command = "echo '仅测试排版'\necho '" + 'abcd'.repeat(80) + "'";
+  const mock = await fixture(t, {name:'bash', args:{
+    description:'测试审批卡换行', command, justification, sandbox_permissions:'danger-full-access',
+  }});
+  const {page,send} = await openWorkbench(t, mock);
+  const hero = page.locator('[class*="_composerHero"] [class$="_headline"]').first();
+  assert.equal(await hero.evaluate(el=>getComputedStyle(el).fontSize), '31px');
+  await send('测试审批卡换行');
+  const card = page.locator('[data-approval-key]');
+  await card.waitFor({timeout:10000});
+  const body = card.locator('[data-approval-scroll]');
+  assert.equal(await body.locator('p').textContent(), justification);
+  assert.equal(await body.locator('[data-slot="conversation.approval.detail"]').textContent(), command);
+  for (const width of [1200, 360]) {
+    await page.setViewportSize({width,height:760});
+    // Wait for the sidebar to collapse before measuring the narrow layout.
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-approval-scroll]');
+      return el && el.clientWidth >= 240 && el.clientWidth <= innerWidth;
+    }, null, {timeout:3000});
+    const layout = await body.evaluate(el=>{
+      const title = el.querySelector('[class$="_headline"]');
+      const style = getComputedStyle(title);
+      return {
+        font:style.fontSize, line:parseFloat(style.lineHeight),
+        overlap:title.getBoundingClientRect().bottom > el.querySelector('p').getBoundingClientRect().top,
+        overflow:el.scrollWidth > el.clientWidth,
+        whiteSpace:getComputedStyle(el.querySelector('[class$="_command"]')).whiteSpace,
+      };
+    });
+    assert.deepEqual(layout,{font:'15px',line:24,overlap:false,overflow:false,whiteSpace:'pre-wrap'});
+    assert.ok(await card.getByRole('button',{name:'允许一次'}).isVisible());
+  }
+  await card.getByRole('button',{name:'拒绝',exact:true}).click();
+});
+
+test('工作台真实发现并调用 MCP 搜索，工具结果回到模型',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
+  const mock=await fixture(t);
+  const {paid,tools,messages}=mock;
+  const {page:p,send}=await openWorkbench(t,mock);
+  await send('请测试搜索');
   for(let i=0;i<70&&!messages.length;i++){
     await p.waitForTimeout(200);
     const once=p.getByRole('button',{name:'允许一次',exact:true});
