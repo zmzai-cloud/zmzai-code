@@ -163,6 +163,7 @@ function startBackend() {
     } else if (message?.type === 'activity') activeStreams = message.count;
     else if ((message?.type === 'login-ready' || message?.type === 'dsh-ready') && typeof message.url === 'string' && policy.add(message.url)) {
       if (message.type === 'dsh-ready') {
+        loginWindow?.close();
         dshOrigin = new URL(message.url).origin;
         if (window.isVisible() || window.isMinimized()) restoreWindow();
       }

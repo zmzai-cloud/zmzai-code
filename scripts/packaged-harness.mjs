@@ -6,13 +6,16 @@ import { pathToFileURL } from 'node:url';
 
 const entry = pathToFileURL(join(process.argv[2], 'muzhi-start.mjs'));
 const { startDsh, terminateChild } = await import(entry.href);
+const { accountSettings } = await import(new URL('./model-settings.mjs',entry));
+const homeDir = join(process.cwd(), 'harness');
+const settings = await accountSettings(homeDir, 'https://auth.example.test', 'packaged-smoke');
 let child;
 try {
   const { url } = await startDsh(
     { models: [{ model: 'smoke' }] },
     { url: 'http://127.0.0.1:1', capability: 'fixture' },
     {
-      homeDir: join(process.cwd(), 'harness'),
+      homeDir, settings,
       workspace: join(process.cwd(), 'project'),
       onChild: proc => { child = proc; },
     },

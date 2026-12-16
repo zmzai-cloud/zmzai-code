@@ -1,3 +1,4 @@
+import { accountSettings, writeModelSettings } from './model-settings.mjs';
 import { relayTools } from './relay-mcp.mjs';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -35,7 +36,7 @@ export function defaultEffort(model, requested) {
   if (/^glm-5\.[34](?:-flash)?$/.test(model.id) && model.reasoningEfforts?.minimal) return 'minimal';
 }
 
-export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, onChild = () => {} } = {}) {
+export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, settings, custom, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, onChild = () => {} } = {}) {
   const models = (catalog.models ?? []).filter(m => typeof m.model === 'string').map(m => ({
     id: m.model,
     ...(m.imageReader ? { name: `${m.model}（Flash 辅助识图）` } : {}),
@@ -71,12 +72,16 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
       ] },
     ] : []),
   ];
-  await writeFile(join(homeDir, 'cordis.patch.yml'), JSON.stringify(patch, null, 2) + '\n', { mode: 0o600 });
+  const selectedModel = await writeModelSettings(homeDir, settings, patch, { custom, explicitModel: modelId });
+  const childEnv = { ...process.env };
+  delete childEnv.ZMZAI_CUSTOM_PROVIDERS;
+  delete childEnv.ZMZAI_MODEL_HOME;
+  if (settings) childEnv.ZMZAI_MODEL_HOME = settings.dir;
   const port = await freePort();
   const args = ['--import', new URL('./workspace-bootstrap.mjs', import.meta.url).href, dshPath, 'web', '--port', String(port), '--no-open'];
   const command = sandboxDirs ? '/usr/bin/sandbox-exec' : executable;
   const launchArgs = sandboxDirs ? ['-p', sandboxProfile(sandboxDirs), executable, ...args] : args;
-  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...process.env, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...childEnv, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability }, stdio: ['ignore', 'pipe', 'pipe'] });
   onChild(child);
   const url = await new Promise((resolve, reject) => {
     let output = ''; const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('工作台启动超时')); }, 30000);
@@ -85,7 +90,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     child.on('exit', code => { clearTimeout(timer); reject(new Error(`工作台启动退出：${code}`)); });
     child.stderr.on('data', () => {});
   });
-  return { url, child, model };
+  return { url, child, model: selectedModel };
 }
 
 export async function restoreAndStart(gateway, start, onUnavailable) {
@@ -121,7 +126,7 @@ export async function terminateChild(child, timeoutMs = 5000) {
 // 代理（含辅助识图）的自定义 provider。格式见 blog-gateway.mjs 的
 // parseCustomProviders；vision 目标（哪些模型用哪个 reader 识图）也在同文件
 // 的 vision.targets 数组声明。文件缺失时无代理——行为与旧版完全一致。
-export async function loadCustomProviderConfig(home = process.env.HOME) {
+export async function loadCustomProviderConfig(home = homedir()) {
   const file = join(home, 'custom-providers.json');
   try {
     const raw = await readFile(file, 'utf8');
@@ -134,7 +139,7 @@ export async function loadCustomProviderConfig(home = process.env.HOME) {
       vision: JSON.stringify(vision),
     };
   } catch (error) {
-    if (error?.code !== 'ENOENT') console.error(`自定义渠道配置 ${file} 无法读取，已忽略`, error?.message);
+    if (error?.code !== 'ENOENT') console.error(`自定义渠道配置 ${file} 无法读取，已忽略`);
     return null;
   }
 }
@@ -145,17 +150,36 @@ export async function main() {
   const send = message => { if (process.connected && process.send) process.send(message); };
   const blogUrl = resolveBlogUrl();
   const store = process.platform === 'win32' || process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
-  const start = async catalog => {
-    if (process.connected) void gateway.profile().then(profile=>send({type:'profile',profile})).catch(()=>{});
+  let activeSettings;
+  const start = async (catalog, restored = false) => {
+    const profile = await gateway.profile().catch(() => null);
+    if (typeof profile?.id !== 'string' || !profile.id.trim()) {
+      if (!restored) await gateway.clear();
+      throw Error('无法确认当前账号，请重新登录。本机模型配置已保留。');
+    }
+    const settings = await accountSettings(home, blogUrl, profile.id, { restored });
+    const custom = await loadCustomProviderConfig(settings.dir) ?? (settings.legacy ? legacyCustom : null);
+    send({type:'profile',profile:{name:profile.name,email:profile.email}});
+    if (runningUrl && activeSettings?.dir !== settings.dir) {
+      await terminateChild(dsh);
+      runningUrl = undefined;
+      reauthUrl = undefined;
+    }
+    gateway.configureCustomProviders(process.env.ZMZAI_CUSTOM_PROVIDERS ?? custom?.providers);
     if (runningUrl && dsh?.exitCode === null && dsh.signalCode === null) {
       reauthUrl = undefined;
       send({ type: 'session-restored' });
       return runningUrl;
     }
+    activeSettings = settings;
     const comparison = process.env.DSH_COMPARE_SANDBOX === '1';
     const tempDir = join(home, 'compare-tmp');
     if (comparison) { await mkdir(home, { recursive: true, mode: 0o700 }); await mkdir(tempDir, { recursive: true, mode: 0o700 }); }
-    const result = await startDsh(catalog, gateway, { modelId: process.env.RELAY_MODEL, reasoningEffort: process.env.ZMZAI_REASONING, workspace: process.env.ZMZAI_WORKSPACE || (comparison ? process.cwd() : undefined), ...(comparison ? { sandboxDirs: [process.cwd(), home], tempDir, browserPicker: true } : {}) });
+    const result = await startDsh(catalog, gateway, {
+      settings, custom, modelId: process.env.RELAY_MODEL, reasoningEffort: process.env.ZMZAI_REASONING,
+      workspace: process.env.ZMZAI_WORKSPACE || (comparison ? process.cwd() : undefined),
+      ...(comparison ? { sandboxDirs: [process.cwd(), home], tempDir, browserPicker: true } : {}),
+    });
     dsh = result.child;
     runningUrl = result.url;
     await writeFile(runtimeFile, JSON.stringify({ dshUrl: result.url, model: result.model }) + '\n', { mode: 0o600 });
@@ -175,16 +199,14 @@ export async function main() {
     },
   });
   const onExpired = () => {
+    gateway.configureCustomProviders(undefined);
     if (!runningUrl || reauthUrl) return;
     reauthUrl = gateway.url + '/#' + handler.renew();
     if (process.connected) send({ type: 'session-expired', url: reauthUrl });
     else console.log('登录已过期，请在本机重新登录 ' + reauthUrl);
   };
-  // 自定义渠道代理：注入 providers 注册与识图目标（环境变量形态交给 gateway 解析），
-  // 显式环境变量优先于配置文件。
-  const custom = await loadCustomProviderConfig();
-  if (custom?.providers) process.env.ZMZAI_CUSTOM_PROVIDERS ??= custom.providers;
-  if (custom?.vision) process.env.ZMZAI_VISION_TARGETS ??= custom.vision;
+  const legacyCustom = await loadCustomProviderConfig();
+  if (legacyCustom?.vision) process.env.ZMZAI_VISION_TARGETS ??= legacyCustom.vision;
   gateway = await createBlogGateway({ allowLoopbackHttp: process.env.ZMZAI_SESSION_EPHEMERAL === '1' && !!process.env.ZMZAI_DESKTOP_HOME, onExpired, onActivity: count => send({ type: 'activity', count }), blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
   if (process.env.ZMZAI_CUSTOM_PROVIDERS) console.log(`自定义渠道代理已启用（${JSON.parse(process.env.ZMZAI_CUSTOM_PROVIDERS).map(p => p.name).join('、')}），网关 ${gateway.url}/custom/<name>/chat/completions`);
   if (process.argv.includes('--logout')) {
@@ -196,7 +218,7 @@ export async function main() {
     return;
   }
   try {
-    const restored = await restoreAndStart(gateway, start, () => { restoreFailed = true; });
+    const restored = await restoreAndStart(gateway, catalog => start(catalog, true), () => { restoreFailed = true; });
     if (restored) console.log(`已恢复登录，请打开 ${restored}`);
     else { const url = `${gateway.url}/#${token}`; send({ type: 'login-ready', url }); console.log(`请在本机浏览器打开 ${url}`); }
   } catch (error) {

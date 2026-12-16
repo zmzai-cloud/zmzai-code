@@ -22,9 +22,11 @@
     "build:win": "node scripts/build-win.cjs"
   },
   "dependencies": {
+    "@deepseek-ai/cordis": "4.2.0",
     "@deepseek-ai/cordis-plugin-group": "1.2.0",
     "@deepseek-ai/dsh": "0.3.0-rc.2",
     "@deepseek-ai/dsh-anonymous-user-id": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-atomic-write": "0.3.0-rc.2",
     "@deepseek-ai/dsh-attachment": "0.3.0-rc.2",
     "@deepseek-ai/dsh-bash-local": "0.3.0-rc.2",
     "@deepseek-ai/dsh-compaction": "0.3.0-rc.2",
@@ -48,7 +50,7 @@
     "@deepseek-ai/dsh-web": "0.3.0-rc.2",
     "@deepseek-ai/dsh-workflow": "0.3.0-rc.2",
     "@deepseek-ai/dsh-workspace": "0.3.0-rc.2",
-    "@deepseek-ai/cordis": "4.2.0"
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "electron": "44.11.5",
@@ -69,6 +71,7 @@
       "electron/account-preload.cjs",
       "desktop-policy.mjs",
       "muzhi-start.mjs",
+      "model-settings.mjs",
       "blog-gateway.mjs",
       "vision.mjs",
       "relay-mcp.mjs",

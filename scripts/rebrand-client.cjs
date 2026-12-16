@@ -288,6 +288,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
   const replacements = new Map();
   const activePackages = new Set();
   const packages = fs.readdirSync(scope).filter(name => name.startsWith('dsh-'));
+  replacements.set('intro\u0000登录后即可使用 ZMZAI Relay 模型。也可以添加其他提供商，单独配置 API 密钥。', '登录后即可使用 ZMZAI Relay 模型。自定义提供商和 API 密钥按账号保存在本机，换设备需重新配置。');
   replacements.set('hero.headline\u0000让想法落地', '今天改点什么？');
   replacements.set('__productTitle\u0000DeepSeek Harness', 'ZMZAI Code');
   replacements.set('message\u0000The DSH process exited before this turn finished.', 'The ZMZAI Code process exited before this turn finished.');
@@ -299,7 +300,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
       const dictionary = ts.findAncestor(node, ts.isVariableDeclaration)?.name;
       const isZh = dictionary && ts.isIdentifier(dictionary) && dictionary.text === 'zh';
       let next = isZh && zhLabels.has(key) ? zhLabels.get(key) : brandedText(value);
-      if (key === 'intro' && value === '填入各提供商的 API 密钥即可使用其模型。') next = '登录后即可使用 ZMZAI Relay 模型。也可以添加其他提供商，单独配置 API 密钥。';
+      if (key === 'intro' && value === '填入各提供商的 API 密钥即可使用其模型。') next = '登录后即可使用 ZMZAI Relay 模型。自定义提供商和 API 密钥按账号保存在本机，换设备需重新配置。';
       if (key === 'menu' && value === '账号菜单') next = '工作台菜单';
       if (key === 'contactUs' && value === '意见反馈') next = '在 GitHub 反馈';
       if (isZh && key === 'welcomeBody' && /DeepSeek Harness/.test(value)) next = 'ZMZAI Code 当前仍处于测试阶段，功能和插件接口会持续完善。请根据任务需要选择权限，并留意重要操作的结果。';

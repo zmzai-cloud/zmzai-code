@@ -68,11 +68,11 @@ jobs:
           else
             PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs
           fi
-      - name: Windows 会话右键菜单与归档恢复
+      - name: Windows 会话菜单、归档恢复与账号模型配置
         if: runner.os == 'Windows'
         run: |
           node scripts/prepare-web.cjs
-          WEB_SMOKE=1 node --test --test-name-pattern='会话菜单' relay-mcp.test.mjs
+          WEB_SMOKE=1 node --test --test-name-pattern='会话菜单|按账号保存自定义模型' relay-mcp.test.mjs workspace.test.mjs
       - name: 构建 Windows x64 便携 ZIP
         if: runner.os == 'Windows'
         run: npm run build:win

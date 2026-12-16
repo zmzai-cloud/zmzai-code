@@ -92,3 +92,68 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
   assert.equal(upgraded.tables.workspaces[upgraded.global.defaultWorkspaceId].path,workspace);
   assert.equal((await run()).global.workspaceIds.length,2);
 });
+
+test('同一台设备按账号保存自定义模型与密钥，重启和切换账号后可恢复', {skip: !process.env.WEB_SMOKE, timeout: 180000}, async t => {
+  const {accountSettings} = await import('./model-settings.mjs');
+  const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'code-provider-')));
+  t.after(() => rm(homeDir, {recursive:true, force:true}));
+  const browser = await chromium.launch({channel:'chrome'});
+  t.after(() => browser.close());
+
+  let firstOpen = true;
+  async function settingsPage(account, check) {
+    const settings = await accountSettings(homeDir, 'https://auth.example.test', account);
+    const app = await startDsh({models:[{model:'test'}]}, {url:'http://127.0.0.1:1', capability:'fixture'},
+      {homeDir, settings, workspace:join(homeDir,'project')});
+    const page = await browser.newPage();
+    page.setDefaultTimeout(20000);
+    try {
+      await page.goto(app.url);
+      if (firstOpen) {
+        await page.getByRole('button',{name:'继续',exact:true}).first().click();
+        firstOpen = false;
+      }
+      await page.locator('[data-row-key^="session:"][aria-selected="true"]').waitFor();
+      await page.getByText('test',{exact:true}).first().waitFor();
+      await page.getByRole('button',{name:'工作台菜单'}).click();
+      await page.getByText('设置',{exact:true}).click();
+      const dialog = page.getByRole('dialog',{name:'设置'});
+      await dialog.getByRole('button',{name:'模型',exact:true}).click();
+      await dialog.getByText('ZMZAI Relay',{exact:true}).waitFor();
+      await check(dialog, settings);
+    } finally {
+      await page.close();
+      await terminateChild(app.child);
+    }
+  }
+  const channel = '本地测试渠道';
+  const saved = dialog => dialog.getByRole('listitem').filter({hasText:channel})
+    .getByRole('img',{name:'API 密钥已配置'}).waitFor();
+  await settingsPage('A', async dialog => {
+    const input = (name,value) => dialog.getByRole('textbox',{name,exact:true}).fill(value);
+    await dialog.getByRole('button',{name:'添加模型提供商'}).click();
+    await dialog.getByText('自定义模型 API',{exact:true}).click();
+    await input('Provider ID','team-test');
+    await input('显示名称',channel);
+    await input('API 地址','https://example.invalid/v1');
+    await input('API 密钥','sk-fixture-only');
+    await dialog.getByRole('button',{name:'添加模型',exact:true}).click();
+    await input('模型 ID 1','local-model');
+    await dialog.getByRole('button',{name:'创建提供商'}).click();
+    await saved(dialog);
+  });
+  await settingsPage('A',saved);
+  await settingsPage('B',async (dialog,settings) => {
+    assert.equal(await dialog.getByRole('listitem').count(),1);
+    const credentials = await readFile(settings.credentials,'utf8').catch(error=>{
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+    assert.ok(!credentials.includes('sk-fixture-only'));
+  });
+  await settingsPage('A',async dialog => {
+    await saved(dialog);
+    await dialog.getByRole('button',{name:/编辑 本地测试渠道/}).click();
+    await dialog.getByText('local-model',{exact:true}).waitFor();
+  });
+});

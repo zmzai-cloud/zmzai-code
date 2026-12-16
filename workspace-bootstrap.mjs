@@ -4,6 +4,30 @@ import { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace';
 import { homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { mkdir } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
+
+// The CLI normally reads and writes every scope through DSH_HOME. Redirect
+// just its editable home patch. Session history and workspace paths stay put.
+const modelHome = process.env.ZMZAI_MODEL_HOME;
+if (modelHome) {
+  if (!isAbsolute(modelHome)) throw Error('模型配置目录必须是绝对路径');
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      const loaded = nextLoad(url, context);
+      if (!/\/@deepseek-ai\/dsh\/lib\/profile-boot-[^/]+\.js$/.test(url)) return loaded;
+      const source = loaded.source.toString();
+      const marker = 'home: resolveDshHome(),';
+      if (source.split(marker).length !== 2) throw Error('工作台配置接口已变更，无法载入账号模型');
+      hooks.deregister();
+      const patched = source.replace(marker, 'home: process.env.ZMZAI_MODEL_HOME,')
+        .replace('join(resolveDshHome(), PROFILE_PATCH_FILENAME)', 'join(process.env.ZMZAI_MODEL_HOME, PROFILE_PATCH_FILENAME)');
+      return { ...loaded, source: patched };
+    },
+  });
+  // Fail before startup if a new CLI no longer loads the expected module.
+  const { homePatchPath } = await import('@deepseek-ai/dsh/profile-boot');
+  if (homePatchPath() !== join(modelHome, 'cordis.patch.yml')) throw Error('工作台未载入账号模型目录');
+}
 
 const target = process.env.ZMZAI_WORKSPACE;
 const legacy = join(homedir(), 'Documents', 'deepseek-harness', 'default-workspace');

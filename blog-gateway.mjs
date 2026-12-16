@@ -46,7 +46,11 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   const relay = endpoint(relayUrl, allowLoopbackHttp);
   const capability = randomBytes(32).toString('hex');
   const pathCapability = allowPathCapability ? randomBytes(32).toString('hex') : undefined;
-  const customProviders = parseCustomProviders(process.env.ZMZAI_CUSTOM_PROVIDERS, allowLoopbackHttp);
+  let customProviders = parseCustomProviders(process.env.ZMZAI_CUSTOM_PROVIDERS, allowLoopbackHttp);
+  function configureCustomProviders(raw) {
+    customProviders = parseCustomProviders(raw, allowLoopbackHttp);
+    customVisionCache.clear();
+  }
   const customVisionCache = new Map();
   let cookie = null, visionCache = null;
   let tools = [], mcpCalls = 0, mcpMicros = 0;
@@ -64,7 +68,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     if (!response.ok) return null;
     const {user}=await response.json();
     if (active!==cookie || !user || typeof user.email!=='string') return null;
-    return {name:String(user.name||user.email.split('@')[0]).slice(0,64),email:user.email.slice(0,254)};
+    return {id:user.id,name:String(user.name||user.email.split('@')[0]).slice(0,64),email:user.email.slice(0,254)};
   }
   async function account() {
     const active = cookie;
@@ -170,7 +174,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       if (customMatch && !pathChat && !headerChat) {
         const provider = customProviders.get(customMatch[1]);
         if (!provider) { res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"未注册的自定义渠道"}'); return; }
-        if (!sameToken(req.headers.authorization, `Bearer ${capability}`)) { res.writeHead(401).end(); return; }
+        if (!cookie || !sameToken(req.headers.authorization, `Bearer ${capability}`)) { res.writeHead(401).end(); return; }
         onActivity(++activeStreams);
         res.once('close', () => onActivity(--activeStreams));
         const controller = new AbortController();
@@ -266,5 +270,5 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   }
   address = `http://127.0.0.1:${server.address().port}`;
-  return { url: address, capability, pathCapability, login, models, account, profile, restore, logout, clear, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
+  return { url: address, capability, pathCapability, login, models, account, profile, configureCustomProviders, restore, logout, clear, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
 }
