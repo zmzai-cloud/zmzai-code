@@ -52,11 +52,12 @@ for (const fail of [false,true]) {
     const worker = await launchSwap(staged, 2147483647);
     worker.ref();
     const [code] = await once(worker,'exit');
-    assert.equal(code,fail?1:0);
+    const log = await fs.readFile(join(options.profile,'logs/update-install.log'),'utf8');
+    const version = async path => JSON.parse(await fs.readFile(join(path,marker))).version;
+    assert.equal(await version(staged.root),fail?'1.0.0':'1.0.1',log);
+    assert.equal(code,fail?1:0,log);
     const result=await fs.readFile(join(options.profile,'updates/last-install.txt'),'utf8');
     assert.equal(result,fail?'fail 1.0.1 1':'ok 1.0.1');
-    const version = async path => JSON.parse(await fs.readFile(join(path,marker))).version;
-    assert.equal(await version(staged.root),fail?'1.0.0':'1.0.1');
     if (!fail) assert.equal(await version(join(staged.stage,'previous')),'1.0.0');
     await fs.access(options.executable);
   });

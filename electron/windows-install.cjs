@@ -4,7 +4,7 @@ const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { access, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm } = require('node:fs/promises');
 const { dirname, join, basename, relative, isAbsolute, sep } = require('node:path');
-const { constants } = require('node:fs');
+const { constants, openSync, closeSync } = require('node:fs');
 
 const exe = 'ZMZAI Code.exe';
 const marker = 'zmzai-portable.json';
@@ -63,57 +63,62 @@ async function discardStage({stage}) {
 
 // Static script, no interpolation of paths into shell code. Never remove an
 // existing directory. Keep the previous portable installation as a backup.
-const swap = String.raw`
-$ErrorActionPreference = 'Stop'
-$root = $env:ZMZAI_SWAP_ROOT
-$stage = $env:ZMZAI_SWAP_STAGE
-$next = [IO.Path]::Combine($stage, 'next')
-$old = [IO.Path]::Combine($stage, 'previous')
-$result = $env:ZMZAI_SWAP_RESULT
-$version = $env:ZMZAI_SWAP_VERSION
+// Keep -Command on one line for Windows PowerShell 5.1 hosts.
+const swap = `
+$ErrorActionPreference = 'Stop';
+$root = $env:ZMZAI_SWAP_ROOT;
+$stage = $env:ZMZAI_SWAP_STAGE;
+$next = [IO.Path]::Combine($stage, 'next');
+$old = [IO.Path]::Combine($stage, 'previous');
+$result = $env:ZMZAI_SWAP_RESULT;
+$version = $env:ZMZAI_SWAP_VERSION;
 function Move-Folder($from, $to) {
   for ($i=0; $i -lt 40; $i++) {
     try { [IO.Directory]::Move($from, $to); return }
-    catch { if ($i -eq 39) { throw }; Start-Sleep -Milliseconds 250 }
-  }
-}
+    catch { if ($i -eq 39) { throw }; Start-Sleep -Milliseconds 250 };
+  };
+};
 function Open-App {
-  $start = New-Object System.Diagnostics.ProcessStartInfo
-  $start.FileName = [IO.Path]::Combine($root, 'ZMZAI Code.exe')
-  $start.WorkingDirectory = $root
-  $start.UseShellExecute = $false
-  $proc = [Diagnostics.Process]::Start($start)
-  if (!$proc) { throw 'Application did not start' }
-}
-$displaced = $false
-$placed = $false
+  $start = New-Object System.Diagnostics.ProcessStartInfo;
+  $start.FileName = [IO.Path]::Combine($root, 'ZMZAI Code.exe');
+  $start.WorkingDirectory = $root;
+  $start.UseShellExecute = $false;
+  $proc = [Diagnostics.Process]::Start($start);
+  if (!$proc) { throw 'Application did not start' };
+};
+$displaced = $false;
+$placed = $false;
 try {
-  $parent = Get-Process -Id ([int]$env:ZMZAI_SWAP_PID) -ErrorAction SilentlyContinue
-  if ($parent -and !$parent.WaitForExit(30000)) { throw 'Application still running' }
-  Move-Folder $root $old
-  $displaced = $true
-  Move-Folder $next $root
-  $placed = $true
-  [IO.File]::WriteAllText($result, ('ok ' + $version))
-  Open-App
+  $parent = Get-Process -Id ([int]$env:ZMZAI_SWAP_PID) -ErrorAction SilentlyContinue;
+  if ($parent -and !$parent.WaitForExit(30000)) { throw 'Application still running' };
+  Move-Folder $root $old;
+  $displaced = $true;
+  Move-Folder $next $root;
+  $placed = $true;
+  [IO.File]::WriteAllText($result, ('ok ' + $version));
+  Open-App;
 } catch {
-  $message = $_.Exception.Message
-  if ($placed) { Move-Folder $root $next }
-  if ($displaced) { Move-Folder $old $root }
-  [IO.File]::WriteAllText($result, ('fail ' + $version + ' 1'))
-  [IO.File]::AppendAllText($env:ZMZAI_SWAP_LOG, $message + ' (' + $stage + ')' + [Environment]::NewLine)
-  if ($displaced) { Open-App }
+  $message = $_.Exception.Message;
+  if ($placed) { Move-Folder $root $next };
+  if ($displaced) { Move-Folder $old $root };
+  [IO.File]::WriteAllText($result, ('fail ' + $version + ' 1'));
+  [Console]::Error.WriteLine($message + ' (' + $stage + ')');
+  if ($displaced) { Open-App };
   exit 1
-}
-`;
+};
+`.trim().replace(/\s*\r?\n\s*/g, ' ');
 
 function launchSwap({root, stage, profile, version, shell}, pid = process.pid) {
-  const worker = spawn(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', swap], {
-    cwd: dirname(root), detached: true, windowsHide: true, stdio: 'ignore',
-    env: { ...process.env, ZMZAI_SWAP_ROOT: root, ZMZAI_SWAP_STAGE: stage, ZMZAI_SWAP_PID: String(pid),
-      ZMZAI_SWAP_VERSION: version, ZMZAI_SWAP_RESULT: join(profile, 'updates', 'last-install.txt'),
-      ZMZAI_SWAP_LOG: join(profile, 'logs', 'update-install.log') },
-  });
+  const log = join(profile, 'logs', 'update-install.log');
+  const fd = openSync(log, 'a');
+  let worker;
+  try {
+    worker = spawn(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', swap], {
+      cwd: dirname(root), detached: true, windowsHide: true, stdio: ['ignore', fd, fd],
+      env: { ...process.env, ZMZAI_SWAP_ROOT: root, ZMZAI_SWAP_STAGE: stage, ZMZAI_SWAP_PID: String(pid),
+        ZMZAI_SWAP_VERSION: version, ZMZAI_SWAP_RESULT: join(profile, 'updates', 'last-install.txt') },
+    });
+  } finally { closeSync(fd); }
   return new Promise((resolve, reject) => {
     worker.once('error', reject);
     worker.once('spawn', () => { worker.unref(); resolve(worker); });
