@@ -36,6 +36,9 @@ async function main() {
           'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node',
         ]) fs.accessSync(path.join(app, file));
         rebrandClientAssets(app);
+        const { marker } = require('../electron/windows-install.cjs');
+        const files = fs.readdirSync(appOutDir).filter(file => file !== marker);
+        fs.writeFileSync(path.join(appOutDir, marker), JSON.stringify({ version: pkg.version, arch: 'x64', files }));
       }
     };
     fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ ...pkg, build: undefined }));

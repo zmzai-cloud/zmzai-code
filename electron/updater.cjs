@@ -5,6 +5,9 @@ const { createHash, randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { dirname, join, resolve } = require("node:path");
 const { macInstallScript, hasBackup, shq } = require("./mac-install.cjs");
+const { stageWindows, discardStage, launchSwap } = require("./windows-install.cjs");
+const windows = process.platform === "win32";
+let stagedWindows = null;
 const { selectRelease } = require("./update-contract.cjs");
 
 const { latest, artifactURL, githubFetch, verifyManifest } = require("./github.cjs");
@@ -36,7 +39,7 @@ function publish(next) {
   return state;
 }
 function configure() {
-  return app.isPackaged && process.platform === "darwin" && process.arch === "arm64" && /^\d+\.\d+\.\d+$/.test(app.getVersion());
+  return app.isPackaged && (windows ? process.arch === "x64" : process.platform === "darwin" && process.arch === "arm64") && /^\d+\.\d+\.\d+$/.test(app.getVersion());
 }
 function fail(error) { return publish({ status: "error", error: error?.message ?? String(error) }); }
 function sleep(ms) { return new Promise((resolveSleep) => setTimeout(resolveSleep, ms)); }
@@ -47,6 +50,7 @@ function setDataDir(dir) { dataDir = dir; }
 /** 自动更新偏好（settings.json 的 autoUpdate，缺省开启）。读不到按开处理：
  *  宁可多下一次安装包，也不让"用户以为开了"静默失效。 */
 function autoUpdateEnabled() {
+  if (windows) return false;
   if (!dataDir) return true;
   try {
     const raw = JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8"));
@@ -68,6 +72,7 @@ function stagePreference(enabled) {
 }
 
 function setAutoUpdateEnabled(enabled) {
+  if (windows) return false;
   try {
     const { temp, path } = stagePreference(enabled);
     try { renameSync(temp, path); } finally { rmSync(temp, { force: true }); }
@@ -136,8 +141,11 @@ async function confirmRelease() {
 
 async function check({ manual = false } = {}) {
   if (!configure()) return publish({ status: "unavailable", error: "当前运行环境不支持更新" });
-  if (manual && state.status === "paused") { void download().catch(fail); return state; }
-  if (["checking", "downloading", "paused", "ready"].includes(state.status)) return state;
+  if (installing || installRequested) return state;
+  if (!windows && manual && state.status === "paused") { void download().catch(fail); return state; }
+  if (["checking", "downloading"].includes(state.status)) return state;
+  if (!windows && ["paused", "ready"].includes(state.status)) return state;
+  if (windows) { release = null; downloaded = null; }
   publish({ status: "checking", error: null });
   try {
     release = await request(latest, 12000);
@@ -150,7 +158,7 @@ async function check({ manual = false } = {}) {
     });
     // 自动更新第一级：检查到新版即静默后台下载（不打扰；下载不中止任务，
     // 重启安装才需要用户确认/空闲）。关闭偏好时退回手动下载。
-    if (release && (manual || autoUpdateEnabled())) void download().catch(fail);
+    if (!windows && release && (manual || autoUpdateEnabled())) void download().catch(fail);
     return next;
   } catch (error) { return fail(error); }
 }
@@ -291,7 +299,8 @@ async function runDownload() {
   }
 }
 
-async function download() {
+async function download(approvedVersion) {
+  if (windows && (!approvedVersion || approvedVersion !== release?.version)) return state;
   if (!release || state.version !== release.version) return state;
   if (!["available", "paused", "error"].includes(state.status)) return state;
   if (downloadJob) return downloadJob;
@@ -430,17 +439,34 @@ function performInstall({ relaunch = false } = {}) {
  *  真正替换统一放到 before-quit 收尾链末尾执行：此时内嵌服务与任务已停，
  *  替换脚本不会和退出中的进程抢应用目录，也能被 installStarted 防重。 */
 async function install(canRestart = () => true) {
-  if (state.status !== "ready" || !downloaded || installing) return false;
+  if (state.status !== "ready" || !downloaded || installing || installRequested) return false;
   installing = true;
   try {
-    await verify(downloaded, release);
+    if (windows) {
+      if (!await canRestart()) return false;
+      publish({status:"preparing"});
+      stagedWindows = await stageWindows({
+        executable: process.execPath, profile: app.getPath("userData"), archive: downloaded,
+        current: app.getVersion(), version: release.version, key: updatePublicKey,
+        verify: file => verify(file, release),
+      });
+      publish({status:"ready"});
+    } else {
+      await verify(downloaded, release);
+    }
     await confirmRelease();
     if (!await canRestart()) return false;
     installRequested = true;
     app.quit();
     return true;
   } catch (error) { fail(error); return false; }
-  finally { installing = false; }
+  finally {
+    if (windows && !installRequested && stagedWindows) {
+      await discardStage(stagedWindows);
+      stagedWindows = null;
+    }
+    installing = false;
+  }
 }
 
 /** 退出时安装（第二级，无对话框）：手动确认过，或用户开启了自动更新且主动退出。
@@ -449,9 +475,17 @@ async function install(canRestart = () => true) {
 async function installOnQuitIfReady() {
   if (installStarted || rollbackRequested) return false;
   if (state.status !== "ready" || !downloaded || installing) return false;
-  if (!installRequested && !autoUpdateEnabled()) return false;
+  if (!installRequested && (windows || !autoUpdateEnabled())) return false;
   installing = true;
   try {
+    if (windows) {
+      if (!stagedWindows) return false;
+      mkdirSync(dirname(installLogPath()), {recursive:true});
+      writeFileSync(installResultPath(), "fail " + release.version + " 1\n");
+      await launchSwap(stagedWindows);
+      installStarted = true;
+      return true;
+    }
     await verify(downloaded, release);
     if (!installRequested) await confirmRelease();
     installStarted = true;

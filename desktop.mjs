@@ -6,6 +6,9 @@ import { createDesktopPolicy } from './desktop-policy.mjs';
 import { buildZMZAITheme } from './zmzai-theme.mjs';
 import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
+import { windowsUpdatePrompt } from './electron/windows-update.mjs';
+
+const windows = process.platform === 'win32';
 
 app.setName('ZMZAI Code');
 const root = dirname(fileURLToPath(import.meta.url));
@@ -47,9 +50,29 @@ async function canRestart() {
   } catch { return false; }
 }
 
+const checkWindows = windowsUpdatePrompt({
+  updater, current: app.getVersion(), canRestart,
+  isVisible: () => window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && !loginWindow,
+  show: options => {
+    if (window && !window.isDestroyed() && !quitting) return dialog.showMessageBox(window, options);
+  },
+});
+
 function updateStatus(state) {
   if (!window || window.isDestroyed() || quitting) return;
   const downloading = state.status === 'downloading';
+  if (windows) {
+    const item = Menu.getApplicationMenu()?.getMenuItemById('check-updates');
+    const preparing = state.status === 'preparing';
+    window.setProgressBar(preparing ? 2 : downloading ? state.percent / 100 : -1);
+    if (item) {
+      item.enabled = !downloading && !preparing && state.status !== 'checking';
+      item.label = downloading ? `正在下载更新 ${state.percent}%` : preparing ? '正在准备更新…'
+        : state.status === 'checking' ? '正在检查更新…'
+        : ['available', 'ready'].includes(state.status) ? `更新至 ${state.version}…` : '检查更新';
+    }
+    return;
+  }
   window.setProgressBar(downloading ? state.percent / 100 : -1);
   const menu = Menu.getApplicationMenu();
   const check = menu?.getMenuItemById('check-updates');
@@ -65,6 +88,7 @@ function updateStatus(state) {
 }
 
 async function checkUpdates() {
+  if (windows) return checkWindows(true);
   const state = await updater.check({ manual: true });
   const text = state.status === 'available' ? `发现版本 ${state.version}，正在后台下载。`
     : state.status === 'checking' ? '正在检查更新…'
@@ -262,7 +286,7 @@ function createWindow() {
   updater.setDataDir(app.getPath('userData'));
   const template = [
     { label: 'ZMZAI Code', submenu: [
-      { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: process.platform === 'win32' ? 'Windows x64 便携调试版（未签名）\n退出应用后需要重新登录。' : 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
+      { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: process.platform === 'win32' ? 'Windows x64 便携版（未签名）\n退出应用后需要重新登录。' : 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
       { id: 'account', enabled:false, label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
       { id: 'logout', enabled:false, label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
         if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
@@ -273,7 +297,7 @@ function createWindow() {
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭窗口' }] },
   ];
   if (process.platform === 'win32') {
-    const hidden = new Set(['check-updates', 'automatic-update', 'install-update', 'rollback']);
+    const hidden = new Set(['automatic-update', 'install-update', 'rollback']);
     template[0].submenu = template[0].submenu.filter(item => !hidden.has(item.id));
     template[0].submenu = template[0].submenu.filter((item, i, items) =>
       item.type !== 'separator' || items[i - 1]?.type !== 'separator');
@@ -286,8 +310,12 @@ function createWindow() {
     const showInstallError = () => { if (window && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'warning', message: '上次更新未完成', detail: installError }); };
     if (window.isVisible()) showInstallError(); else window.once('show', showInstallError);
   }
-  if (process.platform !== 'win32' && !alternateHome && updater.configure()) {
-    const automaticCheck = () => { if (!quitting && updater.autoUpdateEnabled()) void updater.check(); };
+  if (!alternateHome && updater.configure()) {
+    const automaticCheck = () => {
+      if (quitting) return;
+      if (windows) void checkWindows();
+      else if (updater.autoUpdateEnabled()) void updater.check();
+    };
     const initial = setTimeout(automaticCheck, 5000); initial.unref();
     const periodic = setInterval(automaticCheck, 6 * 60 * 60 * 1000); periodic.unref();
   }

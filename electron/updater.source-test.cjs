@@ -88,7 +88,7 @@ test("GitHub 多跳保留 Range，拒绝跨站、明文及重定向循环", asyn
 const vm = require("node:vm");
 const fs = require("node:fs/promises");
 const os = require("node:os");
-async function harness(platform, { body = "fixture", autoUpdate = false, execPath: execPathOption, manifest: manifestOption, profile, current = "0.5.0", spawn: spawnOption, fetch: fetchOption } = {}) {
+async function harness(platform, { body = "fixture", autoUpdate = false, execPath: execPathOption, manifest: manifestOption, profile, current = "0.5.0", spawn: spawnOption, fetch: fetchOption, windowsInstall } = {}) {
   const root = profile ?? await fs.mkdtemp(join(os.tmpdir(), "zmzai-code-update-"));
   const calls = [];
   const spawnCalls = [];
@@ -103,6 +103,7 @@ async function harness(platform, { body = "fixture", autoUpdate = false, execPat
     require: (name) => {
       if (name === "../package.json") return { updatePublicKey };
       if (name === "electron") return electron;
+      if (name === "./windows-install.cjs" && windowsInstall) return windowsInstall;
       if (name === "node:child_process") {
         if (spawnOption) return { spawn: spawnOption };
         return { spawn: (cmd, args, options) => { spawnCalls.push({ cmd, args, options }); return { unref() {} }; } };
@@ -605,4 +606,93 @@ test("预发布版不读取正式通道", async t => {
   t.after(()=>fs.rm(h.root,{recursive:true,force:true}));
   assert.equal((await h.updater.check()).status,"unavailable");
   assert.equal(fetchCount(h.calls),0);
+});
+
+async function windowsHarness(t, options = {}) {
+  const calls = [];
+  const h = await harness('win32', {autoUpdate:true, windowsInstall:{
+    async stageWindows({archive,verify}) { await verify(archive); calls.push('stage'); return {stage:'fixture'}; },
+    async discardStage() { calls.push('discard'); },
+    async launchSwap() { calls.push('swap'); },
+  },...options});
+  t.after(() => fs.rm(h.root,{recursive:true, force:true, maxRetries:3}));
+  const { windowsUpdatePrompt } = await import('./windows-update.mjs');
+  const prompts = [];
+  let response = 1;
+  const check = windowsUpdatePrompt({updater:h.updater, current:'0.5.0', isVisible:()=>true,
+    canRestart: async()=>true, show: async message=>{ prompts.push(message);return {response}; }});
+  return {...h,check,prompts,accept(){response=0;},actions:calls};
+}
+
+test('Windows 定时检测、点稍后、手动检查、退出均不会下载或安装', async t => {
+  const h = await windowsHarness(t);
+  assert.equal(h.updater.configure(),true);
+  assert.equal(h.updater.autoUpdateEnabled(),false);
+  await h.check();
+  await h.check();
+  assert.equal(h.prompts.length,1);
+  assert.equal(h.prompts[0].cancelId,1);
+  assert.match(h.prompts[0].detail,/本地项目支持/);
+  await h.check(true);
+  assert.equal(h.prompts.length,2);
+  await h.updater.download();
+  await h.updater.download('0.5.9');
+  assert.equal(fetchCount(h.calls),3);
+  assert.equal(h.updater.getState().status,'available');
+  assert.equal(await h.updater.installOnQuitIfReady(),false);
+  assert.deepEqual(h.actions,[]);
+});
+
+test('Windows 一次点击只下载所选版本，退出后只替换一次', async t => {
+  const h=await windowsHarness(t);
+  h.accept();
+  await Promise.all([h.check(),h.check(true)]);
+  assert.equal(fetchCount(h.calls),3);
+  assert.match(h.calls[1][1],/0\.5\.1-Windows-x64.zip$/);
+  assert.deepEqual(h.actions,['stage']);
+  assert.equal(h.calls.at(-1),'quit');
+  assert.equal(await h.updater.installOnQuitIfReady(),true);
+  assert.equal(await h.updater.installOnQuitIfReady(),false);
+  assert.deepEqual(h.actions,['stage','swap']);
+});
+
+test('Windows 下载后任务仍在运行或版本已撤回，不退出也不安装', async t => {
+  let withdrawn=false;
+  const h=await windowsHarness(t,{fetch:async url=>url.endsWith('.json')?
+    Response.json({...manifest(),version:withdrawn?'0.5.0':'0.5.1'}):new Response('fixture')});
+  await h.updater.check();
+  await h.updater.download('0.5.1');
+  assert.equal(await h.updater.install(async()=>false),false);
+  assert.equal(await h.updater.installOnQuitIfReady(),false);
+  withdrawn=true;
+  assert.equal(await h.updater.install(),false);
+  assert.match(h.updater.getState().error,/撤回/);
+  assert.deepEqual(h.actions,['stage','discard']);
+  assert.ok(!h.calls.includes('quit'));
+  assert.equal(await h.updater.installOnQuitIfReady(),false);
+  assert.equal((await h.updater.check()).status,'current');
+});
+
+test('Windows 解压后又有任务启动，清理候选目录，普通退出保持原版', async t => {
+  const h = await windowsHarness(t);
+  await h.updater.check();
+  await h.updater.download('0.5.1');
+  let checks = 0;
+  assert.equal(await h.updater.install(async()=>++checks === 1), false);
+  assert.equal(checks,2);
+  assert.deepEqual(h.actions,['stage','discard']);
+  assert.equal(await h.updater.installOnQuitIfReady(),false);
+  assert.ok(!h.calls.includes('quit'));
+});
+
+test('Windows 已有下载缓存时，重开检查也必须重新确认', async t => {
+  const h = await windowsHarness(t);
+  await h.updater.check();
+  await h.updater.download('0.5.1');
+  const next = await harness('win32',{profile:h.root});
+  assert.equal((await next.updater.check({manual:true})).status,'available');
+  assert.equal(fetchCount(next.calls),1);
+  assert.equal(await next.updater.installOnQuitIfReady(),false);
+  assert.equal((await next.updater.download('0.5.1')).status,'ready');
+  assert.equal(fetchCount(next.calls),1);
 });

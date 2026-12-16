@@ -11,9 +11,13 @@ flowchart LR
   G --> W[官网验签并生成链接]
   G --> C[客户端验签、比较版本]
   C -->|离线| R[保持原版，稍后重试]
-  C -->|新版| D[后台下载、断点续传]
+  C -->|Windows 新版| Q{用户确认更新并重启}
+  Q -->|稍后或关闭| R
+  Q -->|确认| X[下载、校验、解压]
+  X --> F[复核 Latest、安装包与任务状态]
+  C -->|Mac 新版| D[按设置下载，支持断点续传]
   D --> I[正常退出或确认重启]
-  I --> F[复核摘要、版本、应用签名]
+  I --> F
   F -->|通过| M[备份与替换]
   F -->|失败| R
   M -->|失败或回滚| R
@@ -33,6 +37,18 @@ git push origin refs/tags/zmzai-code-v1.1.0
 3. 在 [发布工作流](https://github.com/zmzai-cloud/zmzai-code/actions/workflows/release.yml) 查看测试、构建与安装演练。核对标签、提交与发布说明后，在 Review deployments 中批准 code-release。未批准不会签发或公开版本。正式版 X.Y.Z 必须大于当前 Latest。预发布加后缀，例如 `zmzai-code-v1.1.0-rc.1`，仅供手工安装，客户端不检查正式通道。两种标签都经过审批。
 4. 工作流创建 GitHub Release，上传两个 ZIP、`zmzai-code.json` 和 `SHA256SUMS.txt`。构建与签名任务间使用一天有效的 Actions 临时产物，建议当天审批。过期后重新运行构建。官网使用主分支模板，只从 GitHub Latest 读取已签署版本。无正式版时隐藏安装包入口。首次公开的版本需要手动安装。
 
+## 统一开放和撤回正式版
+
+| 操作 | 入口及效果 |
+| --- | --- |
+| 暂不开放 | 在 [发布工作流](https://github.com/zmzai-cloud/zmzai-code/actions/workflows/release.yml) 保持 `code-release` 待审批，或拒绝本次发布。官网和两端继续使用原 Latest。 |
+| 全量开放 | 在同一处批准正式标签。正式发布成功后，官网和两个客户端读取相同的 Latest 签名清单。预发布不进入该通道。 |
+| 撤回某版 | 将 [Releases](https://github.com/zmzai-cloud/zmzai-code/releases) 中上一个可用正式版设为 Latest，重新运行主分支 [官网工作流](https://github.com/zmzai-cloud/zmzai-code/actions/workflows/website.yml)。原标签和附件仍存在。 |
+
+所有 Windows 用户共用这个版本选择。撤回后，安装前复查会拦截已撤回的版本，已安装客户端不会降级。更旧的客户端仍能看到当前 Latest。Windows 1.1.4 及更早版本需先手动换装一次。
+
+Windows 构建会在便携目录根部写入 `zmzai-portable.json`。更新前检查当前和候选目录、安装包摘要及内置公钥。用户确认后才会下载，解压到同卷临时目录，待客户端退出后切换。原目录保留在 `.zmzai-update-*/previous`，替换或启动命令失败时尝试恢复。若启动后才发现异常，可退出客户端后手工恢复旧目录。
+
 ## 信任与下载
 
 - [正式发布页](https://github.com/zmzai-cloud/zmzai-code/releases/latest) 是唯一正式分发入口。[客户端清单](https://github.com/zmzai-cloud/zmzai-code/releases/latest/download/zmzai-code.json) 在首次正式发布后可用。每个 macOS 版本只分发一个 `ZMZAI-Code-X.Y.Z-macOS-arm64.zip`，全新安装和升级共用。静态官网服务器只提供网页资源。
@@ -46,7 +62,7 @@ git push origin refs/tags/zmzai-code-v1.1.0
 - 发布前校验失败时不公开附件。若同标签已有草稿或发布记录，先诊断并使用新版本标签，不覆盖历史附件。官网失败只需重新运行 [Code website](https://github.com/zmzai-cloud/zmzai-code/actions/workflows/website.yml) 的 main 分支。发布任务使用默认令牌时显式触发官网工作流。
 - 发现正式版异常时，可在 GitHub 将上一个可用正式版设为 Latest，再重跑官网工作流。客户端安装前会重新读取清单并拒绝已撤回的缓存。已安装新版的用户可手动回滚，随后默认关闭自动更新。修复请使用更高版本号。
 - 更新先在同卷临时目录复核 ZIP、签名、应用标识和版本，再备份并替换。落位失败恢复原应用。若新版本已安装但无法启动，用 Finder 打开 `~/Library/Application Support/zmzai-code-desktop/updates/rollback.noindex/`，将 previous.zip 解压到临时目录，检查应用签名，退出应用后备份并手动换回，或通过 GitHub 下载已验证版本。诊断日志在同一用户数据目录的 logs/update-install.log。
-- 新增平台时需同时增加独立构建与实机验收、受信签名与安装策略、清单平台条目和官网入口。Windows x64 便携版未做 Authenticode 签名，校验 SHA-256 后完整解压，在独立目录运行 ZMZAI Code.exe。手动更新，退出后需重新登录。
+- 新增平台时需同时增加独立构建与实机验收、受信签名与安装策略、清单平台条目和官网入口。Windows x64 便携版未做 Authenticode 签名，校验 SHA-256 后完整解压，在独立目录运行 ZMZAI Code.exe。点击确认后才下载并更新，退出后需重新登录。
 
 ## 双平台构建
 

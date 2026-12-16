@@ -89,6 +89,8 @@
       "electron/updater.cjs",
       "electron/github.cjs",
       "electron/mac-install.cjs",
+      "electron/windows-install.cjs",
+      "electron/windows-update.mjs",
       "electron/update-contract.cjs",
       "desktop-lifecycle.mjs",
       "workspace-bootstrap.mjs"
