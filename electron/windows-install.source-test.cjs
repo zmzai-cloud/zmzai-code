@@ -1,11 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { once } = require('node:events');
-const { execFileSync } = require('node:child_process');
+const { promisify } = require('node:util');
+const { execFileSync, execFile } = require('node:child_process');
 const { join, relative } = require('node:path');
 const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
-const { stageWindows, launchSwap, marker } = require('./windows-install.cjs');
+const { stageWindows, marker } = require('./windows-install.cjs');
 
 const windows = process.platform === 'win32';
 const shell = windows ? undefined : process.env.TEST_PWSH;
@@ -49,15 +49,29 @@ for (const fail of [false,true]) {
     const options = await fixture(t);
     const staged = await stageWindows(options);
     if (fail) await fs.unlink(join(staged.candidate,exe));
-    const worker = await launchSwap(staged, 2147483647);
-    worker.ref();
-    const [code] = await once(worker,'exit');
-    const log = await fs.readFile(join(options.profile,'logs/update-install.log'),'utf8');
+    // Simulate the real quit path. The worker must outlive Node and wait for
+    // its parent to release the original executable before renaming the folder.
+    const launch = `
+      const options = JSON.parse(process.env.TEST_INSTALL);
+      require('./windows-install.cjs').launchSwap(options).then(() => {
+        const info = require('node:path').join(options.root, 'zmzai-portable.json');
+        require('node:assert/strict').equal(require(info).version, '1.0.0');
+      });
+    `;
+    await promisify(execFile)(process.execPath, ['-e', launch], {cwd: __dirname, timeout: 30000,
+      env:{...process.env, TEST_INSTALL:JSON.stringify(staged)}});
+    const resultFile = join(options.profile,'updates/last-install.txt');
+    const target = fail ? 'fail 1.0.1 1' : 'ok 1.0.1';
+    let result;
+    for (let i=0; i<200; i++) {
+      result = await fs.readFile(resultFile,'utf8').catch(()=>'');
+      if (result === target) break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    const log = await fs.readFile(join(options.profile,'logs/update-install.log'),'utf8').catch(()=>'');
+    assert.equal(result,target,log);
     const version = async path => JSON.parse(await fs.readFile(join(path,marker))).version;
     assert.equal(await version(staged.root),fail?'1.0.0':'1.0.1',log);
-    assert.equal(code,fail?1:0,log);
-    const result=await fs.readFile(join(options.profile,'updates/last-install.txt'),'utf8');
-    assert.equal(result,fail?'fail 1.0.1 1':'ok 1.0.1');
     if (!fail) assert.equal(await version(join(staged.stage,'previous')),'1.0.0');
     await fs.access(options.executable);
   });

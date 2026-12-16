@@ -1,10 +1,11 @@
 // Windows portable builds have no installer. Stage a verified, complete folder
 // beside the current build. Only the final rename needs to run after exit.
+const { once } = require('node:events');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
-const { access, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm } = require('node:fs/promises');
+const { access, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rm } = require('node:fs/promises');
 const { dirname, join, basename, relative, isAbsolute, sep } = require('node:path');
-const { constants, openSync, closeSync } = require('node:fs');
+const { constants } = require('node:fs');
 
 const exe = 'ZMZAI Code.exe';
 const marker = 'zmzai-portable.json';
@@ -83,6 +84,9 @@ function Open-App {
   $start.FileName = [IO.Path]::Combine($root, 'ZMZAI Code.exe');
   $start.WorkingDirectory = $root;
   $start.UseShellExecute = $false;
+  foreach ($name in @($start.EnvironmentVariables.Keys)) {
+    if ($name -like 'ZMZAI_SWAP_*') { $start.EnvironmentVariables.Remove($name) };
+  };
   $proc = [Diagnostics.Process]::Start($start);
   if (!$proc) { throw 'Application did not start' };
 };
@@ -90,6 +94,7 @@ $displaced = $false;
 $placed = $false;
 try {
   $parent = Get-Process -Id ([int]$env:ZMZAI_SWAP_PID) -ErrorAction SilentlyContinue;
+  [IO.File]::WriteAllText([IO.Path]::Combine($stage, 'ready'), 'ready');
   if ($parent -and !$parent.WaitForExit(30000)) { throw 'Application still running' };
   Move-Folder $root $old;
   $displaced = $true;
@@ -102,26 +107,50 @@ try {
   if ($placed) { Move-Folder $root $next };
   if ($displaced) { Move-Folder $old $root };
   [IO.File]::WriteAllText($result, ('fail ' + $version + ' 1'));
-  [Console]::Error.WriteLine($message + ' (' + $stage + ')');
+  [IO.File]::AppendAllText($env:ZMZAI_SWAP_LOG, $message + ' (' + $stage + ')' + [Environment]::NewLine);
   if ($displaced) { Open-App };
   exit 1
 };
 `.trim().replace(/\s*\r?\n\s*/g, ' ');
 
-function launchSwap({root, stage, profile, version, shell}, pid = process.pid) {
+// Detached PowerShell can exit without running its command on Windows
+// (nodejs/node#51018). Start normally, then let .NET launch the independent
+// worker. It must acknowledge the hand-off before Electron can exit.
+const handoff = `
+$ErrorActionPreference = 'Stop';
+$start = New-Object System.Diagnostics.ProcessStartInfo;
+$start.FileName = $env:ZMZAI_SWAP_SHELL;
+$start.Arguments = '-NoLogo -NoProfile -NonInteractive -Command ' + [char]34 + $env:ZMZAI_SWAP_COMMAND + [char]34;
+$start.UseShellExecute = $false;
+$start.CreateNoWindow = $true;
+$start.WorkingDirectory = $env:ZMZAI_SWAP_STAGE;
+$worker = [Diagnostics.Process]::Start($start);
+$ready = [IO.Path]::Combine($env:ZMZAI_SWAP_STAGE, 'ready');
+for ($i=0; $i -lt 200; $i++) {
+  if ([IO.File]::Exists($ready)) { exit 0 };
+  if ($worker.HasExited) { throw 'Update worker exited before hand-off' };
+  Start-Sleep -Milliseconds 50;
+};
+$worker.Kill();
+throw 'Update worker timed out';
+`.trim().replace(/\s*\r?\n\s*/g, ' ');
+
+async function launchSwap({root, stage, profile, version, shell}) {
   const log = join(profile, 'logs', 'update-install.log');
-  const fd = openSync(log, 'a');
-  let worker;
+  const handle = await open(log, 'a');
   try {
-    worker = spawn(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', swap], {
-      cwd: dirname(root), detached: true, windowsHide: true, stdio: ['ignore', fd, fd],
-      env: { ...process.env, ZMZAI_SWAP_ROOT: root, ZMZAI_SWAP_STAGE: stage, ZMZAI_SWAP_PID: String(pid),
-        ZMZAI_SWAP_VERSION: version, ZMZAI_SWAP_RESULT: join(profile, 'updates', 'last-install.txt') },
+    const launcher = spawn(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', handoff], {
+      cwd: dirname(root), windowsHide: true, timeout: 20000, stdio: ['ignore',handle.fd,handle.fd],
+      env: { ...process.env, ZMZAI_SWAP_ROOT: root, ZMZAI_SWAP_STAGE: stage, ZMZAI_SWAP_PID: String(process.pid),
+        ZMZAI_SWAP_VERSION: version, ZMZAI_SWAP_RESULT: join(profile, 'updates', 'last-install.txt'),
+        ZMZAI_SWAP_LOG: log, ZMZAI_SWAP_SHELL: shell, ZMZAI_SWAP_COMMAND: swap },
     });
-  } finally { closeSync(fd); }
-  return new Promise((resolve, reject) => {
-    worker.once('error', reject);
-    worker.once('spawn', () => { worker.unref(); resolve(worker); });
-  });
+    const [code] = await once(launcher, 'exit');
+    if (code !== 0) throw Error('PowerShell exit ' + code);
+    await access(join(stage, 'ready'));
+  } catch (error) {
+    await handle.appendFile('Update hand-off failed: ' + error.message + '\n');
+    throw Error('更新程序未就绪，已保留原版。');
+  } finally { await handle.close(); }
 }
 module.exports = { stageWindows, discardStage, launchSwap, marker };
