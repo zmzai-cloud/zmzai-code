@@ -46,7 +46,7 @@ async function stageWindows({ executable, profile, archive, current, version, ke
     await copyFile(archive, zip, constants.COPYFILE_EXCL);
     await verify(zip);
     await mkdir(candidate);
-    await promisify(execFile)(tar, ['-xf', zip, '-C', candidate], { windowsHide: true, timeout: 300000 })
+    await promisify(execFile)(tar, ['-xf', 'update.zip', '-C', 'next'], { cwd: stage, windowsHide: true, timeout: 300000 })
       .catch(() => { throw Error('更新包解压失败，请检查磁盘空间和安装路径。'); });
     await validateFolder(candidate, version, key);
     await rm(zip);
@@ -94,14 +94,14 @@ try {
   $displaced = $true
   Move-Folder $next $root
   $placed = $true
-  [IO.File]::WriteAllText($result, "ok $version")
+  [IO.File]::WriteAllText($result, ('ok ' + $version))
   Open-App
 } catch {
   $message = $_.Exception.Message
   if ($placed) { Move-Folder $root $next }
   if ($displaced) { Move-Folder $old $root }
-  [IO.File]::WriteAllText($result, "fail $version 1")
-  [IO.File]::AppendAllText($env:ZMZAI_SWAP_LOG, "$message ($stage)" + [Environment]::NewLine)
+  [IO.File]::WriteAllText($result, ('fail ' + $version + ' 1'))
+  [IO.File]::AppendAllText($env:ZMZAI_SWAP_LOG, $message + ' (' + $stage + ')' + [Environment]::NewLine)
   if ($displaced) { Open-App }
   exit 1
 }

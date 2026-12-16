@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { execFileSync } = require('node:child_process');
-const { join } = require('node:path');
+const { join, relative } = require('node:path');
 const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { stageWindows, launchSwap, marker } = require('./windows-install.cjs');
@@ -23,7 +23,8 @@ async function fixture(t) {
     await fs.writeFile(join(dir, marker),JSON.stringify({version, arch:'x64', files:[exe,'resources']}));
     await fs.copyFile(windows ? join(process.env.SystemRoot,'System32','whoami.exe') : '/usr/bin/true',join(dir,exe));
   }
-  if (windows) execFileSync('tar.exe',['-a','-cf',archive,exe,'resources',marker],{cwd:source});
+  if (windows) execFileSync(join(process.env.SystemRoot,'System32','tar.exe'),
+    ['-a','-cf',relative(source,archive),exe,'resources',marker],{cwd:source});
   else execFileSync('zip',['-qr',archive,exe,'resources',marker],{cwd:source});
   const expected = await fs.readFile(archive);
   return { executable:join(root,exe), profile, archive, version:'1.0.1', current:'1.0.0', key:'key',
