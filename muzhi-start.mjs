@@ -50,9 +50,10 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   if (!models.some(m => m.id === model)) throw new Error('指定模型不可用');
   const effort = defaultEffort(models.find(m => m.id === model), reasoningEffort);
   await mkdir(homeDir, { recursive: true, mode: 0o700 });
+  // Relay 首包和流空闲超时均为 120 秒，留出释放预留及返回错误的时间。
   const patch = [
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
-    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 75000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models } } } },
+    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 150_000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models } } } },
     ...(relayTools(catalog).length ? [{ insert: [{
       id: 'zmzai-relay-mcp', inject: ['credentials'], name: '@deepseek-ai/dsh-mcp-client',
       config: { serverName: 'relay', transport: 'streamable-http', url: gateway.url+'/relay/mcp',

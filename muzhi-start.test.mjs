@@ -22,6 +22,7 @@ test('DSH 启动配置映射模型并只传入临时令牌', async t => {
     assert.equal(config.find(entry => entry.id === id)?.disabled, true, id);
   }
   assert.equal(config[0].config.model, 'demo');
+  assert.ok(config[1].config.providers['zmzai-relay'].streamIdleTimeoutMs > 120_000, '等待 Relay 的首包超时处理完再重试');
   assert.equal(config[1].config.providers['zmzai-relay'].models[0].contextWindow, 1000);
   // 文本模型不声明模态；目录标记多模态的模型透传 input，read_image 才可用
   assert.equal(config[1].config.providers['zmzai-relay'].models[0].input, undefined);
