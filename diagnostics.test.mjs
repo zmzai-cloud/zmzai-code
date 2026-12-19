@@ -139,7 +139,7 @@ test('流中断记录 streaming 错误而非客户端取消', async t => {
   assert.ok(Number.isInteger(gateway.diagnostics().firstEventMs));
 });
 
-test('仅统计最终模型实际负载，辅助识图独立编号，压缩优先复用既有识图记录', async t => {
+test('仅统计最终模型实际负载，辅助识图独立编号，历史图片保持完整', async t => {
   const history = [];
   const { gateway, calls, send } = await setup(t, res => res.end(JSON.stringify({ choices: [{ message: { content: '私人识图结果' } }] })),
     { onImageHistory: value => history.push(value) });
@@ -150,12 +150,12 @@ test('仅统计最终模型实际负载，辅助识图独立编号，压缩优�
   assert.equal(gateway.diagnostics().imageCount, 0);
   const messages = [0, 1, 2, 3, 4].flatMap(n => [message([image(n)]), { role: 'assistant', content: 'OK' }]);
   await (await send([...messages, message('继续')])).text();
-  assert.equal(gateway.diagnostics().imageCount, 2);
-  assert.equal(history.at(-1).compacted.length, 3);
-  assert.match(calls.at(-1).payload.messages[0].content[0].text, /私人识图结果/);
+  assert.equal(gateway.diagnostics().imageCount, 5);
+  assert.deepEqual(history.at(-1).compacted, []);
+  assert.deepEqual(calls.at(-1).payload.messages, [...messages, message('继续')]);
   const ref = imageRef(image(0).image_url.url);
   await (await send([...messages, message(`恢复图片 ${ref}`)])).text();
-  assert.equal(gateway.diagnostics().imageCount, 3);
+  assert.equal(gateway.diagnostics().imageCount, 5);
   assert.deepEqual(history.at(-1).restored, [ref]);
   assert.doesNotMatch(JSON.stringify(gateway.diagnostics()), /私人|img-/);
   const missing = await send([message(`恢复图片 ${ref}`)]);
@@ -179,5 +179,5 @@ test('最终消息超过 8 MiB 在本地拒绝，诊断与提示不包含正文'
   assert.equal(record.status, 413);
   assert.equal(record.errorPhase, 'preparing');
   assert.equal(record.headersMs, null);
-  assert.deepEqual(warnings, [{ bodyBytes: record.bodyBytes, imageCount: 0, imageBytes: 0 }]);
+  assert.deepEqual(warnings, []);
 });
