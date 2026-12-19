@@ -206,3 +206,50 @@ test('ZMZAI_CUSTOM_PROVIDERS 配置校验', async () => {
     finally { delete process.env.ZMZAI_CUSTOM_PROVIDERS; }
   }
 });
+
+test('自定义渠道纯文本模型识别 HTTPS 图片时优先用 Relay MCP analyze_image 兜底', async t => {
+  const seen = [];
+  let mcpCalls = 0;
+  const upstream = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.url === '/api/v1/models') return res.end(JSON.stringify({
+      models: [{ model: 'glm-5.3', inputModalities: ['text'] }, { model: 'glm-5.3-flash', inputModalities: ['text', 'image'] }],
+      mcpTools: [{ name: 'analyze_image', priceMicros: 1250 }],
+    }));
+    if (req.url === '/api/v1/mcp') {
+      mcpCalls++;
+      const data = JSON.parse(body);
+      assert.equal(data.name, 'analyze_image');
+      assert.equal(data.priceMicros, 1250);
+      assert.equal(data.arguments.image_source, 'https://images.example.com/a.png');
+      assert.ok(typeof data.arguments.prompt === 'string' && data.arguments.prompt.length > 0);
+      return res.end(JSON.stringify({ requestId: data.requestId, chargedMicros: 1250, text: 'MCP 识图：条纹图蓝红黄' }));
+    }
+    if (req.url === '/chat/completions') {
+      const data = JSON.parse(body);
+      seen.push(data);
+      return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }));
+    }
+    res.writeHead(404).end();
+  });
+  const origin = await listen(upstream);
+  process.env.ZMZAI_CUSTOM_PROVIDERS = JSON.stringify([
+    { name: 'yingdao', baseURL: origin, apiKey: 'custom-key', textOnlyModels: ['glm-5.3'] },
+  ]);
+  t.after(() => { delete process.env.ZMZAI_CUSTOM_PROVIDERS; });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: origin + '/api/v1', allowLoopbackHttp: true,
+    sessionStore: { get: async () => 'muzhi_session=mcp-session', delete: async () => {} } });
+  t.after(async () => { await gateway.close(); await close(upstream); });
+  await gateway.restore();
+  const image = { type: 'image_url', image_url: { url: 'https://images.example.com/a.png' } };
+  const response = await fetch(gateway.url + '/custom/yingdao/chat/completions', { method: 'POST',
+    headers: { authorization: 'Bearer ' + gateway.capability, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'glm-5.3', messages: [{ role: 'user', content: [image, { type: 'text', text: '分析' }] }] }) });
+  assert.equal(response.status, 200);
+  assert.equal(mcpCalls, 1);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].model, 'glm-5.3');
+  assert.match(seen[0].messages[0].content[0].text, /MCP 识图：条纹图蓝红黄/);
+  assert.doesNotMatch(JSON.stringify(seen[0]), /image_url/);
+});

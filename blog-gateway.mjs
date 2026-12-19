@@ -1,7 +1,7 @@
 import { relayTools, serveMcp } from './relay-mcp.mjs';
 import { assistedCatalog, assistedModelNames, VisionError, withImageDescriptions } from './vision.mjs';
 import { createServer } from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 function endpoint(value, allowLoopbackHttp) {
@@ -138,6 +138,28 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     finally { await clear(); }
     return { ok };
   }
+  // 自定义渠道的辅助识图优先走 Relay 的付费 MCP analyze_image（按次扣用户钱包，
+  // 需要已登录且该工具在目录里开放）；仅支持公开 HTTPS 图片链接。不可用或失败
+  // 时由调用方回退该渠道自己的多模态 reader 模型。
+  async function relayAnalyzeImage(imageSource, prompt, active, signal) {
+    const tool = tools.find(t => t.name === 'analyze_image');
+    if (!tool || !/^https:\/\//i.test(imageSource) || !active) return null;
+    try {
+      const response = await fetch(`${relay}/mcp`, {
+        method: 'POST', headers: { cookie: active, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'analyze_image', requestId: randomUUID(), priceMicros: tool.priceMicros,
+          arguments: { image_source: imageSource, prompt },
+        }),
+        redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(55000)]),
+      });
+      if (response.status === 401) await expired(active);
+      if (!response.ok || active !== cookie) return null;
+      mcpCalls++; mcpMicros += tool.priceMicros;
+      const data = await response.json().catch(() => null);
+      return typeof data?.text === 'string' && data.text.trim() ? data.text.trim() : null;
+    } catch { return null; }
+  }
   const server = createServer(async (req, res) => {
     try {
       if (req.url === '/relay/mcp') {
@@ -194,7 +216,17 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
             const payload = JSON.parse(raw.toString());
             if (needsVision(payload?.model)) {
               body = await withImageDescriptions(raw.toString(), new Set([payload.model]), customVisionCache, async visionPayload => {
-                // 识图调用也走该 provider 上游（同渠道的 reader 模型，能力已验证）
+                const content = visionPayload?.messages?.[0]?.content;
+                const part = Array.isArray(content) ? content.find(b => b?.type === 'image_url') : undefined;
+                const prompt = Array.isArray(content) ? (content.find(b => b?.type === 'text')?.text ?? '') : '';
+                const imageUrl = part?.image_url?.url;
+                if (typeof imageUrl === 'string') {
+                  const described = await relayAnalyzeImage(imageUrl, prompt, cookie, controller.signal);
+                  if (described) return new Response(JSON.stringify({
+                    choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: described } }],
+                  }), { status: 200, headers: { 'content-type': 'application/json' } });
+                }
+                // MCP 不可用（未登录、非 HTTPS 链接或调用失败）：回退该 provider 的 reader 模型
                 return forward(JSON.stringify(visionPayload), AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]));
               });
             } else body = raw;

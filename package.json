@@ -1,6 +1,6 @@
 {
   "name": "zmzai-code",
-  "version": "1.0.1",
+  "version": "1.1.6",
   "private": true,
   "type": "module",
   "engines": {
@@ -117,5 +117,6 @@
     "publish": null,
     "artifactName": "ZMZAI-Code-${version}-macOS-${arch}.${ext}",
     "afterPack": "scripts/debug-sign.cjs"
-  }
+  },
+  "updatePublicKey": "MCowBQYDK2VwAyEAMamJVp6a6B3ZfBCUoIt7CFG/RaNnc8u1IjtVkaCgZb0="
 }

@@ -50,10 +50,35 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   if (!models.some(m => m.id === model)) throw new Error('指定模型不可用');
   const effort = defaultEffort(models.find(m => m.id === model), reasoningEffort);
   await mkdir(homeDir, { recursive: true, mode: 0o700 });
+  // 自定义渠道 provider：由 custom-providers.json 注册（账号设置迁移时传入）。
+  // baseURL 指向本地网关代理 /custom/<name>，由网关完成纯文本模型的辅助识图
+  // （MCP analyze_image → 该渠道 reader 模型）；鉴权用本地网关能力令牌。
+  const customProviders = {};
+  try {
+    const configured = JSON.parse(custom?.providers ?? '[]');
+    for (const provider of Array.isArray(configured) ? configured : []) {
+      if (typeof provider?.name !== 'string' || provider.name === 'zmzai-relay' || !Array.isArray(provider.models) || !provider.models.length) continue;
+      const textOnly = new Set(Array.isArray(provider.textOnlyModels) ? provider.textOnlyModels : []);
+      customProviders[provider.name] = {
+        displayName: provider.displayName || provider.name,
+        apiKeyEnv: 'ZMZAI_RELAY_API_KEY',
+        api: 'openai-completions',
+        baseURL: `${gateway.url}/custom/${provider.name}`,
+        models: provider.models.map(m => ({
+          id: m.id,
+          ...(m.name ? { name: m.name } : {}),
+          ...(m.contextWindow > 0 ? { contextWindow: m.contextWindow } : {}),
+          ...(m.maxTokens > 0 ? { maxTokens: m.maxTokens } : {}),
+          ...(Array.isArray(m.input) || textOnly.has(m.id) ? { input: ['text', 'image'] } : {}),
+          ...(m.reasoningEfforts ? { reasoningEfforts: m.reasoningEfforts } : {}),
+        })),
+      };
+    }
+  } catch { /* 配置损坏时不注入，Relay 仍可用 */ }
   // Relay 首包和流空闲超时均为 120 秒，留出释放预留及返回错误的时间。
   const patch = [
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
-    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 150_000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models } } } },
+    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 300_000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models }, ...customProviders } } },
     ...(relayTools(catalog).length ? [{ insert: [{
       id: 'zmzai-relay-mcp', inject: ['credentials'], name: '@deepseek-ai/dsh-mcp-client',
       config: { serverName: 'relay', transport: 'streamable-http', url: gateway.url+'/relay/mcp',

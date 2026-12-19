@@ -71,8 +71,10 @@ export async function withImageDescriptions(body, assisted, cache, complete) {
   if (!images.length) return body;
   for (const part of images) {
     const url = part.image_url?.url;
-    if (typeof url !== 'string' || !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(url))
-      throw new VisionError(400, '辅助识图仅支持直接上传的 PNG、JPEG、GIF 和 WebP 图片');
+    const dataImage = typeof url === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,/i.test(url);
+    const publicImage = typeof url === 'string' && /^https:\/\/[^\s]+$/i.test(url);
+    if (!dataImage && !publicImage)
+      throw new VisionError(400, '辅助识图仅支持直接上传的 PNG、JPEG、GIF、WebP 图片或公开 HTTPS 图片链接');
     const key = createHash('sha256').update(url).digest('hex');
     let description = cache.get(key);
     if (!description) {

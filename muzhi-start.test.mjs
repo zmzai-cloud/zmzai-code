@@ -115,3 +115,28 @@ test('自定义渠道配置文件：有效注入环境变量，缺失或损坏�
   assert.equal(await loadCustomProviderConfig(dir), null);
 });
 function t_cfg(dir) { /* 清理由外层 rm 处理 */ }
+
+test('自定义渠道经本地网关代理，纯文本模型声明图片输入与网关能力鉴权', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'blog-start-custom-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const childFile = join(dir, 'fake-dsh.cjs');
+  await writeFile(childFile, `console.log('dsh web: http://127.0.0.1:'+process.argv[process.argv.indexOf('--port')+1]+'/?token=fake'); setInterval(()=>{},1000);`);
+  const custom = { providers: JSON.stringify([{
+    name: 'yingdao', baseURL: 'https://newapi.example/v1', apiKey: 'sk-secret', textOnlyModels: ['glm-5.3'],
+    models: [
+      { id: 'glm-5.3', name: 'glm-5.3', input: ['text', 'image'], reasoningEfforts: { low: 'low', high: 'high' } },
+      { id: 'glm-5.3-flash', name: 'glm-5.3-flash', input: ['text', 'image'] },
+    ],
+  }]) };
+  const result = await startDsh({ models: [{ model: 'demo' }] }, { url: 'http://127.0.0.1:4321', capability: 'cap-token' }, { homeDir: join(dir, 'home'), dshPath: childFile, custom });
+  t.after(() => result.child.kill('SIGTERM'));
+  const patch = await readFile(join(dir, 'home/cordis.patch.yml'), 'utf8');
+  const providers = JSON.parse(patch).find(entry => entry.id === 'llm-pi-ai').config.providers;
+  assert.equal(providers.yingdao.baseURL, 'http://127.0.0.1:4321/custom/yingdao');
+  assert.equal(providers.yingdao.apiKeyEnv, 'ZMZAI_RELAY_API_KEY');
+  assert.equal(providers.yingdao.api, 'openai-completions');
+  assert.deepEqual(providers.yingdao.models.map(m => m.id), ['glm-5.3', 'glm-5.3-flash']);
+  assert.deepEqual(providers.yingdao.models[0].input, ['text', 'image']);
+  assert.deepEqual(providers.yingdao.models[0].reasoningEfforts, { low: 'low', high: 'high' });
+  assert.equal(patch.includes('sk-secret'), false);
+});
