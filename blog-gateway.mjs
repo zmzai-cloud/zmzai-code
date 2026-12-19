@@ -1,4 +1,6 @@
 import { relayTools, serveMcp } from './relay-mcp.mjs';
+import { bodyStats, createDiagnostics } from './diagnostics.mjs';
+import { compactImageHistory, imageRef } from './image-history.mjs';
 import { assistedCatalog, assistedModelNames, VisionError, withImageDescriptions } from './vision.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -41,7 +43,15 @@ function parseCustomProviders(raw, allowLoopbackHttp) {
   return registry;
 }
 
-export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {} } = {}) {
+function notify(callback, value) {
+  try { Promise.resolve(callback?.(value)).catch(() => {}); } catch { /* UI failures must not interrupt chat */ }
+}
+
+function parseBody(body) {
+  try { return JSON.parse(body); } catch { return null; } // Relay validates malformed requests.
+}
+
+export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {}, onLargeRequest, onImageHistory } = {}) {
   const blog = endpoint(blogUrl, allowLoopbackHttp);
   const relay = endpoint(relayUrl, allowLoopbackHttp);
   const capability = randomBytes(32).toString('hex');
@@ -55,6 +65,14 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   let cookie = null, visionCache = null;
   let tools = [], mcpCalls = 0, mcpMicros = 0;
   let address, requests = 0, activeStreams = 0, assistedNames = new Set();
+  let latest = null, sessionGeneration = 0, knownModels = new Set();
+  const diagnostics = () => latest?.snapshot() ?? null;
+  function resetSession() {
+    sessionGeneration++;
+    latest = null; knownModels.clear(); assistedNames.clear(); customVisionCache.clear();
+    cookie = null; visionCache = null; tools = []; mcpCalls = mcpMicros = 0;
+    notify(onImageHistory, { compacted: [], restored: [], missing: [] });
+  }
   // A delayed 401 belongs to its originating session, never to a subsequent login.
   async function expired(active) {
     if (!active || active !== cookie) return;
@@ -86,7 +104,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   const login = (email,password) => authenticate('/api/login',{email,password});
   const exchange = (code,verifier) => authenticate('/api/desktop',{action:'exchange',code,verifier});
   async function authenticate(path, input) {
-    cookie = null; visionCache = null; tools = []; mcpCalls = mcpMicros = 0;
+    resetSession();
     const response = await fetch(`${blog}${path}`, {
       method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(blog).origin },
       body: JSON.stringify(input), redirect: 'manual', signal: AbortSignal.timeout(15000),
@@ -102,7 +120,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     try { await sessionStore?.set(session); } catch (error) { cookie = null; throw error; }
     return { ok: true };
   }
-  async function clear() { cookie = null; visionCache = null; tools = []; mcpCalls = mcpMicros = 0; await sessionStore?.delete(); }
+  async function clear() { resetSession(); await sessionStore?.delete(); }
   async function models() {
     if (!cookie) throw new Error('未登录');
     const active = cookie;
@@ -113,6 +131,8 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     if (active !== cookie) throw Error('登录状态已变更');
     tools = relayTools(catalog);
     const local = assistedCatalog(catalog);
+    knownModels = new Set(Array.isArray(local?.models) ? local.models.map(m => m?.model)
+      .filter(id => typeof id === 'string' && /^[a-z][a-z0-9._-]{0,95}$/i.test(id)) : []);
     assistedNames = assistedModelNames(local);
     visionCache = local === catalog ? null : (visionCache ?? new Map());
     return local;
@@ -121,10 +141,10 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     const saved = await sessionStore?.get();
     if (!saved) return { ok: false };
     if (typeof saved !== 'string' || !/^muzhi_session=[A-Za-z0-9._~-]+$/.test(saved)) { await clear(); return { ok: false }; }
-    if (cookie !== saved) visionCache = null;
+    if (cookie !== saved) resetSession();
     cookie = saved;
     try { return { ok: true, catalog: await models() }; }
-    catch (error) { cookie = null; if (/HTTP 401$/.test(error.message)) return { ok: false }; throw error; }
+    catch (error) { if (cookie === saved) resetSession(); if (/HTTP 401$/.test(error.message)) return { ok: false }; throw error; }
   }
   async function logout() {
     const active = cookie || await sessionStore?.get();
@@ -161,6 +181,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     } catch { return null; }
   }
   const server = createServer(async (req, res) => {
+    let trace;
     try {
       if (req.url === '/relay/mcp') {
         if (!cookie || !sameToken(req.headers.authorization, 'Bearer '+capability)) return res.writeHead(401).end();
@@ -250,36 +271,80 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       }
       if (!cookie || (headerChat && !sameToken(req.headers.authorization, `Bearer ${capability}`))) { res.writeHead(401).end(); return; }
       const active = cookie;
+      const generation = sessionGeneration;
+      const current = () => active === cookie && generation === sessionGeneration;
+      // Pin the latest by arrival, not completion. Late responses only mutate their own trace.
+      latest = trace = createDiagnostics();
       onActivity(++activeStreams);
       res.once('close', () => onActivity(--activeStreams));
       const controller = new AbortController();
-      res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+      res.once('close', () => {
+        if (!res.writableFinished) { trace.finish('cancelled'); controller.abort(); }
+      });
       const headers = { 'content-type': req.headers['content-type'] || 'application/json', cookie };
-      const send = (body, signal) => {
-        if (active !== cookie) throw new VisionError(401, '请重新登录');
-        return fetch(`${relay}/chat/completions`, { method: 'POST', headers, body, duplex: 'half', redirect: 'manual', signal });
+      const send = async (body, payload, signal) => {
+        if (!current()) throw new VisionError(401, '请重新登录');
+        signal.throwIfAborted();
+        const stats = bodyStats(body, payload);
+        trace.prepare(knownModels.has(payload?.model) ? payload.model : null, stats);
+        if (stats.bodyBytes >= 4 * 1024 * 1024 || stats.imageCount >= 4) notify(onLargeRequest, { ...stats });
+        if (stats.bodyBytes > 8 * 1024 * 1024 && Array.isArray(payload?.messages)
+          && Buffer.byteLength(JSON.stringify(payload.messages)) > 8 * 1024 * 1024) {
+          throw new VisionError(413, '消息超过 8 MiB，请使用轻量续接，或减少附件、压缩图片后重试');
+        }
+        const id = trace.send();
+        const response = await fetch(`${relay}/chat/completions`, { method: 'POST',
+          headers: { ...headers, 'x-request-id': id }, body, redirect: 'manual', signal });
+        if (res.destroyed) { await response.body?.cancel(); throw new Error('请求已取消'); }
+        res.setHeader('x-request-id', trace.headers(response));
+        if (response.status === 401 && current()) await expired(active);
+        if (response.ok && current()) requests++;
+        return response;
       };
-      let body = req;
-      if (visionCache) {
-        const chunks = []; let size = 0;
-        for await (const chunk of req) { size += chunk.length; if (size > 64 * 1024 * 1024) throw new VisionError(413, '请求过大，请减少图片数量或压缩图片'); chunks.push(chunk); }
-        body = await withImageDescriptions(Buffer.concat(chunks).toString(), assistedNames, visionCache, async payload => {
-          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
-          const result = await send(JSON.stringify(payload), signal);
-          if (result.status === 401) await expired(active);
-          if (result.ok && active === cookie) requests++;
-          return result;
-        });
+      const chunks = []; let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 64 * 1024 * 1024) throw new VisionError(413, '请求过大，请使用轻量续接，或减少附件、压缩图片后重试');
+        chunks.push(chunk);
       }
-      const response = await send(body, controller.signal);
-      if (response.status === 401) await expired(active);
-      if (response.ok && active === cookie) requests++;
+      if (!current()) throw new VisionError(401, '请重新登录');
+      let body = Buffer.concat(chunks).toString();
+      chunks.length = 0;
+      let payload = parseBody(body);
+      const { messages, compacted, restored, missing } = compactImageHistory(payload?.messages ?? [], { descriptions: visionCache });
+      if (latest === trace) notify(onImageHistory, { compacted: [...compacted], restored: [...restored], missing: [...missing] });
+      if (missing.length) throw new VisionError(400, '未找到要恢复的历史图片，请重新上传原图');
+      if (compacted.length) {
+        payload.messages = messages;
+        body = JSON.stringify(payload);
+      }
+      if (visionCache && assistedNames.has(payload?.model)) {
+        const rewritten = await withImageDescriptions(body, assistedNames, visionCache, async reader => {
+          const url = reader.messages[0].content.find(part => part.type === 'image_url')?.image_url?.url;
+          if (restored.length && url && restored.includes(imageRef(url))) {
+            throw new VisionError(400, '历史图片的识图缓存已失效，请重新上传原图');
+          }
+          return send(JSON.stringify(reader), reader, AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]));
+        });
+        if (rewritten !== body) { body = rewritten; payload = parseBody(body); }
+      }
+      const response = await send(body, payload, controller.signal);
       if (res.destroyed) { await response.body?.cancel(); return; }
       const out = { 'cache-control': 'no-store' };
-      for (const name of ['content-type', 'retry-after', 'x-request-id']) { const value = response.headers.get(name); if (value) out[name] = value; }
+      for (const name of ['content-type', 'retry-after']) { const value = response.headers.get(name); if (value) out[name] = value; }
       res.writeHead(response.status, out);
-      if (response.body) Readable.fromWeb(response.body).on('error', () => res.destroy()).pipe(res); else res.end();
+      res.once('finish', () => trace.finish(response.ok ? 'done' : 'error'));
+      if (response.body) Readable.fromWeb(response.body)
+        .on('data', chunk => trace.chunk(chunk))
+        .on('error', () => { trace.finish('error'); res.destroy(); }).pipe(res);
+      else res.end();
     } catch (error) {
+      if (trace) {
+        const status = error instanceof VisionError ? error.status : 502;
+        if (res.destroyed) trace.finish('cancelled');
+        else trace.finish(status === 413 && trace.snapshot().phase === 'preparing' ? 'rejected' : 'error', status);
+        if (!res.headersSent && !res.destroyed) res.setHeader('x-request-id', trace.snapshot().requestId);
+      }
       if (res.destroyed) return;
       if (res.headersSent) { res.destroy(); return; }
       if (error instanceof VisionError) {
@@ -302,5 +367,5 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   }
   address = `http://127.0.0.1:${server.address().port}`;
-  return { url: address, capability, pathCapability, login, models, account, profile, configureCustomProviders, restore, logout, clear, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
+  return { url: address, capability, pathCapability, login, models, account, profile, diagnostics, configureCustomProviders, restore, logout, clear, close: () => new Promise(resolve => { resetSession(); server.closeAllConnections(); server.close(resolve); }) };
 }

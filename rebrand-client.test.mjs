@@ -45,6 +45,62 @@ test('普通浏览器的打包入口加载共享品牌主题和图标', async t 
 });
 
 const { customizeWorkbench, effortName, commandSummary } = createRequire(import.meta.url)('./scripts/rebrand-client.cjs');
+const { handoffDraft, installLightHandoff } = createRequire(import.meta.url)('./scripts/light-handoff.cjs');
+
+test('轻量续接脱敏标题和历史里的链接、认证信息和常见密钥', () => {
+  const data = {source:{kind:'user'},content:[{type:'text',text:
+    'Bearer hidden1 OPENAI_API_KEY=hidden2 https://example.test/?token=hidden3 sk-hidden4444 "password":"hidden 5"'}]};
+  const draft = handoffDraft('id','key=hidden0',[{event:{type:'user/message',surfaceOp:'append',data}}]);
+  assert.doesNotMatch(draft,/hidden|example.test/);
+});
+
+test('轻量续接合并重复点击；草稿冲突时不覆盖、不跳转，可重试', async () => {
+  const source = value => ({getSnapshot:()=>value});
+  const calls = [];
+  const sessions = {
+    list:source({byId:{old:{blank:false}}}),
+    create: async opts => { calls.push(opts); return 'new'; },
+    using: async (id,opts,fn) => fn({binding:{sessionId:id}}),
+  };
+  const services = {
+    sessions, 'remote.session':{events:async () => ({ok:true,value:{records:[]}})},
+    conversation:{input:{requestDraftInitialization(binding,opts){
+      calls.push([binding.sessionId,opts.whenDraftExists]); return 'preserved';
+    }}},
+  };
+  let menu;
+  installLightHandoff({
+    get:key=>services[key],workspaces:{list:source({items:[{workspaceId:'project',sessionIds:['old']}]})},
+    remoteAccess:{source:()=>source(true)},layout:{beginNavigation:()=>new AbortController().signal},
+    locale:{bind:()=>()=> '分叉会话'},effect:fn=>fn(),contextMenus:{register:value=>{menu=value;}},
+  },{openSession:()=>calls.push('open')},notice=>calls.push(notice.kind),handoffDraft);
+  const [{run}] = menu.resolve({sessionId:'old'});
+  await Promise.all([run(),run()]);
+  assert.deepEqual(calls,[{workspaceId:'project'},['new','keep'],'createFailed']);
+  await run();
+  assert.equal(calls.length,6);
+});
+
+test('轻量续接仅提取有限可见文本、文件名和待办，不包含图片、工具输出或推理', () => {
+  const text = text => ({type:'text',text});
+  const entry = (type,data) => ({event:{type,data,surfaceOp:'append'}});
+  const call = (name,args) => entry('tool/call',{name,arguments:JSON.stringify(args)});
+  const records = [
+    entry('user/message',{source:{kind:'context'},content:[text('内部提示')]}),
+    entry('user/message',{source:{kind:'user'},content:[text('修正标题。不要部署'),{type:'image',data:'图片原始数据'}]}),
+    entry('assistant/message',{message:{content:[{type:'reasoning',text:'隐藏推理'},text('已修正。测试通过。')]}}),
+    call('apply_patch',{input:'*** Begin Patch\n*** Update File: src/app.ts\n+文件内容'}),
+    call('edit',{file_path:'src/title.ts',new_string:'文件内容'}),
+    call('todo_write',{todos:[{content:'标题修复',status:'completed'},{content:'回归检查',status:'in_progress'}]}),
+    entry('tool/result',{output:'工具输出'}),
+    entry('user/message',{source:{kind:'user'},content:[text('data:image/png;base64,私有图像\n'+'长'.repeat(100000))]}),
+  ];
+  const draft = handoffDraft('session-01','改标题',records);
+  for (const part of ['原会话：改标题 · session-01','目标：修正标题','约束：不要部署','进展：标题修复','涉及文件：src/app.ts、src/title.ts','验证：测试通过','待办：回归检查']) assert.ok(draft.includes(part),part);
+  assert.doesNotMatch(draft,/内部提示|图片原始数据|隐藏推理|文件内容|工具输出|私有图像|base64/);
+  assert.ok(draft.length < 3200);
+  assert.match(handoffDraft('id','图片会话',[]),/目标：待补充/);
+});
 
 test('推理强度只在中文模式翻译已知等级，自定义等级及模型标识保持不变', () => {
   for (const [key, text] of Object.entries({ minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '极高' })) {
@@ -90,6 +146,11 @@ test('构建时校验真实客户端的集成点，重复执行仍可解析，�
     assert.equal(customizeWorkbench(name, output), output);
     assert.throws(() => customizeWorkbench(name, 'const upstreamChanged=true'), /接口发生变化|版本栏/);
     if (unit === 'settings-general') assert.ok(output.includes('t(`general.currentVersion`,{version:`' + pkg.version + '`})'));
+    if (unit === 'workspace') {
+      assert.equal(output.split('zmzai-code:light-handoff').length,2);
+      assert.ok(output.includes('轻量续接'));
+      assert.ok(output.includes('actions.forkSession(target.sessionId)'));
+    }
     if (unit === 'approval') {
       assert.ok(output.includes('const zhColon=reason.indexOf(`：`)'));
       assert.ok(output.includes('title,description,'));

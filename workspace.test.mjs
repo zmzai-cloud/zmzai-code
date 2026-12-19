@@ -6,6 +6,54 @@ import { join } from 'node:path';
 import { startDsh, terminateChild } from './muzhi-start.mjs';
 import { chromium } from 'playwright';
 import pkg from './package.json' with { type: 'json' };
+import branding from './scripts/rebrand-client.cjs';
+
+test('轻量续接只在同一工作区的新会话预填草稿，原会话保留', {skip: !process.env.WEB_SMOKE, timeout: 60000}, async t => {
+  const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-handoff-')));
+  t.after(() => rm(homeDir, {recursive:true, force:true}));
+  const app = await startDsh({models:[{model:'fixture'}]}, {url:'http://127.0.0.1:1',capability:'fixture'},
+    {homeDir, workspace:join(homeDir,'project')});
+  t.after(() => terminateChild(app.child));
+  const browser = await chromium.launch({channel:'chrome'});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  // Test the current build patch without rewriting installed dependencies.
+  await page.route(/\/plugins\/\?/, async route => {
+    const response = await route.fetch();
+    const body = await response.text();
+    if (!body.includes('registerSessionMenus(ctx,actions)')) return route.fulfill({response});
+    return route.fulfill({response, body:branding.customizeWorkbench('dsh-client-ui-workspace',body)});
+  });
+  await page.goto(app.url);
+  await page.getByRole('button',{name:'继续',exact:true}).first().click();
+  await page.getByText('fixture',{exact:true}).first().waitFor();
+  const editor = page.locator('[data-composer-input]').last();
+  const selected = page.locator('[data-row-key^="session:"][aria-selected="true"]');
+  await selected.waitFor();
+  await page.locator('[data-zmzai-starters] button').first().waitFor();
+  await editor.click();
+  await page.keyboard.insertText('检查续接，不要部署');
+  await editor.filter({hasText:'检查续接，不要部署'}).waitFor();
+  await editor.press('Enter');
+  const message = page.locator('[data-chat-flow-kind="user"]').first();
+  await message.waitFor();
+  const source = await selected.getAttribute('data-row-key');
+  await selected.click({button:'right'});
+  await page.getByText('轻量续接',{exact:true}).click();
+  await editor.filter({hasText:'目标：检查续接，不要部署'}).waitFor();
+  assert.ok((await editor.innerText()).includes(source.slice('session:'.length)));
+  assert.equal(await message.count(),0);
+  const destination = await selected.getAttribute('data-row-key');
+  assert.notEqual(destination,source);
+  const state = JSON.parse(await readFile(join(homeDir,'storages','workspace.json'),'utf8'));
+  const workspace = state.tables.workspaces[state.global.defaultWorkspaceId];
+  for (const key of [source,destination]) assert.ok(workspace.sessionIds.includes(key.slice('session:'.length)));
+  await editor.fill('编辑交接草稿');
+  await editor.filter({hasText:'编辑交接草稿'}).waitFor();
+  await page.locator(`[data-row-key="${source}"]`).click();
+  await message.filter({hasText:'检查续接，不要部署'}).waitFor();
+});
 
 test('隔离工作台首次使用新目录，升级保留旧目录和会话，用户指定的目录不变', {skip: !process.env.WEB_SMOKE}, async t => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-default-')));

@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { handoffDraft, installLightHandoff } = require('./light-handoff.cjs');
 const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 
 function brandWebEntry(dist) {
@@ -143,7 +144,6 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     if (required && (!menu.includes('zmzaiAccount.show()') || !menu.includes('id:`exitAccount`'))) throw Error('工作台账号菜单接口已变化');
     return menu;
   }
-  if (source.includes(tag)) return accountMenu(source);
   let output = source;
   function edit(from, to) {
     if (!output.includes(from) || output.indexOf(from) !== output.lastIndexOf(from)) {
@@ -152,6 +152,12 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     }
     output = output.replace(from, () => to);
   }
+  // Also upgrade an already branded workspace from an earlier prepare-web run.
+  if (name === 'dsh-client-ui-workspace' && !output.includes('zmzai-code:light-handoff')) {
+    const anchor = 'const forkInjected=()=>({forkSession:';
+    edit(anchor, `(${installLightHandoff})(ctx,uiWorkspace,notify,${handoffDraft});` + anchor);
+  }
+  if (source.includes(tag)) return accountMenu(output);
   if (name === 'dsh-client-ui-workspace') {
     // Search results originally only exposed an unarchive button. Share the
     // session target and factory so access checks and active-task prompts match.

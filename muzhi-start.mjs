@@ -75,10 +75,18 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
       };
     }
   } catch { /* 配置损坏时不注入，Relay 仍可用 */ }
-  // Relay 首包和流空闲超时均为 120 秒，留出释放预留及返回错误的时间。
+  // The SDK watches parsed events, not SSE comments. Allow the server's 300s
+  // idle window plus one heartbeat tick and transport/settlement overhead.
+  const relayLimits = {
+    streamIdleTimeoutMs: 360_000,
+    // 6 MiB encoded / 9 images × 3/4 = 512 KiB per image before base64.
+    // Keep the DSH count limit unchanged: hard offloading is durable.
+    maxRequestImageBytes: 6 * 1024 * 1024, requestImageBudgetCount: 9,
+    requestImageMaxBytes: 512 * 1024, requestImagePixelBudget: 2048 * 2048,
+  };
   const patch = [
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
-    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', streamIdleTimeoutMs: 300_000, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models }, ...customProviders } } },
+    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', ...relayLimits, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models }, ...customProviders } } },
     ...(relayTools(catalog).length ? [{ insert: [{
       id: 'zmzai-relay-mcp', inject: ['credentials'], name: '@deepseek-ai/dsh-mcp-client',
       config: { serverName: 'relay', transport: 'streamable-http', url: gateway.url+'/relay/mcp',
@@ -174,6 +182,12 @@ export async function main() {
   const token = randomBytes(24).toString('hex');
   let dsh, gateway, runningUrl, reauthUrl;
   const send = message => { if (process.connected && process.send) process.send(message); };
+  let recentImages = null, lastNotice = 0;
+  function notifyLargeRequest() {
+    if (Date.now() - lastNotice < 10 * 60_000) return;
+    lastNotice = Date.now();
+    send({ type: 'large-request' });
+  }
   const blogUrl = resolveBlogUrl();
   const store = process.platform === 'win32' || process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
   let activeSettings;
@@ -233,7 +247,13 @@ export async function main() {
   };
   const legacyCustom = await loadCustomProviderConfig();
   if (legacyCustom?.vision) process.env.ZMZAI_VISION_TARGETS ??= legacyCustom.vision;
-  gateway = await createBlogGateway({ allowLoopbackHttp: process.env.ZMZAI_SESSION_EPHEMERAL === '1' && !!process.env.ZMZAI_DESKTOP_HOME, onExpired, onActivity: count => send({ type: 'activity', count }), blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
+  gateway = await createBlogGateway({
+    onLargeRequest: notifyLargeRequest,
+    onImageHistory(history) {
+      recentImages = history;
+      if (history.compacted.length) notifyLargeRequest();
+    },
+    allowLoopbackHttp: process.env.ZMZAI_SESSION_EPHEMERAL === '1' && !!process.env.ZMZAI_DESKTOP_HOME, onExpired, onActivity: count => send({ type: 'activity', count }), blogUrl, relayUrl: process.env.RELAY_URL || 'https://relay.zmzai.cloud/api/v1', sessionStore: store, onHttp: handler });
   if (process.env.ZMZAI_CUSTOM_PROVIDERS) console.log(`自定义渠道代理已启用（${JSON.parse(process.env.ZMZAI_CUSTOM_PROVIDERS).map(p => p.name).join('、')}），网关 ${gateway.url}/custom/<name>/chat/completions`);
   if (process.argv.includes('--logout')) {
     try {
@@ -256,6 +276,10 @@ export async function main() {
   process.on('message', async message => {
     if (message?.type === 'shutdown') return stop();
     if (message?.type === 'logout') return logoutDesktop(gateway, stop, send);
+    if (message?.type === 'diagnostics') {
+      const data = gateway.diagnostics();
+      return send({ type: 'diagnostics', data, history: data ? recentImages : null });
+    }
     if (message?.type !== 'account') return;
     if (reauthUrl) { send({ type: 'session-expired', url: reauthUrl }); return; }
     try {

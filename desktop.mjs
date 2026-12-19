@@ -1,4 +1,5 @@
-import { app, BrowserWindow, Menu, dialog, shell, Notification, ipcMain } from 'electron';
+import { app, BrowserWindow, Menu, dialog, shell, Notification, ipcMain, clipboard } from 'electron';
+import { requestReport, historyNote } from './request-report.mjs';
 import { spawn } from 'node:child_process';
 import { dirname, join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -162,6 +163,18 @@ async function showAccount(info) {
   if (result.response > 0) await shell.openExternal('https://relay.zmzai.cloud/dashboard/' + (result.response === 1 ? 'activity' : 'billing'));
 }
 
+async function showDiagnostics({ data, history }) {
+  if (!window || window.isDestroyed() || quitting) return;
+  const report = requestReport(app.getVersion(), data);
+  const note = historyNote(history);
+  const answer = await dialog.showMessageBox(window, {
+    message: '请求诊断', detail: [report, note, '仅复制诊断指标，不含正文、图片、图片标识或密钥。'].filter(Boolean).join('\n\n'),
+    buttons: data ? ['关闭', '复制诊断信息', ...(note ? ['复制图片恢复说明'] : [])] : ['关闭'], cancelId: 0, defaultId: 0,
+  });
+  if (answer.response === 1) clipboard.writeText(report);
+  if (answer.response === 2 && note) clipboard.writeText(note);
+}
+
 function startBackend() {
   activeStreams = 0; profile = null;
   policy.reset();
@@ -184,6 +197,9 @@ function startBackend() {
       if (target.origin === 'https://auth.zmzai.cloud' && target.pathname === '/desktop') {
         void shell.openExternal(target.href).catch(() => dialog.showErrorBox('无法打开浏览器', '请改用邮箱登录。'));
       }
+    } else if (message?.type === 'diagnostics') void showDiagnostics(message);
+    else if (message?.type === 'large-request' && Notification.isSupported() && dshOrigin) {
+      new Notification({ title: '本次请求较大或图片较多', body: '可从会话菜单选择「轻量续接」。在「请求诊断」中查看体积与旧图恢复说明。' }).show();
     } else if (message?.type === 'activity') activeStreams = message.count;
     else if ((message?.type === 'login-ready' || message?.type === 'dsh-ready') && typeof message.url === 'string' && policy.add(message.url)) {
       if (message.type === 'dsh-ready') {
@@ -191,7 +207,7 @@ function startBackend() {
         dshOrigin = new URL(message.url).origin;
         if (window.isVisible() || window.isMinimized()) restoreWindow();
       }
-      for (const id of ['account','logout']) Menu.getApplicationMenu().getMenuItemById(id).enabled = !!dshOrigin;
+      for (const id of ['account','logout','request-diagnostics']) Menu.getApplicationMenu().getMenuItemById(id).enabled = !!dshOrigin;
       if (window && !window.isDestroyed()) {
         void window.loadURL(message.url).catch(error => {
           if (quitting || !window || window.isDestroyed() || error.code === 'ERR_ABORTED') return;
@@ -288,6 +304,7 @@ function createWindow() {
     { label: 'ZMZAI Code', submenu: [
       { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: process.platform === 'win32' ? 'Windows x64 便携版（未签名）\n退出应用后需要重新登录。' : 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
       { id: 'account', enabled:false, label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
+      { id: 'request-diagnostics', enabled:false, label: '请求诊断…', click: () => { if (backend?.connected) backend.send({ type: 'diagnostics' }); } },
       { id: 'logout', enabled:false, label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
         if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
         else if (item.checked && !alternateHome) void updater.check({ manual: true });
