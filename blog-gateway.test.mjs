@@ -142,6 +142,38 @@ test('原生支持图片或没有可用辅助模型时不覆盖目录', async ()
   }
 });
 
+test('历史五图比较原样转发，超限消息在任何识图付费调用前拒绝', async t => {
+  const seen = [];
+  const upstream = createServer(async (req, res) => {
+    if (req.url.endsWith('/models')) return res.end(JSON.stringify({ models: [
+      { model: 'glm-5.3', inputModalities: ['text'] },
+      { model: 'glm-5.3-flash', inputModalities: ['text', 'image'] },
+    ] }));
+    let body = ''; for await (const chunk of req) body += chunk;
+    seen.push(body);
+    res.end('{}');
+  });
+  const origin = await listen(upstream);
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: origin, allowLoopbackHttp: true,
+    sessionStore: { get: async () => 'muzhi_session=fixture', delete: async () => {} } });
+  t.after(async () => { await gateway.close(); await close(upstream); });
+  await gateway.restore();
+  const images = Array.from({ length: 5 }, (_, i) => ({ type: 'image_url', image_url: { url: `https://example.test/${i}` } }));
+  const messages = [...images.flatMap(image => [{ role: 'user', content: [image] }, { role: 'assistant', content: '已收到' }]),
+    { role: 'user', content: '比较第一张和第五张' }];
+  const send = body => fetch(gateway.url + '/relay/chat/completions', { method: 'POST',
+    headers: { authorization: 'Bearer ' + gateway.capability, 'content-type': 'application/json' }, body });
+  const original = JSON.stringify({ model: 'native-vision', messages }, null, 2);
+  assert.equal((await send(original)).status, 200);
+  assert.deepEqual(seen, [original]);
+  const largeMessages = [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,YWJj' } },
+    { type: 'text', text: 'x'.repeat(8 * 1024 * 1024) }] }];
+  const response = await send(JSON.stringify({ model: 'glm-5.3', messages: largeMessages }));
+  assert.equal(response.status, 413);
+  assert.match(await response.text(), /轻量续接/);
+  assert.deepEqual(seen, [original]);
+});
+
 test('自定义渠道代理：纯文本模型带图先经辅助识图，凭据校验与多模态透传', async t => {
   const seen = [];
   const upstream = createServer(async (req, res) => {
@@ -191,6 +223,11 @@ test('自定义渠道代理：纯文本模型带图先经辅助识图，凭据�
   assert.equal(calls[0].auth, 'Bearer custom-key');
   assert.deepEqual(calls[2].messages[0].content[0], image);
   assert.equal(calls[2].auth, 'Bearer custom-key');
+  const tooLarge = await send({ model: 'glm-5.3', messages: [{ role: 'user', content: [image,
+    { type: 'text', text: 'x'.repeat(8 * 1024 * 1024) }] }] });
+  assert.equal(tooLarge.status, 413);
+  assert.match(await tooLarge.text(), /轻量续接/);
+  assert.equal(seen.filter(s => s.path === '/chat/completions').length, 3);
 });
 
 test('ZMZAI_CUSTOM_PROVIDERS 配置校验', async () => {

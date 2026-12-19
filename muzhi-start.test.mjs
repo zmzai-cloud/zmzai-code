@@ -24,9 +24,8 @@ test('DSH 启动配置映射模型并只传入临时令牌', async t => {
   assert.equal(config[0].config.model, 'demo');
   const limits = config[1].config.providers['zmzai-relay'];
   assert.ok(limits.streamIdleTimeoutMs > 325_000, '等待 Relay 的空闲超时处理完再重试');
-  assert.equal(limits.maxRequestImageBytes, 6 * 1024 * 1024);
-  // DSH rounds down to a whole number of base64 quartets.
-  assert.equal(Math.floor(limits.maxRequestImageBytes / limits.requestImageBudgetCount / 4) * 3, 524286);
+  assert.equal(limits.maxRequestImageBytes, 20 * 1024 * 1024);
+  assert.equal(limits.requestImageBudgetCount, 20);
   assert.equal(limits.requestImageMaxBytes, 524288);
   assert.equal(config[1].config.providers['zmzai-relay'].models[0].contextWindow, 1000);
   // 文本模型不声明模态；目录标记多模态的模型透传 input，read_image 才可用

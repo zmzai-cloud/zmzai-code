@@ -51,6 +51,12 @@ function parseBody(body) {
   try { return JSON.parse(body); } catch { return null; } // Relay validates malformed requests.
 }
 
+function checkMessageSize(payload) {
+  if (Array.isArray(payload?.messages) && Buffer.byteLength(JSON.stringify(payload.messages)) > 8 * 1024 * 1024) {
+    throw new VisionError(413, '消息超过 8 MiB，请使用轻量续接，或减少附件、压缩图片后重试');
+  }
+}
+
 export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {}, onLargeRequest, onImageHistory } = {}) {
   const blog = endpoint(blogUrl, allowLoopbackHttp);
   const relay = endpoint(relayUrl, allowLoopbackHttp);
@@ -236,6 +242,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
           if (raw.includes('image_url')) {
             const payload = JSON.parse(raw.toString());
             if (needsVision(payload?.model)) {
+              checkMessageSize(payload);
               body = await withImageDescriptions(raw.toString(), new Set([payload.model]), customVisionCache, async visionPayload => {
                 const content = visionPayload?.messages?.[0]?.content;
                 const part = Array.isArray(content) ? content.find(b => b?.type === 'image_url') : undefined;
@@ -288,10 +295,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
         const stats = bodyStats(body, payload);
         trace.prepare(knownModels.has(payload?.model) ? payload.model : null, stats);
         if (stats.bodyBytes >= 4 * 1024 * 1024 || stats.imageCount >= 4) notify(onLargeRequest, { ...stats });
-        if (stats.bodyBytes > 8 * 1024 * 1024 && Array.isArray(payload?.messages)
-          && Buffer.byteLength(JSON.stringify(payload.messages)) > 8 * 1024 * 1024) {
-          throw new VisionError(413, '消息超过 8 MiB，请使用轻量续接，或减少附件、压缩图片后重试');
-        }
+        checkMessageSize(payload);
         const id = trace.send();
         const response = await fetch(`${relay}/chat/completions`, { method: 'POST',
           headers: { ...headers, 'x-request-id': id }, body, redirect: 'manual', signal });
@@ -311,6 +315,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       let body = Buffer.concat(chunks).toString();
       chunks.length = 0;
       let payload = parseBody(body);
+      checkMessageSize(payload);
       const { messages, compacted, restored, missing } = compactImageHistory(payload?.messages ?? [], { descriptions: visionCache });
       if (latest === trace) notify(onImageHistory, { compacted: [...compacted], restored: [...restored], missing: [...missing] });
       if (missing.length) throw new VisionError(400, '未找到要恢复的历史图片，请重新上传原图');

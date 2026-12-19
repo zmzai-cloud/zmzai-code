@@ -79,9 +79,8 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   // idle window plus one heartbeat tick and transport/settlement overhead.
   const relayLimits = {
     streamIdleTimeoutMs: 360_000,
-    // 6 MiB encoded / 9 images × 3/4 = 512 KiB per image before base64.
-    // Keep the DSH count limit unchanged: hard offloading is durable.
-    maxRequestImageBytes: 6 * 1024 * 1024, requestImageBudgetCount: 9,
+    // Preserve the default aggregate budget to avoid durable image offload.
+    maxRequestImageBytes: 20 * 1024 * 1024, requestImageBudgetCount: 20,
     requestImageMaxBytes: 512 * 1024, requestImagePixelBudget: 2048 * 2048,
   };
   const patch = [
