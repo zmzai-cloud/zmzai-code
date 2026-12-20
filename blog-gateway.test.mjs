@@ -57,6 +57,43 @@ test('登录失败与无效上游不产生可用会话', async () => {
   } finally { await gateway.close(); await close(upstream); }
 });
 
+test('ZMZAI Go：主进程换票 / 发起配对带账号 cookie；桥接续签路由只认网关能力令牌', async t => {
+  const seen = [];
+  const upstream = createServer((req, res) => {
+    if (req.url === '/api/login') { res.setHeader('set-cookie', 'muzhi_session=go-session; Path=/'); res.end('{}'); return; }
+    seen.push({ url: req.url, cookie: req.headers.cookie, auth: req.headers.authorization });
+    if (req.headers.cookie !== 'muzhi_session=go-session') { res.writeHead(401).end('{"user":null}'); return; }
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/v1/host/ticket' && req.method === 'POST') { let body = ''; req.on('data', c => { body += c; }); req.on('end', () => res.end(JSON.stringify({ ticket: 'ticket-for-' + JSON.parse(body).deviceId, expiresAt: 1 }))); return; }
+    if (req.url === '/v1/pairing' && req.method === 'POST') { res.end(JSON.stringify({ secret: 's'.repeat(43), code: '482913', url: 'https://go.test/pair#v1.s', expiresAt: 1 })); return; }
+    if (req.url === '/v1/hosts') { res.end(JSON.stringify({ hosts: [] })); return; }
+    res.writeHead(404).end();
+  });
+  const origin = await listen(upstream);
+  t.after(() => close(upstream));
+  const previous = process.env.ZMZAI_GO_SERVER;
+  process.env.ZMZAI_GO_SERVER = origin;
+  t.after(() => { if (previous === undefined) delete process.env.ZMZAI_GO_SERVER; else process.env.ZMZAI_GO_SERVER = previous; });
+  const gateway = await createBlogGateway({ blogUrl: origin, relayUrl: `${origin}/api/v1`, allowLoopbackHttp: true });
+  t.after(() => gateway.close());
+  await assert.rejects(gateway.mintGoTicket('dev-1'), /请先登录/);
+  await gateway.login('a@example.test', 'password');
+
+  assert.deepEqual(await gateway.mintGoTicket('dev-1'), { ticket: 'ticket-for-dev-1', expiresAt: 1 });
+  const pairing = await gateway.startGoPairing('dev-1');
+  assert.equal(pairing.code, '482913');
+  assert.deepEqual(await gateway.goHosts(), { hosts: [] });
+  assert.ok(seen.every(call => call.cookie === 'muzhi_session=go-session' && !call.auth), '对 Go 服务只用 cookie，不带能力令牌');
+
+  // 桥接续签：Bearer 必须是 DSH 子进程持有的能力令牌；deviceId 来自查询参数。
+  assert.equal((await fetch(`${gateway.url}/zmzai-go/ticket?deviceId=dev-1`)).status, 401, '无令牌');
+  assert.equal((await fetch(`${gateway.url}/zmzai-go/ticket?deviceId=dev-1`, { headers: { authorization: 'Bearer wrong' } })).status, 401, '错误令牌');
+  const renewed = await fetch(`${gateway.url}/zmzai-go/ticket?deviceId=dev-1`, { headers: { authorization: `Bearer ${gateway.capability}` } });
+  assert.equal(renewed.status, 200);
+  assert.deepEqual(await renewed.json(), { ticket: 'ticket-for-dev-1', expiresAt: 1 });
+  assert.equal((await fetch(`${gateway.url}/zmzai-go/ticket`)).status, 401, '缺少 deviceId 也先过不了鉴权');
+});
+
 test('对照用路径令牌只允许模型目录和聊天，转发时带同一 ZMZAI 会话', async t => {
   const upstream = createServer((req, res) => {
     if (req.url === '/api/login') { res.setHeader('set-cookie', 'muzhi_session=compare-session; Path=/'); res.end('{}'); return; }

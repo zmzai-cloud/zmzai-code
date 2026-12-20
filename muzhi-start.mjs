@@ -1,12 +1,12 @@
 import { accountSettings, writeModelSettings } from './model-settings.mjs';
 import { relayTools } from './relay-mcp.mjs';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { access, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { createBlogGateway } from './blog-gateway.mjs';
 import { createLoginHandler } from './blog-web.mjs';
 import { sandboxProfile } from './compare-sandbox.mjs';
@@ -36,7 +36,42 @@ export function defaultEffort(model, requested) {
   if (/^glm-5\.[34](?:-flash)?$/.test(model.id) && model.reasoningEfforts?.minimal) return 'minimal';
 }
 
-export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, settings, custom, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, onChild = () => {} } = {}) {
+// DSH 只从安装目录和 profile 目录的 node_modules 解析插件包名。应用自带的插件两处都不在，
+// 启动前把它链接进 web profile；旧版本留下的失效链接一并替换。
+export async function linkProfilePlugin(homeDir, name, target) {
+  const link = join(homeDir, 'profiles', 'web', 'node_modules', name);
+  await mkdir(dirname(link), { recursive: true });
+  if (await readlink(link).catch(() => undefined) === target) return;
+  await rm(link, { force: true, recursive: true });
+  await symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+// ZMZAI Go：设备身份由主进程持有（与账号一起保存在 DSH 数据目录）；签一张一次性票据，
+// 连同设备 id 和续签地址交给桥接插件。真实账号 cookie 不进 DSH 子进程。
+// 任何一步失败都只关闭 ZMZAI Go，桌面端照常启动。
+export async function prepareGo(gateway, homeDir, { bridgeDir = join(root, 'node_modules', '@zmzai', 'go-bridge'), serverUrl = process.env.ZMZAI_GO_SERVER || 'https://go.zmzai.cloud', log = () => {} } = {}) {
+  try {
+    await access(join(bridgeDir, 'package.json'));
+    const { loadOrCreateDeviceId } = await import(pathToFileURL(join(bridgeDir, 'lib', 'identity.mjs')).href);
+    const deviceId = await loadOrCreateDeviceId(homeDir);
+    await linkProfilePlugin(homeDir, '@zmzai/go-bridge', bridgeDir);
+    const appVersion = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version ?? '0.0.0';
+    let ticket = null;
+    try { ticket = await gateway.mintGoTicket(deviceId); }
+    catch (error) { log(`ZMZAI Go 暂不可用（${error.message}），电脑上的工作不受影响，手机暂时无法连接。`); }
+    return {
+      deviceId,
+      patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry'], config: { enabled: true } }] },
+      env: {
+        ZMZAI_GO_SERVER: serverUrl, ZMZAI_GO_DEVICE_ID: deviceId, ZMZAI_GO_DEVICE_NAME: hostname(), ZMZAI_GO_HOME: homeDir, ZMZAI_CODE_VERSION: appVersion,
+        ZMZAI_GO_TICKET_URL: `${gateway.url}/zmzai-go/ticket?deviceId=${encodeURIComponent(deviceId)}`,
+        ...(ticket?.ticket ? { ZMZAI_GO_TICKET: ticket.ticket } : {}),
+      },
+    };
+  } catch (error) { log(`ZMZAI Go 未启用：${error.message}`); return null; }
+}
+
+export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, settings, custom, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, extraPatch = [], goBridgeDir, onChild = () => {} } = {}) {
   const models = (catalog.models ?? []).filter(m => typeof m.model === 'string').map(m => ({
     id: m.model,
     ...(m.imageReader ? { name: `${m.model}（Flash 辅助识图）` } : {}),
@@ -83,6 +118,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     maxRequestImageBytes: 20 * 1024 * 1024, requestImageBudgetCount: 20,
     requestImageMaxBytes: 512 * 1024, requestImagePixelBudget: 2048 * 2048,
   };
+  const go = await prepareGo(gateway, homeDir, { bridgeDir: goBridgeDir, log: message => console.log(message) });
   const patch = [
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
     { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', ...relayLimits, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models }, ...customProviders } } },
@@ -92,6 +128,8 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
         headers: { Authorization: 'Bearer ${credential:ZMZAI_RELAY_API_KEY}' }, expandTemplates: true,
         startupTimeoutMs: 5000, toolCallTimeoutMs: 60000, failOnStartupError: false },
     }] }] : []),
+    ...extraPatch,
+    ...(go ? [go.patch] : []),
     { id: 'locale', config: { preference: 'zh' } },
     ...['llm-deepseek', 'llm-deepseek-account', 'deepseek-account', 'web-search-deepseek', 'web-deepseek-api',
       'ui-message-feedback', 'ui-settings-session-log', 'message-feedback', 'command-feedback',
@@ -107,6 +145,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   ];
   const selectedModel = await writeModelSettings(homeDir, settings, patch, { custom, explicitModel: modelId });
   const childEnv = { ...process.env };
+  Object.assign(childEnv, go?.env);
   delete childEnv.ZMZAI_CUSTOM_PROVIDERS;
   delete childEnv.ZMZAI_MODEL_HOME;
   if (settings) childEnv.ZMZAI_MODEL_HOME = settings.dir;
@@ -123,7 +162,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     child.on('exit', code => { clearTimeout(timer); reject(new Error(`工作台启动退出：${code}`)); });
     child.stderr.on('data', () => {});
   });
-  return { url, child, model: selectedModel };
+  return { url, child, model: selectedModel, go: go?.deviceId ?? null };
 }
 
 export async function restoreAndStart(gateway, start, onUnavailable) {
@@ -179,7 +218,7 @@ export async function loadCustomProviderConfig(home = homedir()) {
 
 export async function main() {
   const token = randomBytes(24).toString('hex');
-  let dsh, gateway, runningUrl, reauthUrl;
+  let dsh, gateway, runningUrl, reauthUrl, goDeviceId = null;
   const send = message => { if (process.connected && process.send) process.send(message); };
   let recentImages = null, lastNotice = 0;
   function notifyLargeRequest() {
@@ -220,6 +259,7 @@ export async function main() {
       ...(comparison ? { sandboxDirs: [process.cwd(), home], tempDir, browserPicker: true } : {}),
     });
     dsh = result.child;
+    goDeviceId = result.go;
     runningUrl = result.url;
     await writeFile(runtimeFile, JSON.stringify({ dshUrl: result.url, model: result.model }) + '\n', { mode: 0o600 });
     send({ type: 'dsh-ready', url: result.url });
@@ -275,6 +315,13 @@ export async function main() {
   process.on('message', async message => {
     if (message?.type === 'shutdown') return stop();
     if (message?.type === 'logout') return logoutDesktop(gateway, stop, send);
+    // 桌面菜单「连接手机…」：主进程直接向 Go 服务发起配对，不经过桥接的数据通道。
+    if (message?.type === 'go-pairing') {
+      if (!goDeviceId) return send({ type: 'go-pairing', error: 'ZMZAI Go 未启用，请重新登录后重试。' });
+      try { send({ type: 'go-pairing', ...(await gateway.startGoPairing(goDeviceId)) }); }
+      catch (error) { send({ type: 'go-pairing', error: error.message }); }
+      return;
+    }
     if (message?.type === 'diagnostics') {
       const data = gateway.diagnostics();
       return send({ type: 'diagnostics', data, history: data ? recentImages : null });

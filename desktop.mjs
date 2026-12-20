@@ -150,6 +150,31 @@ function reauthenticate(url) {
   void login.loadURL(url);
 }
 
+// ZMZAI Go 说明与配对入口。说明只用系统对话框；配对码由后端向 Go 服务换取后回传。
+async function showZMZAIgo() {
+  if (!window || window.isDestroyed()) return;
+  restoreWindow();
+  const answer = await dialog.showMessageBox(window, { type: 'info', message: 'ZMZAI Go', detail:
+    '离开电脑，任务继续。手机打开 go.zmzai.cloud 登录同一个 ZMZAI 账号，就能继续这台电脑上的会话、查看进度、处理授权。\n\n'
+    + '· 模型、Relay 计费和付费工具都在这台电脑上执行，手机不接触密钥\n'
+    + '· 连接经 TLS 加密，由 ZMZAI Go 服务器中转；这台电脑需要保持开机联网\n'
+    + '· 远程终端不开放；每台手机都要扫过这台电脑的配对码，可在手机上随时撤销',
+    buttons: ['知道了', '连接手机…'], cancelId: 0, defaultId: 0 });
+  if (answer.response === 1 && backend?.connected) backend.send({ type: 'go-pairing' });
+}
+
+async function showGoPairing(result) {
+  if (!window || window.isDestroyed()) return;
+  if (result.error || !/^\d{8}$/.test(result.code ?? '')) {
+    return dialog.showMessageBox(window, { type: 'warning', message: '暂时无法生成配对码', detail: result.error || 'Go 服务没有返回配对码，请稍后重试。' });
+  }
+  await dialog.showMessageBox(window, { type: 'info', message: '用手机连接这台电脑', detail:
+    `1. 手机打开 ${result.url?.split('#')[0] ?? 'https://go.zmzai.cloud/pair'}\n`
+    + `2. 输入配对码：  ${result.code.slice(0, 4)} ${result.code.slice(4)}\n\n`
+    + '配对码 10 分钟内有效，只能使用一次；手机必须登录与这台电脑相同的 ZMZAI 账号。',
+    buttons: ['完成', '复制配对码'], cancelId: 0, defaultId: 0 }).then(({ response }) => { if (response === 1) clipboard.writeText(result.code); });
+}
+
 async function showAccount(info) {
   if (!window || window.isDestroyed()) return;
   // Same unit conversion used by the Relay dashboard.
@@ -207,7 +232,7 @@ function startBackend() {
         dshOrigin = new URL(message.url).origin;
         if (window.isVisible() || window.isMinimized()) restoreWindow();
       }
-      for (const id of ['account','logout','request-diagnostics']) Menu.getApplicationMenu().getMenuItemById(id).enabled = !!dshOrigin;
+      for (const id of ['account','logout','zmzai-go','request-diagnostics']) Menu.getApplicationMenu().getMenuItemById(id).enabled = !!dshOrigin;
       if (window && !window.isDestroyed()) {
         void window.loadURL(message.url).catch(error => {
           if (quitting || !window || window.isDestroyed() || error.code === 'ERR_ABORTED') return;
@@ -216,6 +241,7 @@ function startBackend() {
         });
       }
     } else if (message?.type === 'account') void showAccount(message);
+    else if (message?.type === 'go-pairing') void showGoPairing(message);
     else if (message?.type === 'session-expired' && !loggingOut) reauthenticate(message.url);
     else if (message?.type === 'session-restored') {
       loginWindow?.close();
@@ -305,7 +331,7 @@ function createWindow() {
       { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: process.platform === 'win32' ? 'Windows x64 便携版（未签名）\n退出应用后需要重新登录。' : 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
       { id: 'account', enabled:false, label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
       { id: 'request-diagnostics', enabled:false, label: '请求诊断…', click: () => { if (backend?.connected) backend.send({ type: 'diagnostics' }); } },
-      { id: 'logout', enabled:false, label: '退出登录', click: logout }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
+      { id: 'logout', enabled:false, label: '退出登录', click: logout }, { id: 'zmzai-go', enabled:false, label: 'ZMZAI Go…', click: () => { void showZMZAIgo(); } }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
         if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
         else if (item.checked && !alternateHome) void updater.check({ manual: true });
       } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },

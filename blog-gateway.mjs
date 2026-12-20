@@ -60,6 +60,7 @@ function checkMessageSize(payload) {
 export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {}, onLargeRequest, onImageHistory } = {}) {
   const blog = endpoint(blogUrl, allowLoopbackHttp);
   const relay = endpoint(relayUrl, allowLoopbackHttp);
+  const goServer = endpoint(process.env.ZMZAI_GO_SERVER || 'https://go.zmzai.cloud', allowLoopbackHttp);
   const capability = randomBytes(32).toString('hex');
   const pathCapability = allowPathCapability ? randomBytes(32).toString('hex') : undefined;
   let customProviders = parseCustomProviders(process.env.ZMZAI_CUSTOM_PROVIDERS, allowLoopbackHttp);
@@ -106,6 +107,23 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     if (!Number.isSafeInteger(availableMicros) || availableMicros < 0) throw Error('余额格式不正确');
     return { availableMicros, requests, ...(tools.length || mcpCalls ? { mcpCalls, mcpMicros, tools } : {}) };
   }
+
+  // ZMZAI Go：主进程代桌面插件换票 / 发起配对 / 查设备状态。账号 cookie 只在这里使用，
+  // 桥接插件只拿到一次性票据，续签走本网关的 /zmzai-go/ticket（用 DSH 子进程持有的能力令牌鉴权）。
+  async function goRequest(path, { method = 'GET', body } = {}) {
+    const active = cookie;
+    if (!active) throw Error('请先登录 ZMZAI 账号');
+    const response = await fetch(new URL(path, goServer), {
+      method, headers: { cookie: active, 'content-type': 'application/json' }, redirect: 'error',
+      ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000),
+    });
+    if (response.status === 401) await expired(active);
+    if (!response.ok || active !== cookie) throw Error(`ZMZAI Go 服务返回 ${response.status}`);
+    return response.json();
+  }
+  const mintGoTicket = deviceId => goRequest('/v1/host/ticket', { method: 'POST', body: { deviceId } });
+  const startGoPairing = deviceId => goRequest('/v1/pairing', { method: 'POST', body: { deviceId } });
+  const goHosts = () => goRequest('/v1/hosts');
 
   const login = (email,password) => authenticate('/api/login',{email,password});
   const exchange = (code,verifier) => authenticate('/api/desktop',{action:'exchange',code,verifier});
@@ -206,6 +224,18 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
             return response;
           } finally { onActivity(--activeStreams); }
         });
+        return;
+      }
+      if (req.url.startsWith('/zmzai-go/ticket') && req.method === 'GET') {
+        // 桥接插件续签票据：用 DSH 子进程持有的网关能力令牌鉴权，真实 cookie 不出主进程。
+        if (!sameToken(req.headers.authorization, 'Bearer '+capability)) return res.writeHead(401).end();
+        const deviceId = new URL(req.url, 'http://x').searchParams.get('deviceId') ?? '';
+        try {
+          const issued = await mintGoTicket(deviceId);
+          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(issued));
+        } catch (error) {
+          res.writeHead(/登录/.test(error.message) ? 401 : 502, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'ticket-unavailable', message: error.message }));
+        }
         return;
       }
       const pathBase = pathCapability ? `/${pathCapability}/api/v1` : '';
@@ -372,5 +402,5 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   }
   address = `http://127.0.0.1:${server.address().port}`;
-  return { url: address, capability, pathCapability, login, models, account, profile, diagnostics, configureCustomProviders, restore, logout, clear, close: () => new Promise(resolve => { resetSession(); server.closeAllConnections(); server.close(resolve); }) };
+  return { url: address, capability, pathCapability, login, models, account, profile, diagnostics, configureCustomProviders, restore, logout, clear, mintGoTicket, startGoPairing, goHosts, close: () => new Promise(resolve => { resetSession(); server.closeAllConnections(); server.close(resolve); }) };
 }
