@@ -74,9 +74,14 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
     const app = await startDsh({models:[{model:'example'}]}, {url:'http://127.0.0.1:1',capability:'test'}, {homeDir, workspace});
     try {
       if (checkStarters) await page.addInitScript(() => {
-        window.zmzaiAccount = {
-          show: () => { window.accountAction = 'show'; },
-          logout: () => { window.accountAction = 'logout'; },
+        window.zmzaiSettings = {
+          subscribe: fn => { window.settingsListener = fn; return () => {}; },
+          send: (action, value) => {
+            window.settingsAction = action;
+            if (action === 'account') window.settingsListener('account', { name: '测试账号', email: 'demo@example.test', balance: '12.00', requests: 2 });
+            if (action === 'load') window.settingsListener('update', { current: '1.1.6', windows: false, auto: true });
+            if (action === 'diagnostics') window.settingsListener('diagnostics', { report: '测试诊断报告' });
+          },
         };
       });
       await page.goto(app.url);
@@ -98,24 +103,83 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
           await buttons.first().waitFor({timeout:3000});
         }
         const menu = page.getByRole('button', {name:'工作台菜单'});
-        for (const [name, action] of [['账户与用量', 'show'], ['退出登录', 'logout']]) {
-          await menu.click();
-          await page.getByRole('menuitem', {name, exact:true}).click({timeout:5000});
-          assert.equal(await page.evaluate(() => window.accountAction), action);
-        }
-        await menu.click();
-        await page.getByText('设置', {exact:true}).click();
+        await menu.evaluate(el => { el.dataset.accountName = '测试账号'; el.dataset.initial = '测'; });
         const settings = page.getByRole('dialog', {name:'设置'});
+        const openItem = async (label, section) => {
+          await menu.click();
+          await page.getByRole('menuitem', {name:label}).click({timeout:5000});
+          await settings.getByRole('heading', {name:section,exact:true}).waitFor({timeout:5000});
+          assert.equal(await settings.getByRole('button', {name:section,exact:true}).getAttribute('aria-current'), 'true');
+        };
+        await menu.click();
+        const popup = page.getByRole('menu').filter({hasText:'测试账号'});
+        await popup.waitFor({timeout:5000});
+        assert.deepEqual(await popup.getByRole('menuitem').allTextContents().then(items => items.map(s => s.startsWith('设置') ? '设置' : s)), ['账户与用量','ZMZAI Go','请求诊断','版本更新','设置','帮助与反馈','退出登录']);
+        await page.keyboard.press('Escape');
+        await page.setViewportSize({width:820,height:600});
+        await menu.evaluate(el => { el.dataset.accountName = '测试账号 · 一个很长的昵称和很长的名称'; document.body.setAttribute('data-ds-dark-theme',''); });
+        await menu.click();
+        await popup.waitFor({timeout:5000});
+        assert.equal(await popup.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        await popup.getByRole('menuitem',{name:'设置'}).click();
         await settings.getByText('当前版本：' + pkg.version, {exact:true}).waitFor({timeout:5000});
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'));
+        await page.setViewportSize({width:1280,height:720});
+        await openItem('账户与用量','账户与用量');
+        await settings.getByText('¥12.00',{exact:true}).waitFor({timeout:5000});
+        await page.keyboard.press('Escape');
+        await openItem('请求诊断','请求诊断');
+        await settings.getByText('测试诊断报告').waitFor({timeout:5000});
+        await page.keyboard.press('Escape');
+        await openItem('帮助与反馈','帮助与反馈');
+        await settings.getByRole('button',{name:'查看指南'}).click();
+        assert.equal(await page.evaluate(() => window.settingsAction), 'guide');
+        await page.keyboard.press('Escape');
+        await openItem('ZMZAI Go','ZMZAI Go');
+        assert.equal(await page.evaluate(() => window.settingsAction), 'pair');
+        await page.evaluate(() => window.settingsListener('go', { image: 'data:image/png;base64,AA==', code: '12345678', expiresAt: Date.now() + 30000 }));
+        await settings.getByRole('img', {name:'ZMZAI Go 手机配对二维码'}).waitFor();
+        await settings.getByText('1234 5678', {exact:true}).waitFor();
+        await page.evaluate(() => window.settingsListener('go', { expiresAt: Date.now() - 1 }));
+        await settings.getByText('配对码已过期，请重新生成。').waitFor({timeout:3000});
+        assert.equal(await settings.getByRole('img', {name:'ZMZAI Go 手机配对二维码'}).count(),0);
+        await settings.getByRole('button',{name:'重新生成'}).click();
+        await page.keyboard.press('Escape');
+        await settings.waitFor({state:'hidden', timeout:3000});
+        await openItem('版本更新','版本更新');
+        await settings.getByRole('switch', {name:'自动更新'}).waitFor({timeout:5000});
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('zmzai-open-settings',{detail:'rollback'})));
+        await settings.getByText('回滚后将退出并暂停自动更新，请先保存工作。').waitFor({timeout:3000});
+        await settings.getByRole('button', {name:'取消', exact:true}).click();
+        await settings.getByRole('button', {name:'检查更新'}).click();
+        assert.equal(await page.evaluate(() => window.settingsAction), 'checkUpdates');
+        await page.evaluate(() => window.settingsListener('update', { current: '1.1.6', windows: true, available: true, message: '发现新版本' }));
+        await settings.getByRole('button', {name:'下载并重启'}).waitFor();
+        assert.equal(await settings.locator('[data-zmzai-settings]').getByRole('switch').count(), 0, 'Windows 不显示 macOS 自动更新开关');
+        await settings.getByRole('button', {name:'下载并重启'}).click();
+        await settings.getByText('确认后下载更新并重启，请先保存工作。').waitFor();
+        await settings.getByRole('button', {name:'取消', exact:true}).click();
+        await page.keyboard.press('Escape');
+        await openItem('退出登录','账户与用量');
+        assert.equal(await page.evaluate(() => window.settingsAction), 'account');
+        await settings.getByText('退出后将清除本机登录状态，保留项目和会话。').waitFor();
+        await settings.getByRole('button', {name:'取消', exact:true}).click();
         await settings.getByRole('button', {name:'模型', exact:true}).click();
         const rows = settings.getByRole('listitem');
         await rows.getByText('ZMZAI Relay', {exact:true}).waitFor({timeout:5000});
         assert.equal(await rows.count(), 1);
         assert.equal(await rows.getByText('内置', {exact:true}).isVisible(), true);
         assert.equal(await rows.getByRole('button').count(), 0);
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('zmzai-open-settings',{detail:'go'})));
+        await settings.getByRole('heading',{name:'ZMZAI Go'}).waitFor({timeout:5000});
+        await settings.getByRole('button', {name:'模型', exact:true}).click();
         await settings.getByRole('button', {name:'添加模型提供商'}).click();
         await settings.getByText('自定义模型 API', {exact:true}).click();
         await settings.getByRole('textbox', {name:'Provider ID'}).waitFor({timeout:5000});
+        await settings.getByRole('button', {name:'关闭', exact:true}).click();
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('zmzai-open-settings',{detail:'go'})));
+        await settings.getByRole('heading',{name:'ZMZAI Go'}).waitFor({timeout:5000});
         await settings.getByRole('button', {name:'关闭', exact:true}).click();
         await editor.fill('检查快捷卡片');
         await editor.press('Enter');

@@ -22,11 +22,14 @@ async function main() {
     execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--os=win32', '--cpu=x64',
       '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: stage, stdio: 'inherit' });
     const config = { ...pkg.build, electronVersion: pkg.devDependencies.electron,
+      // Type declarations are not needed at runtime.
+      files: [...pkg.build.files, '!node_modules/**/*.d.ts', '!node_modules/**/*.d.mts',
+        '!node_modules/**/*.d.cts'],
       electronDist: process.env.WIN_ELECTRON_DIST || null, npmRebuild: false, publish: null,
       directories: { output: path.join(root, 'dist') },
       win: { signAndEditExecutable: false },
       artifactName: 'ZMZAI-Code-${version}-Windows-${arch}.${ext}',
-      afterPack({ appOutDir }) {
+      async afterPack({ appOutDir }) {
         const app = path.join(appOutDir, 'resources', 'app');
         const missing = auditPeerClosure(app);
         if (missing.length) throw Error(JSON.stringify(missing.slice(0, 10)));
@@ -36,6 +39,7 @@ async function main() {
           'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node',
         ]) fs.accessSync(path.join(app, file));
         rebrandClientAssets(app);
+        await require('./windows-asar.cjs').packWindowsApp(path.dirname(app));
         const { marker } = require('../electron/windows-install.cjs');
         const files = fs.readdirSync(appOutDir).filter(file => file !== marker);
         fs.writeFileSync(path.join(appOutDir, marker), JSON.stringify({ version: pkg.version, arch: 'x64', files }));

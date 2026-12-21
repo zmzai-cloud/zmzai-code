@@ -1,0 +1,130 @@
+// 这几段函数在构建时嵌入两个独立的客户端模块。菜单和设置侧栏共用同一份定义。
+function zmSections() {
+  return [
+    ['usage', '账户与用量', 1, 'M20 21v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
+    ['go', 'ZMZAI Go', 2, 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2 M10 18h4'],
+    ['diagnostics', '请求诊断', 100, 'M2 12h5l3-9 4 18 3-9h5'],
+    ['updates', '版本更新', 101, 'M21 4v6h-6 M3 20v-6h6 M21 10a9 9 0 0 0-16-4 M3 14a9 9 0 0 0 16 4'],
+    ['support', '帮助与反馈', 102, 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 2.83c-1 .4-1 1-1 2.17 M12 17h.01'],
+  ];
+}
+function zmIcon(path) {
+  return react.createElement('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, react.createElement('path', { d: path }));
+}
+
+function zmMenu(trigger, shortcut) {
+  const h = react.createElement;
+  const name = trigger.current?.dataset.accountName || 'ZMZAI 账号';
+  const entries = zmSections().map(([id, label, , path]) => ({ id, label, icon: zmIcon(path) }));
+  const support = entries.pop();
+  return [
+    { type: 'label', id: 'profile', text: h('span', { className: 'zm-profile' },
+      h('span', { 'aria-hidden': true }, Array.from(name)[0].toUpperCase()),
+      h('span', null, h('strong', null, name), h('small', null, 'ZMZAI Code'))) },
+    { type: 'separator', id: 'profile-end' },
+    ...entries,
+    { id: 'settings', label: '设置', shortcut, icon: h(_deepseek_ai_dsh_client_ui_primitives_client.IconSettingsOutlineRegular, { size: 16 }) },
+    { type: 'separator', id: 'settings-end' },
+    support,
+    { id: 'logout', label: '退出登录', icon: h(LogoutIcon), danger: true },
+  ];
+}
+
+function zmNavigate(openSettings, target) {
+  const aliases = { logout: 'usage', checkUpdates: 'updates', autoUpdate: 'updates', installUpdate: 'updates', rollback: 'updates' };
+  const id = Object.hasOwn(aliases, target) ? aliases[target] : target;
+  const section = zmSections().some(([key]) => key === id) ? 'zm-' + id : 'general';
+  // 新分栏挂载时读取一次。若已经位于该分栏，则直接交给当前组件。
+  window.zmSettingsIntent = id === target ? null : { id, target };
+  openSettings(section);
+  window.dispatchEvent(new Event('zm-settings-navigate'));
+}
+
+function registerZMSettings(ctx) {
+  if (!window.zmzaiSettings) return;
+  for (const [id, title, order, path] of zmSections()) {
+    const key = 'zm-' + id;
+    ctx.slots.inject('settings.section', () => ctx.slots.register(
+      { name: 'settings.section', id: key, order, label: () => title },
+      () => react.createElement(ZMZAISettings, { id, title, key })));
+    ctx.slots.inject('settings.section.icon', () => ctx.slots.register(
+      { name: 'settings.section.icon', id: key }, () => zmIcon(path)));
+  }
+}
+
+function ZMZAISettings({ id, title }) {
+  const h = react.createElement;
+  const [data, setData] = react.useState({});
+  const [confirm, setConfirm] = react.useState('');
+  const root = react.useRef(null);
+  const send = (action, value) => window.zmzaiSettings.send(action, value);
+  react.useLayoutEffect(() => {
+    const off = window.zmzaiSettings.subscribe((kind, value) => setData(old => ({ ...old, [kind]: value })));
+    const navigate = () => {
+      const intent = window.zmSettingsIntent;
+      if (intent?.id !== id) return;
+      window.zmSettingsIntent = null;
+      if (intent.target === 'checkUpdates') send('checkUpdates');
+      setConfirm(({ logout: 'logout', installUpdate: 'install', rollback: 'rollback' })[intent.target] || '');
+    };
+    root.current.parentElement.scrollTop = 0;
+    const load = { usage: 'account', go: 'pair', diagnostics: 'diagnostics', updates: 'load' }[id];
+    if (load) send(load);
+    navigate();
+    window.addEventListener('zm-settings-navigate', navigate);
+    return () => { off(); window.removeEventListener('zm-settings-navigate', navigate); };
+  }, [id]);
+  react.useLayoutEffect(() => {
+    if (confirm) root.current.querySelector('.zm-settings-confirm')?.scrollIntoView({ block: 'nearest' });
+  }, [confirm, data.update?.ready]);
+  react.useEffect(() => {
+    if (!data.go?.expiresAt) return;
+    const timer = setTimeout(() => setData(old => ({ ...old, go: { error: '配对码已过期，请重新生成。' } })), Math.max(0, data.go.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [data.go?.expiresAt]);
+  const account = data.account || {}, update = data.update || {}, go = data.go || {};
+  const button = (label, action, extra = {}) => h('button', { type: 'button', onClick: () => send(action), ...extra }, label);
+  const row = (label, detail, control) => h('div', { className: 'zm-settings-row', key: label }, h('div', null, h('strong', null, label), h('p', null, detail)), control);
+  const card = (...children) => h('div', { className: 'zm-settings-card' }, ...children);
+  const ask = (id, label) => h('button', { type: 'button', onClick: () => setConfirm(id) }, label);
+  const confirmation = confirm && h('div', { className: 'zm-settings-confirm', role: 'alert' },
+    h('p', null, ({ logout: '退出后将清除本机登录状态，保留项目和会话。', install: '请先保存工作并结束后台任务，确认后重启更新。', rollback: '回滚后将退出并暂停自动更新，请先保存工作。', winUpdate: '确认后下载更新并重启，请先保存工作。' })[confirm]),
+    h('div', { className: 'zm-settings-buttons' }, h('button', { type: 'button', onClick: () => setConfirm('') }, '取消'),
+      h('button', { type: 'button', onClick: () => { send(confirm); setConfirm(''); } }, confirm === 'logout' ? '确认退出' : '确认')));
+  return h('div', { ref: root, className: 'zm-settings', 'data-zmzai-settings': id },
+    h('h2', null, title),
+    id === 'usage' && card(
+      row(account.name || 'ZMZAI 账号', account.email || account.error || (account.name ? '已登录' : '正在加载账号信息…'), button('刷新', 'account')),
+      row('可用余额', account.error || (typeof account.balance === 'string' ? h('b', { className: 'zm-balance' }, '¥' + account.balance) : '正在加载…'), h('div', { className: 'zm-settings-buttons' }, button('用量明细', 'activity'), button('充值', 'billing', { className: 'zm-primary' }))),
+      row('本次登录用量', account.error || (Number.isFinite(account.requests) ? `模型请求 ${account.requests} 次 · MCP 调用 ${account.mcpCalls || 0} 次，¥${account.mcpCost || '0.000000'}` : '正在加载…')),
+      ...(account.tools || []).map(tool => row(tool.name, `¥${tool.price}/次`))),
+    id === 'usage' && card(confirm === 'logout' ? confirmation : row('退出登录', '只退出这台电脑，保留本地项目和会话。', ask('logout', '退出登录'))),
+    id === 'go' && card(
+      row('连接手机', '使用与电脑相同的账号，继续会话和处理授权。', button(go.busy ? '正在生成…' : '重新生成', 'pair', { disabled: !!go.busy })),
+      go.error && h('p', { className: 'zm-settings-error', role: 'alert' }, go.error),
+      go.image && h('div', { className: 'zm-settings-pair' }, h('img', { src: go.image, alt: 'ZMZAI Go 手机配对二维码' }), h('div', null, h('strong', null, '使用手机相机扫码'), h('p', null, '或访问 go.zmzai.cloud/pair 输入配对码'), h('code', null, `${go.code.slice(0,4)} ${go.code.slice(4)}`), h('p', null, '仅可使用一次，到期后请重新生成。'), h('button', { type: 'button', onClick: async () => {
+        let notice;
+        try { await navigator.clipboard.writeText(go.code); notice = '配对码已复制。'; }
+        catch { notice = '复制失败，请手动输入配对码。'; }
+        setData(old => ({ ...old, notice }));
+      } }, '复制配对码')))),
+    id === 'diagnostics' && card(
+      row('最近一次 Relay 请求', '只显示诊断指标，不包含正文、图片或密钥。', button('刷新', 'diagnostics')),
+      h('pre', { className: 'zm-settings-report' }, data.diagnostics?.report || data.diagnostics?.error || '正在加载诊断信息…'),
+      h('div', { className: 'zm-settings-inline' }, button('复制诊断信息', 'copyReport', { disabled: !data.diagnostics?.report }), data.diagnostics?.history && button('复制图片恢复说明', 'copyHistory'))),
+    id === 'updates' && card(
+      row('当前版本', update.current || '正在加载…', button('检查更新', 'checkUpdates')),
+      row('更新状态', update.message || '尚未检查更新。', update.available && update.windows ? ask('winUpdate', '下载并重启') : update.ready ? ask('install', '重启并更新') : null),
+      (confirm === 'install' && update.ready || confirm === 'winUpdate' && update.available) && confirmation,
+      update.notes && h('pre', { className: 'zm-settings-report' }, update.notes),
+      update.windows === false && row('自动更新', update.auto ? '已开启' : '已关闭', h('button', { type: 'button', role: 'switch', 'aria-label': '自动更新', 'aria-checked': !!update.auto, onClick: () => send('autoUpdate', !update.auto) })),
+      update.windows === false && row('回滚上一版本', '回滚前请结束正在运行的任务。', ask('rollback', '回滚')),
+      confirm === 'rollback' && update.windows === false && confirmation),
+    id === 'support' && card(
+      row('使用指南', '了解工作台与常用功能。', button('查看指南', 'guide')),
+      row('问题反馈', '在 GitHub 反馈问题或建议。', button('前往 GitHub', 'feedback'))),
+    data.notice && h('p', { className: 'zm-settings-notice', role: 'status' }, data.notice));
+}
+
+module.exports = { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISettings };

@@ -1,0 +1,26 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const asar = require('@electron/asar');
+const { packWindowsApp } = require('./windows-asar.cjs');
+test('Windows ASAR retains physical plugin, native engine and legacy update metadata', async t => {
+  const resources = await fs.mkdtemp(path.join(os.tmpdir(), 'asar-test-'));
+  t.after(() => fs.rm(resources, {recursive:true, force:true}));
+  const app = path.join(resources, 'app');
+  const put = async (name, value) => { const p=path.join(app,name); await fs.mkdir(path.dirname(p),{recursive:true}); await fs.writeFile(p,value); };
+  await put('package.json', '{"version":"1"}');
+  await put('desktop.mjs', 'entry');
+  await put('node_modules/@deepseek-ai/libreoffice-kit/lib/index.js', 'return require.resolve(`${name}/package.json`);');
+  await put('node_modules/@deepseek-ai/libreoffice-kit-win32-x64/package.json', '{}');
+  await put('node_modules/@deepseek-ai/libreoffice-kit-win32-x64/program/data.xml', 'office');
+  await put('node_modules/native/bin/addon.node', 'native');
+  for (const name of ['@zmzai/go-bridge', 'ws', 'zod']) await put(`node_modules/${name}/package.json`, '{}');
+  await packWindowsApp(resources);
+  assert.equal(await fs.readFile(path.join(app,'package.json'),'utf8'), '{"version":"1"}');
+  await fs.access(path.join(app,'node_modules/@zmzai/go-bridge/package.json'));
+  await fs.access(path.join(resources,'app.asar.unpacked/node_modules/@deepseek-ai/libreoffice-kit-win32-x64/program/data.xml'));
+  await fs.access(path.join(resources,'app.asar.unpacked/node_modules/native/bin/addon.node'));
+  assert.match(asar.extractFile(path.join(resources,'app.asar'), path.join('node_modules', '@deepseek-ai', 'libreoffice-kit', 'lib', 'index.js')).toString(), /asar\.unpacked/);
+});

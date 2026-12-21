@@ -12,6 +12,7 @@ if (process.isMainFrame && location.hostname === '127.0.0.1') {
     if (name) currentName = name;
     decorate();
   });
+  ipcRenderer.on('code:open-settings', (_event, target) => window.dispatchEvent(new CustomEvent('zmzai-open-settings', { detail: target })));
   window.addEventListener('DOMContentLoaded', () => {
     if (document.querySelector('#login')) return;
     decorate();
@@ -23,5 +24,10 @@ if (process.isMainFrame && location.hostname === '127.0.0.1') {
   contextBridge.exposeInMainWorld('zmzaiAccount', {
     show: () => ipcRenderer.send('code:account', 'show'),
     logout: () => ipcRenderer.send('code:account', 'logout'),
+  });
+  const actions = new Set(['load','account','activity','billing','diagnostics','copyReport','copyHistory','pair','checkUpdates','autoUpdate','install','rollback','logout','winUpdate','guide','feedback']);
+  contextBridge.exposeInMainWorld('zmzaiSettings', {
+    send: (action, value) => { if (actions.has(action)) ipcRenderer.send('code:settings', action, value); },
+    subscribe: fn => { const listener = (_event, kind, value) => fn(kind, value); ipcRenderer.on('code:settings-data', listener); return () => ipcRenderer.removeListener('code:settings-data', listener); },
   });
 }

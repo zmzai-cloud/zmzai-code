@@ -76,6 +76,9 @@ jobs:
       - name: Windows 更新确认、目录替换与失败恢复
         if: runner.os == 'Windows'
         run: node --test --test-name-pattern='Windows' electron/windows-install.source-test.cjs electron/updater.source-test.cjs
+      - name: Windows ASAR 打包验证
+        if: runner.os == 'Windows'
+        run: node --test scripts/windows-asar.test.cjs
       - name: 构建 Windows x64 便携 ZIP
         if: runner.os == 'Windows'
         run: npm run build:win
