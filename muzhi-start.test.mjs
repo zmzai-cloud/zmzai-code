@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { startDsh } from './muzhi-start.mjs';
 
 test('DSH 启动配置映射模型并只传入临时令牌', async t => {
@@ -38,7 +37,6 @@ test('DSH 启动配置映射模型并只传入临时令牌', async t => {
   assert.match(result.url, /^http:\/\/127\.0\.0\.1:\d+\/\?token=fake$/);
 });
 
-const goBridgeDir = fileURLToPath(new URL('../zmzai-go/bridge', import.meta.url));
 const fakeChild = (dir) => join(dir, 'fake-dsh.cjs');
 const fakeChildSource = (dir) => `const fs=require('fs'); const i=process.argv.indexOf('--port'); fs.writeFileSync(${JSON.stringify(join(dir, 'env.json'))}, JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => /^ZMZAI_GO_|^DSH_HOME$|^ZMZAI_RELAY_API_KEY$/.test(k))))); console.log('dsh web: http://127.0.0.1:'+process.argv[i+1]+'/?token=fake'); setInterval(()=>{},1000);`;
 
@@ -48,7 +46,8 @@ test('ZMZAI Go：桥接插件链接进 profile，patch 行启用，子进程只�
   t.after(() => rm(dir, { recursive: true, force: true }));
   assert.equal(await prepareGo({ url: 'http://127.0.0.1:1', mintGoTicket: async () => ({ ticket: 't' }) }, dir, { bridgeDir: join(dir, 'missing') }), null, '插件不存在时静默关闭');
   const gateway = { url: 'http://127.0.0.1:4321', mintGoTicket: async deviceId => { assert.match(deviceId, /^[0-9a-f-]{36}$/); return { ticket: 'one-time-ticket', expiresAt: 1 }; } };
-  const go = await prepareGo(gateway, join(dir, 'home'), { bridgeDir: goBridgeDir, serverUrl: 'https://go.example' });
+  // 不指定桥接目录：走 prepareGo 的默认值，也就是生产用的已安装的包（npm ci 之后一定在）
+  const go = await prepareGo(gateway, join(dir, 'home'), { serverUrl: 'https://go.example' });
   assert.equal(go.patch.insert[0].name, '@zmzai/go-bridge');
   assert.deepEqual(go.patch.insert[0].inject, ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry']);
   assert.equal(go.env.ZMZAI_GO_TICKET, 'one-time-ticket');
@@ -56,7 +55,7 @@ test('ZMZAI Go：桥接插件链接进 profile，patch 行启用，子进程只�
   assert.equal(go.env.ZMZAI_GO_TICKET_URL, `http://127.0.0.1:4321/zmzai-go/ticket?deviceId=${go.deviceId}`);
   await access(join(dir, 'home', 'profiles', 'web', 'node_modules', '@zmzai', 'go-bridge', 'package.json'), undefined);
   // 签票失败（未登录 / 服务不可达）不影响启用，插件会靠续签地址自行恢复
-  const offline = await prepareGo({ url: 'http://127.0.0.1:4321', mintGoTicket: async () => { throw new Error('请先登录'); } }, join(dir, 'home'), { bridgeDir: goBridgeDir, log: () => {} });
+  const offline = await prepareGo({ url: 'http://127.0.0.1:4321', mintGoTicket: async () => { throw new Error('请先登录'); } }, join(dir, 'home'), { log: () => {} });
   assert.equal(offline.env.ZMZAI_GO_TICKET, undefined);
   assert.ok(offline.env.ZMZAI_GO_TICKET_URL);
   // 再次调用：同一台电脑身份稳定
@@ -67,7 +66,7 @@ test('ZMZAI Go：startDsh 写入 patch 行并把票据环境变量交给子进�
   const dir = await mkdtemp(join(tmpdir(), 'go-start-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(fakeChild(dir), fakeChildSource(dir));
-  const result = await startDsh({ models: [{ model: 'demo' }] }, { url: 'http://127.0.0.1:1234', capability: 'temporary-capability', mintGoTicket: async () => ({ ticket: 'one-time-ticket' }) }, { homeDir: join(dir, 'home'), dshPath: fakeChild(dir), goBridgeDir });
+  const result = await startDsh({ models: [{ model: 'demo' }] }, { url: 'http://127.0.0.1:1234', capability: 'temporary-capability', mintGoTicket: async () => ({ ticket: 'one-time-ticket' }) }, { homeDir: join(dir, 'home'), dshPath: fakeChild(dir) });
   t.after(() => result.child.kill('SIGTERM'));
   const config = JSON.parse(await readFile(join(dir, 'home/cordis.patch.yml'), 'utf8'));
   const row = config.flatMap(entry => Array.isArray(entry.insert) ? entry.insert : []).find(row => row.id === 'zmzai-go');
