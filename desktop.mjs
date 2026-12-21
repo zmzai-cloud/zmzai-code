@@ -7,7 +7,7 @@ import { createDesktopPolicy } from './desktop-policy.mjs';
 import { buildZMZAITheme } from './zmzai-theme.mjs';
 import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
-import { windowsUpdatePrompt } from './electron/windows-update.mjs';
+import { pairingImage } from './electron/go-pairing.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -36,6 +36,19 @@ const shutdown = createShutdown({ stopBackend, updater, exit: () => app.exit(0),
 });
 
 let activeStreams = 0, profile;
+let settingsAccount = 0, settingsDiagnostics = 0, settingsPairing = false, lastSettingsReport = '', lastSettingsHistory = '';
+function settingsData(kind, value) {
+  if (window && !window.isDestroyed() && dshOrigin && new URL(window.webContents.getURL()).origin === dshOrigin) window.webContents.send('code:settings-data', kind, value);
+}
+function openWorkbenchSettings(target = 'general') {
+  if (!window || window.isDestroyed() || !dshOrigin) return;
+  restoreWindow();
+  window.webContents.send('code:open-settings', target);
+}
+function settingsUpdate(state = updater.getState()) {
+  const messages = { idle:'尚未检查更新。', checking:'正在检查更新…', available:`发现新版本 ${state.version || ''}`, downloading:`正在下载 ${Math.floor(state.percent || 0)}%`, preparing:'正在准备更新…', ready:`${state.version || '新版本'} 已准备好`, current:'当前已是最新版本。', paused:'更新已暂停。', unavailable:'当前运行环境不支持更新。' };
+  settingsData('update', { current: app.getVersion(), windows, auto: !windows && updater.autoUpdateEnabled(), available: state.status === 'available', ready: state.status === 'ready', message: state.error || messages[state.status] || state.status, notes: notesText(state) });
+}
 function notesText(state) {
   return state.releaseNotes?.sections.map(section =>
     [section.title, ...section.items.map(item => '• ' + item)].join('\n')).join('\n\n') || '';
@@ -51,16 +64,9 @@ async function canRestart() {
   } catch { return false; }
 }
 
-const checkWindows = windowsUpdatePrompt({
-  updater, current: app.getVersion(), canRestart,
-  isVisible: () => window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && !loginWindow,
-  show: options => {
-    if (window && !window.isDestroyed() && !quitting) return dialog.showMessageBox(window, options);
-  },
-});
-
 function updateStatus(state) {
   if (!window || window.isDestroyed() || quitting) return;
+  settingsUpdate(state);
   const downloading = state.status === 'downloading';
   if (windows) {
     const item = Menu.getApplicationMenu()?.getMenuItemById('check-updates');
@@ -83,55 +89,9 @@ function updateStatus(state) {
   if (state.status === 'ready' && Notification.isSupported()) {
     const notice = new Notification({ title: `ZMZAI Code ${state.version} 已下载`,
       body: '完成当前任务后，可在应用菜单选择「重启并更新」。', silent: true });
-    notice.on('click', () => { if (window && !quitting) void installUpdate(); });
+    notice.on('click', () => { if (window && !quitting) openWorkbenchSettings('updates'); });
     notice.show();
   }
-}
-
-async function checkUpdates() {
-  if (windows) return checkWindows(true);
-  const state = await updater.check({ manual: true });
-  const text = state.status === 'available' ? `发现版本 ${state.version}，正在后台下载。`
-    : state.status === 'checking' ? '正在检查更新…'
-    : state.status === 'downloading' ? `正在下载版本 ${state.version}，已完成 ${Math.floor(state.percent)}%。`
-    : state.status === 'paused' ? '更新下载已暂停。'
-    : state.status === 'current' ? '当前已是最新版本。'
-      : state.status === 'ready' ? `版本 ${state.version} 已准备好，可重启安装。`
-        : state.error || '暂时无法检查更新。';
-  if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: state.status === 'error' ? 'warning' : 'info', message: '检查更新', detail: [text, notesText(state)].filter(Boolean).join('\n\n') });
-}
-
-async function installUpdate() {
-  if (updater.getState().status === 'ready') {
-    if (!window || window.isDestroyed()) return;
-    const state = updater.getState();
-    const answer = await dialog.showMessageBox(window, {
-      message: `重启并更新至 ${state.version}？`,
-      detail: [notesText(state), '请先保存工作，并确认所有会话和后台任务已经结束。'].filter(Boolean).join('\n\n'),
-      buttons: ['稍后', '重启并更新'], defaultId: 0, cancelId: 0,
-    });
-    if (answer.response !== 1) return;
-    if (!await updater.install(canRestart) && window && !window.isDestroyed()) {
-      await dialog.showMessageBox(window, { type: 'warning', message: '更新未安装', detail: updater.getState().error || '工作台正在运行任务或暂时无法确认任务状态，请稍后重试。' });
-    }
-    return;
-  }
-  if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: 'info', message: '暂无可安装的更新' });
-}
-
-async function rollbackUpdate() {
-  if (updater.canRollback() && window && !window.isDestroyed()) {
-    const result = await dialog.showMessageBox(window, { type: 'question', message: '回滚到上一版本并退出？',
-      detail: '请先保存工作。回滚后将暂停自动更新，避免再次安装当前版本。旧版没有自动更新开关时，可从官网获取新版本。',
-      buttons: ['取消', '回滚并退出'], defaultId: 0, cancelId: 0 });
-    if (result.response !== 1) return;
-    if (!await canRestart()) {
-      await dialog.showMessageBox(window, { message: '请等待任务结束后再回滚。' });
-      return;
-    }
-    if (updater.rollback()) return;
-  }
-  if (window && !window.isDestroyed()) await dialog.showMessageBox(window, { type: 'info', message: '没有可回滚的上一版本' });
 }
 
 function reauthenticate(url) {
@@ -150,58 +110,9 @@ function reauthenticate(url) {
   void login.loadURL(url);
 }
 
-// ZMZAI Go 说明与配对入口。说明只用系统对话框；配对码由后端向 Go 服务换取后回传。
-async function showZMZAIgo() {
-  if (!window || window.isDestroyed()) return;
-  restoreWindow();
-  const answer = await dialog.showMessageBox(window, { type: 'info', message: 'ZMZAI Go', detail:
-    '离开电脑，任务继续。手机打开 go.zmzai.cloud 登录同一个 ZMZAI 账号，就能继续这台电脑上的会话、查看进度、处理授权。\n\n'
-    + '· 模型、Relay 计费和付费工具都在这台电脑上执行，手机不接触密钥\n'
-    + '· 连接经 TLS 加密，由 ZMZAI Go 服务器中转；这台电脑需要保持开机联网\n'
-    + '· 远程终端不开放；每台手机都要扫过这台电脑的配对码，可在手机上随时撤销',
-    buttons: ['知道了', '连接手机…'], cancelId: 0, defaultId: 0 });
-  if (answer.response === 1 && backend?.connected) backend.send({ type: 'go-pairing' });
-}
-
-async function showGoPairing(result) {
-  if (!window || window.isDestroyed()) return;
-  if (result.error || !/^\d{8}$/.test(result.code ?? '')) {
-    return dialog.showMessageBox(window, { type: 'warning', message: '暂时无法生成配对码', detail: result.error || 'Go 服务没有返回配对码，请稍后重试。' });
-  }
-  await dialog.showMessageBox(window, { type: 'info', message: '用手机连接这台电脑', detail:
-    `1. 手机打开 ${result.url?.split('#')[0] ?? 'https://go.zmzai.cloud/pair'}\n`
-    + `2. 输入配对码：  ${result.code.slice(0, 4)} ${result.code.slice(4)}\n\n`
-    + '配对码 10 分钟内有效，只能使用一次；手机必须登录与这台电脑相同的 ZMZAI 账号。',
-    buttons: ['完成', '复制配对码'], cancelId: 0, defaultId: 0 }).then(({ response }) => { if (response === 1) clipboard.writeText(result.code); });
-}
-
-async function showAccount(info) {
-  if (!window || window.isDestroyed()) return;
-  // Same unit conversion used by the Relay dashboard.
-  const detail = info.error || (profile ? profile.name+' · '+profile.email+'\n\n':'') + '可用余额  ¥' + (info.availableMicros * 8 / 1e6).toFixed(2)
-    + '\n本次登录已成功发起 ' + info.requests + ' 次模型请求，含自动生成标题等请求。'
-    + (info.tools ? '\nMCP 工具已成功调用 ' + info.mcpCalls + ' 次，合计 ¥' + (info.mcpMicros / 125000).toFixed(6)
-      + '\n' + info.tools.map(t => t.name + '  ¥' + (t.priceMicros / 125000).toFixed(6) + '/次').join('\n') : '')
-    + '\n每轮 Token 用量可在消息底部查看，实际费用以 Relay 账单为准。';
-  const result = await dialog.showMessageBox(window, { type: 'info', message: '账户与用量', detail,
-    buttons: info.error ? ['知道了'] : ['完成','查看用量明细','充值'], cancelId: 0, defaultId: 0 });
-  if (result.response > 0) await shell.openExternal('https://relay.zmzai.cloud/dashboard/' + (result.response === 1 ? 'activity' : 'billing'));
-}
-
-async function showDiagnostics({ data, history }) {
-  if (!window || window.isDestroyed() || quitting) return;
-  const report = requestReport(app.getVersion(), data);
-  const note = historyNote(history);
-  const answer = await dialog.showMessageBox(window, {
-    message: '请求诊断', detail: [report, note, '仅复制诊断指标，不含正文、图片、图片标识或密钥。'].filter(Boolean).join('\n\n'),
-    buttons: data ? ['关闭', '复制诊断信息', ...(note ? ['复制图片恢复说明'] : [])] : ['关闭'], cancelId: 0, defaultId: 0,
-  });
-  if (answer.response === 1) clipboard.writeText(report);
-  if (answer.response === 2 && note) clipboard.writeText(note);
-}
-
 function startBackend() {
   activeStreams = 0; profile = null;
+  settingsAccount = 0; settingsDiagnostics = 0; settingsPairing = false; lastSettingsReport = ''; lastSettingsHistory = '';
   policy.reset();
   dshOrigin = undefined;
   backend = spawn(process.execPath, [join(root, 'muzhi-start.mjs')], {
@@ -222,7 +133,9 @@ function startBackend() {
       if (target.origin === 'https://auth.zmzai.cloud' && target.pathname === '/desktop') {
         void shell.openExternal(target.href).catch(() => dialog.showErrorBox('无法打开浏览器', '请改用邮箱登录。'));
       }
-    } else if (message?.type === 'diagnostics') void showDiagnostics(message);
+    } else if (message?.type === 'diagnostics') {
+      if (settingsDiagnostics > 0) { settingsDiagnostics--; lastSettingsReport = requestReport(app.getVersion(), message.data); lastSettingsHistory = historyNote(message.history); settingsData('diagnostics', { report: lastSettingsReport, history: lastSettingsHistory }); }
+    }
     else if (message?.type === 'large-request' && Notification.isSupported() && dshOrigin) {
       new Notification({ title: '本次请求较大或图片较多', body: '可从会话菜单选择「轻量续接」。在「请求诊断」中查看体积与旧图恢复说明。' }).show();
     } else if (message?.type === 'activity') activeStreams = message.count;
@@ -240,9 +153,30 @@ function startBackend() {
           app.quit();
         });
       }
-    } else if (message?.type === 'account') void showAccount(message);
-    else if (message?.type === 'go-pairing') void showGoPairing(message);
-    else if (message?.type === 'session-expired' && !loggingOut) reauthenticate(message.url);
+    } else if (message?.type === 'account') {
+      if (settingsAccount > 0) {
+        settingsAccount--;
+        settingsData('account', {
+          name: profile?.name, email: profile?.email, error: message.error,
+          balance: Number.isFinite(message.availableMicros) ? (message.availableMicros * 8 / 1e6).toFixed(2) : undefined,
+          requests: message.requests, mcpCalls: message.mcpCalls,
+          mcpCost: Number.isFinite(message.mcpMicros) ? (message.mcpMicros / 125000).toFixed(6) : undefined,
+          tools: Array.isArray(message.tools) ? message.tools.map(t => ({ name: t.name, price: (t.priceMicros / 125000).toFixed(6) })) : [],
+        });
+      }
+    }
+    else if (message?.type === 'go-pairing') {
+      if (settingsPairing) {
+        settingsPairing = false;
+        if (message.error) settingsData('go', { error: message.error });
+        else void pairingImage(message).then(data => settingsData('go', data)).catch(() => settingsData('go', { error: '二维码生成失败，请稍后重试。' }));
+      }
+    }
+    else if (message?.type === 'session-expired' && !loggingOut) {
+      settingsAccount = 0;
+      settingsData('account', { error: '登录已过期，请重新登录。' });
+      reauthenticate(message.url);
+    }
     else if (message?.type === 'session-restored') {
       loginWindow?.close();
       if (window && !window.isDestroyed()) void dialog.showMessageBox(window, { message: '登录已恢复', detail: '原工作台已保留，可在当前会话中重试未完成的任务。' });
@@ -276,17 +210,11 @@ async function logout() {
   if (!backend?.connected || loggingOut || !dshOrigin || confirming || quitting) return;
   confirming = true;
   try {
-    if (!await canRestart()) {
-      await dialog.showMessageBox(window,{message:'请先结束正在进行的任务',detail:'完成或停止任务后，再退出登录。'});
+    if (!await canRestart() || !backend?.connected) {
+      settingsData('notice', '请先结束正在进行的任务，再退出登录。');
       return;
     }
-    const answer = await dialog.showMessageBox(window, {
-      type:'question', message:profile ? '退出 '+profile.name+' 的登录？' : '退出 ZMZAI Code 登录？',
-      detail:'将清除这台电脑上的登录状态，保留本地项目和会话记录。浏览器中的账号不会退出。',
-      buttons:['取消','退出登录'], defaultId:0, cancelId:0,
-    });
-    if (answer.response !== 1 || !backend?.connected || !await canRestart()) return;
-  } finally { confirming=false; }
+  } finally { confirming = false; }
   loginWindow?.close();
   loggingOut = true; logoutResult = undefined;
   backend.send({ type: 'logout' });
@@ -321,20 +249,70 @@ function createWindow() {
   ipcMain.on('code:account',(event,action)=>{
     if (!window || !dshOrigin || event.sender!==window.webContents ||
         event.senderFrame!==window.webContents.mainFrame || new URL(event.senderFrame.url).origin!==dshOrigin) return;
-    if (action==='show' && backend?.connected) backend.send({type:'account'});
-    if (action==='logout') void logout();
+    if (action === 'show' || action === 'logout') openWorkbenchSettings(action === 'show' ? 'usage' : 'logout');
+  });
+  ipcMain.on('code:settings', async (event, action, value) => {
+    if (!window || !dshOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || new URL(event.senderFrame.url).origin !== dshOrigin) return;
+    try {
+      if (action === 'load') settingsUpdate();
+      else if (action === 'account' || action === 'diagnostics') {
+        if (!backend?.connected) return settingsData(action, { error: '本地服务暂不可用。' });
+        if (action === 'account') settingsAccount++;
+        else settingsDiagnostics++;
+        backend.send({ type: action });
+      } else if (action === 'pair' && !settingsPairing) {
+        if (!backend?.connected) return settingsData('go', { error: '本地服务暂不可用，请稍后重试。' });
+        settingsPairing = true;
+        settingsData('go', { busy: true });
+        backend.send({ type: 'go-pairing' });
+      } else if (action === 'activity' || action === 'billing') {
+        await shell.openExternal('https://relay.zmzai.cloud/dashboard/' + action);
+      } else if (action === 'guide' || action === 'feedback') {
+        await shell.openExternal('https://github.com/zmzai-cloud/zmzai-code' + (action === 'guide' ? '#readme' : '/issues'));
+      } else if (action === 'copyReport' && lastSettingsReport) {
+        clipboard.writeText(lastSettingsReport);
+        settingsData('notice', '诊断信息已复制。');
+      } else if (action === 'copyHistory' && lastSettingsHistory) {
+        clipboard.writeText(lastSettingsHistory);
+        settingsData('notice', '图片恢复说明已复制。');
+      } else if (action === 'checkUpdates') {
+        await updater.check({ manual: true });
+        settingsUpdate();
+      } else if (action === 'autoUpdate' && !windows && typeof value === 'boolean') {
+        if (!updater.setAutoUpdateEnabled(value)) settingsData('notice', '自动更新设置未保存。');
+        else if (value && !alternateHome) void updater.check({ manual: true });
+        settingsUpdate();
+      } else if (action === 'logout') await logout();
+      else if (action === 'install') {
+        if (updater.getState().status !== 'ready' || !await updater.install(canRestart))
+          settingsData('notice', updater.getState().error || '更新未安装，请先结束正在运行的任务。');
+      } else if (action === 'rollback' && !windows) {
+        if (!await canRestart() || !updater.canRollback() || !updater.rollback())
+          settingsData('notice', '无法回滚，请检查是否有任务运行或可用的上一版本。');
+      } else if (action === 'winUpdate' && windows) {
+        const current = updater.getState();
+        if (current.status !== 'available' || !await canRestart()) return settingsData('notice', '请先结束正在运行的任务并重新检查更新。');
+        const result = await updater.download(current.version);
+        if (result.status !== 'ready' || result.version !== current.version || !await updater.install(canRestart))
+          settingsData('notice', updater.getState().error || '更新未安装。');
+      }
+    } catch { settingsData('notice', '操作未能完成，请稍后重试。'); }
   });
   window.on('closed', () => { window = null; });
   updater.setDataDir(app.getPath('userData'));
   const template = [
     { label: 'ZMZAI Code', submenu: [
-      { label: '关于 ZMZAI Code', click: () => dialog.showMessageBox(window, { message: 'ZMZAI Code ' + app.getVersion(), detail: process.platform === 'win32' ? 'Windows x64 便携版（未签名）\n退出应用后需要重新登录。' : 'macOS · Apple Silicon 调试版\n使用本地签名，尚未经 Apple 公证。' }) },
-      { id: 'account', enabled:false, label: '账户与用量', click: () => { if (backend?.connected) backend.send({ type: 'account' }); } },
-      { id: 'request-diagnostics', enabled:false, label: '请求诊断…', click: () => { if (backend?.connected) backend.send({ type: 'diagnostics' }); } },
-      { id: 'logout', enabled:false, label: '退出登录', click: logout }, { id: 'zmzai-go', enabled:false, label: 'ZMZAI Go…', click: () => { void showZMZAIgo(); } }, { type: 'separator' }, { id: 'check-updates', label: '检查更新', click: () => { void checkUpdates(); } }, { id: 'automatic-update', label: '自动更新', type: 'checkbox', checked: updater.autoUpdateEnabled(), click: item => {
-        if (!updater.setAutoUpdateEnabled(item.checked)) { item.checked = updater.autoUpdateEnabled(); dialog.showErrorBox('设置未保存', '无法保存自动更新偏好，请检查磁盘空间和目录权限。'); }
-        else if (item.checked && !alternateHome) void updater.check({ manual: true });
-      } }, { id: 'install-update', label: '重启并更新', click: () => { void installUpdate(); } }, { id: 'rollback', label: '回滚上一版本', click: () => { void rollbackUpdate(); } }, { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
+      { label: '关于 ZMZAI Code', click: () => openWorkbenchSettings('updates') },
+      { id: 'account', enabled: false, label: '账户与用量', click: () => openWorkbenchSettings('usage') },
+      { id: 'request-diagnostics', enabled: false, label: '请求诊断', click: () => openWorkbenchSettings('diagnostics') },
+      { id: 'logout', enabled: false, label: '退出登录', click: () => openWorkbenchSettings('logout') },
+      { id: 'zmzai-go', enabled: false, label: 'ZMZAI Go', click: () => openWorkbenchSettings('go') },
+      { type: 'separator' },
+      { id: 'check-updates', label: '检查更新', click: () => openWorkbenchSettings('checkUpdates') },
+      { id: 'automatic-update', label: '自动更新', click: () => openWorkbenchSettings('autoUpdate') },
+      { id: 'install-update', label: '重启并更新', click: () => openWorkbenchSettings('installUpdate') },
+      { id: 'rollback', label: '回滚上一版本', click: () => openWorkbenchSettings('rollback') },
+      { type: 'separator' }, { role: 'quit', label: '退出应用' }] },
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] },
     { label: '视图', submenu: [{ role: 'reload', label: '重新加载' }, { role: 'togglefullscreen', label: '切换全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭窗口' }] },
@@ -356,7 +334,7 @@ function createWindow() {
   if (!alternateHome && updater.configure()) {
     const automaticCheck = () => {
       if (quitting) return;
-      if (windows) void checkWindows();
+      if (windows) void updater.check();
       else if (updater.autoUpdateEnabled()) void updater.check();
     };
     const initial = setTimeout(automaticCheck, 5000); initial.unref();

@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 const { handoffDraft, installLightHandoff } = require('./light-handoff.cjs');
+const { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISettings } = require('./zmzai-settings.cjs');
 const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 
 function brandWebEntry(dist) {
@@ -130,19 +131,53 @@ function useSessionMenu(useContextMenu) {
 // the build on upstream drift rather than silently changing unrelated code.
 function customizeWorkbench(name, source, { required = true } = {}) {
   const tag = '/* zmzai-code:workbench */';
+  // A delimited block lets prepare-web update the injected code on every run.
+  function injectSettings(code, anchor, functions) {
+    const start = '/* zmzai-code:settings-start */', end = '/* zmzai-code:settings-end */';
+    if (code.includes(start)) {
+      const i = code.indexOf(start), j = code.indexOf(end, i);
+      if (j < 0) throw Error('设置组件标记不完整');
+      code = code.slice(0, i) + code.slice(j + end.length);
+    }
+    if (required && !code.includes(anchor)) throw Error('工作台设置接口发生变化');
+    return code.replace(anchor, () => start + functions.join('\n') + end + anchor);
+  }
   if (name === 'dsh-client-ui-settings-general') {
     const field = /t\(`general\.currentVersion`,\{version(?::`[\w.+-]+`)?\}\)/g;
     if (required && source.match(field)?.length !== 1) throw Error('无法确认工作台版本栏');
-    return source.replace(field, () => 't(`general.currentVersion`,{version:`' + appVersion + '`})');
+    let result = source.replace(field, () => 't(`general.currentVersion`,{version:`' + appVersion + '`})');
+    // Remove the earlier single-page integration on existing developer installs.
+    result = result.replace(/function ZMZAISettings\(\) \{[\s\S]*?;function GeneralSection\(/, 'function GeneralSection(')
+      .replace('window.zmzaiSettings&&(0,react_jsx_runtime.jsx)(ZMZAISettings,{}),groups.map(', 'groups.map(');
+    const anchor = ',GeneralSection));';
+    if (required && !result.includes(anchor)) throw Error('工作台设置接口发生变化');
+    if (!result.includes(anchor + 'registerZMSettings(ctx);')) result = result.replace(anchor, anchor + 'registerZMSettings(ctx);');
+    return injectSettings(result, 'function GeneralSection(', [zmSections, zmIcon, registerZMSettings, ZMZAISettings]);
   }
   const userIcon = '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconUserOutlineRegular,{size:14})';
   function accountMenu(code) {
-    if (name !== 'dsh-client-ui-settings-account' || code.includes('zmzaiAccount')) return code;
-    const menu = code.replace('...signedIn?[{id:`signout`',
-      '...window.zmzaiAccount?[{id:`usage`,label:`账户与用量`,icon:' + userIcon + '},{id:`help`,label:`使用指南`},{id:`exitAccount`,label:`退出登录`,icon:(0,react_jsx_runtime.jsx)(LogoutIcon,{})}]:signedIn?[{id:`signout`')
-      .replace('else if(id===`contact`||id===`help`)', 'else if(id===`usage`||id===`exitAccount`){setOpen(false);id===`usage`?window.zmzaiAccount.show():window.zmzaiAccount.logout()}else if(id===`contact`||id===`help`)');
-    if (required && (!menu.includes('zmzaiAccount.show()') || !menu.includes('id:`exitAccount`'))) throw Error('工作台账号菜单接口已变化');
-    return menu;
+    if (name !== 'dsh-client-ui-settings-account') return code;
+    const anchor = 'function AccountMenu(';
+    if (required && !code.includes(anchor)) throw Error('工作台菜单接口发生变化');
+    if (!code.includes('/* zmzai-code:settings-start */')) {
+      // Normalize the previous desktop-specific branches, keeping the original
+      // web actions and provider-session sign out intact.
+      const before = 'items:[{id:`settings`', after = '...signedIn?[{id:`signout`';
+      const contact = '{id:`contact`,label:t(`contactUs`),icon:(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconPaperPlaneOutlineRegular,{size:14})}';
+      code = code.replace(/,\.\.\.\(window.zmzaiAccount\?\[\]:\[.*?\]\),\.\.\.window.zmzaiAccount\?.*?:signedIn\?\[\{id:`signout`/, ',' + contact + ',' + after)
+        .replace(/\.\.\.window.zmzaiAccount\?.*?:signedIn\?\[\{id:`signout`/, after)
+        .replace(/else if\((?:id===`usage`|\[`usage`).*?else if\(id===`contact`/, 'else if(id===`contact`')
+        .replace(/\(0,react.useEffect\)\(\(\)=>\{const open=\(\)=>openSettings\([^)]*\);window.addEventListener\(`zmzai-open-settings`.*?\},\[openSettings\]\);/, '');
+      const hook = '(0,react.useEffect)(()=>{const open=e=>{setOpen(false);zmNavigate(openSettings,e.detail)};window.addEventListener(`zmzai-open-settings`,open);return()=>window.removeEventListener(`zmzai-open-settings`,open)},[openSettings]);';
+      const select = 'const selectMenuItem=(0,react.useCallback)(id=>{';
+      const list = 'listClassName:signedIn?';
+      if (required && ![before, after, select, list, 'const closeMenu='].every(key => code.includes(key))) throw Error('工作台菜单接口发生变化');
+      code = code.replace('const closeMenu=', hook + 'const closeMenu=')
+        .replace(select, select + 'if(window.zmzaiSettings){setOpen(false);trigger.current?.focus();zmNavigate(openSettings,id);return}')
+        .replace(list, 'listClassName:window.zmzaiSettings?`zm-account-menu`:signedIn?')
+        .replace(before, 'items:window.zmzaiSettings?zmMenu(trigger,settingsShortcut):[{id:`settings`');
+    }
+    return injectSettings(code, anchor, [zmSections, zmIcon, zmMenu, zmNavigate]);
   }
   let output = source;
   function edit(from, to) {
