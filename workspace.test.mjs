@@ -8,6 +8,10 @@ import { chromium } from 'playwright';
 import pkg from './package.json' with { type: 'json' };
 import branding from './scripts/rebrand-client.cjs';
 
+// 工作台冒烟走的是真实启动路径，桥接插件会跟着启用。把它指向一个没人监听的回环地址：
+// 测试既不去解析、连接生产域名，子进程也不会因为连不上而变慢。
+process.env.ZMZAI_GO_SERVER='http://127.0.0.1:9';
+
 test('轻量续接只在同一工作区的新会话预填草稿，原会话保留', {skip: !process.env.WEB_SMOKE, timeout: 60000}, async t => {
   const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-handoff-')));
   t.after(() => rm(homeDir, {recursive:true, force:true}));
@@ -32,6 +36,8 @@ test('轻量续接只在同一工作区的新会话预填草稿，原会话保�
   const selected = page.locator('[data-row-key^="session:"][aria-selected="true"]');
   await selected.waitFor();
   await page.locator('[data-zmzai-starters] button').first().waitFor();
+  // 元素出现不等于能输入：慢机器上编辑器要晚一点才设上 contenteditable
+  await page.waitForFunction(()=>{const all=document.querySelectorAll('[data-composer-input]');return all[all.length-1]?.isContentEditable===true;},null,{timeout:20000});
   await editor.click();
   await page.keyboard.insertText('检查续接，不要部署');
   await editor.filter({hasText:'检查续接，不要部署'}).waitFor();

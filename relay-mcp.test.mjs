@@ -8,6 +8,10 @@ import { chromium } from 'playwright';
 import { createBlogGateway } from './blog-gateway.mjs';
 import { startDsh,terminateChild } from './muzhi-start.mjs';
 
+// 工作台冒烟走的是真实启动路径，桥接插件会跟着启用。把它指向一个没人监听的回环地址：
+// 测试既不去解析、连接生产域名，子进程也不会因为连不上而变慢。
+process.env.ZMZAI_GO_SERVER='http://127.0.0.1:9';
+
 async function fixture(t, toolCall){
   const paid=[],tools=[],messages=[];
   const server=createServer(async(req,res)=>{
@@ -71,7 +75,10 @@ async function openWorkbench(t, {gateway,catalog}){
   await p.goto(app.url);
   const ed=p.locator('[data-composer-input=true]').last();
   await p.getByRole('button',{name:'继续',exact:true}).first().click({timeout:15000});
-  await ed.waitFor();await p.waitForTimeout(1200);
+  await ed.waitFor();
+  // 元素出现不等于能输入：慢机器上编辑器要晚一点才设上 contenteditable
+  await p.waitForFunction(()=>{const all=document.querySelectorAll('[data-composer-input=true]');return all[all.length-1]?.isContentEditable===true;},null,{timeout:20000});
+  await p.waitForTimeout(1200);
   return {page:p, async send(text){
     await ed.click();await ed.fill(text);await ed.press('End');await ed.press('Space');
     await p.getByRole('button',{name:'发送消息'}).first().click();

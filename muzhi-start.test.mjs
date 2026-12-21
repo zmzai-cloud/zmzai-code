@@ -58,6 +58,12 @@ test('ZMZAI Go：桥接插件链接进 profile，patch 行启用，子进程只�
   const offline = await prepareGo({ url: 'http://127.0.0.1:4321', mintGoTicket: async () => { throw new Error('请先登录'); } }, join(dir, 'home'), { log: () => {} });
   assert.equal(offline.env.ZMZAI_GO_TICKET, undefined);
   assert.ok(offline.env.ZMZAI_GO_TICKET_URL);
+  // 签票卡住（服务端慢或不可达）不能拖住启动：到时限就先不带票据启动，插件靠续签地址自己拿票
+  const began = Date.now();
+  const stuck = await prepareGo({ url: 'http://127.0.0.1:4321', mintGoTicket: () => new Promise(() => {}) }, join(dir, 'home'), { ticketWaitMs: 50 });
+  assert.ok(Date.now() - began < 2000, '启动没有被签票拖住');
+  assert.equal(stuck.env.ZMZAI_GO_TICKET, undefined);
+  assert.ok(stuck.env.ZMZAI_GO_TICKET_URL);
   // 再次调用：同一台电脑身份稳定
   assert.equal(offline.deviceId, go.deviceId);
 });

@@ -49,7 +49,11 @@ export async function linkProfilePlugin(homeDir, name, target) {
 // ZMZAI Go：设备身份由主进程持有（与账号一起保存在 DSH 数据目录）；签一张一次性票据，
 // 连同设备 id 和续签地址交给桥接插件。真实账号 cookie 不进 DSH 子进程。
 // 任何一步失败都只关闭 ZMZAI Go，桌面端照常启动。
-export async function prepareGo(gateway, homeDir, { bridgeDir = join(root, 'node_modules', '@zmzai', 'go-bridge'), serverUrl = process.env.ZMZAI_GO_SERVER || 'https://go.zmzai.cloud', log = () => {} } = {}) {
+// 签票处于启动的关键路径上，最多等这么久：Go 服务端慢或不可达时先启动，
+// 插件启动后靠续签地址自己拿票。等下去只会让所有用户的桌面端一起变慢。
+const GO_TICKET_WAIT_MS = 3000;
+
+export async function prepareGo(gateway, homeDir, { bridgeDir = join(root, 'node_modules', '@zmzai', 'go-bridge'), serverUrl = process.env.ZMZAI_GO_SERVER || 'https://go.zmzai.cloud', ticketWaitMs = GO_TICKET_WAIT_MS, log = () => {} } = {}) {
   try {
     await access(join(bridgeDir, 'package.json'));
     const { loadOrCreateDeviceId } = await import(pathToFileURL(join(bridgeDir, 'lib', 'identity.mjs')).href);
@@ -57,8 +61,12 @@ export async function prepareGo(gateway, homeDir, { bridgeDir = join(root, 'node
     await linkProfilePlugin(homeDir, '@zmzai/go-bridge', bridgeDir);
     const appVersion = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version ?? '0.0.0';
     let ticket = null;
-    try { ticket = await gateway.mintGoTicket(deviceId); }
-    catch (error) { log(`ZMZAI Go 暂不可用（${error.message}），电脑上的工作不受影响，手机暂时无法连接。`); }
+    try {
+      ticket = await Promise.race([
+        gateway.mintGoTicket(deviceId),
+        new Promise((_, reject) => { setTimeout(() => reject(new Error('签票超时')), ticketWaitMs).unref?.(); }),
+      ]);
+    } catch (error) { log(`ZMZAI Go 暂不可用（${error.message}），电脑上的工作不受影响，手机暂时无法连接。`); }
     return {
       deviceId,
       patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry'], config: { enabled: true } }] },
