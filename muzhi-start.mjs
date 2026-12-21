@@ -53,7 +53,7 @@ export async function linkProfilePlugin(homeDir, name, target) {
 // 插件启动后靠续签地址自己拿票。等下去只会让所有用户的桌面端一起变慢。
 const GO_TICKET_WAIT_MS = 3000;
 
-export async function prepareGo(gateway, homeDir, { bridgeDir = join(root, 'node_modules', '@zmzai', 'go-bridge'), serverUrl = process.env.ZMZAI_GO_SERVER || 'https://go.zmzai.cloud', ticketWaitMs = GO_TICKET_WAIT_MS, log = () => {} } = {}) {
+export async function prepareGo(gateway, homeDir, { bridgeDir = join(process.platform === 'win32' && root.endsWith('.asar') ? join(dirname(root), 'app') : root, 'node_modules', '@zmzai', 'go-bridge'), serverUrl = process.env.ZMZAI_GO_SERVER || 'https://go.zmzai.cloud', ticketWaitMs = GO_TICKET_WAIT_MS, log = () => {} } = {}) {
   try {
     await access(join(bridgeDir, 'package.json'));
     const { loadOrCreateDeviceId } = await import(pathToFileURL(join(bridgeDir, 'lib', 'identity.mjs')).href);

@@ -16,13 +16,13 @@ async function verify() {
   try {
     execFileSync('7z', ['x', resolve('dist', winName), '-o' + bundle, '-y']);
     const executablePath = join(bundle, 'ZMZAI Code.exe');
-    const root = join(bundle, 'resources', 'app');
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json')));
+    const root = join(bundle, 'resources', 'app.asar');
+    const pkg = JSON.parse(readFileSync(join(bundle, 'resources', 'app', 'package.json')));
     assert.equal(pkg.name, 'zmzai-code');
     assert.equal(pkg.version, version);
     assert.equal(pkg.updatePublicKey, process.env.UPDATE_PUBLIC_KEY || undefined);
-    for (const path of [executablePath, join(root, 'node_modules/node-pty/prebuilds/win32-x64/conpty.node'),
-      join(root, 'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node')]) {
+    for (const path of [executablePath, join(root + '.unpacked', 'node_modules/node-pty/prebuilds/win32-x64/conpty.node'),
+      join(root + '.unpacked', 'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node')]) {
       const pe = readFileSync(path);
       const start = pe.readUInt32LE(0x3c);
       assert.equal(pe.readUInt32LE(start), 0x4550);
@@ -30,6 +30,9 @@ async function verify() {
     }
     execFileSync(executablePath, [join(__dirname, 'packaged-harness.mjs'), root], {
       cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 60000,
+    });
+    execFileSync(executablePath, [join(__dirname, 'packaged-windows-smoke.mjs'), root], {
+      cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 180000,
     });
     const profile = join(home, 'profile');
     if (pkg.updatePublicKey) {
