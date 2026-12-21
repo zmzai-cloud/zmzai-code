@@ -28,3 +28,5 @@ const converter = await office.createConverter();
 try { await converter.render({inputPath, outputPath}); assert.equal((await readFile(outputPath)).subarray(0, 5).toString(), '%PDF-'); }
 finally { await converter.dispose(); }
 console.log('已验证 Windows 终端及 Office 文档转换');
+// Native libraries may keep Windows worker handles open after disposal.
+process.exit(0);

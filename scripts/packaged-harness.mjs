@@ -37,10 +37,10 @@ try {
     {
       homeDir, settings,
       workspace: join(process.cwd(), 'project'),
-      onChild: proc => { child = proc; if (goServer) proc.stderr.on('data', data => process.stderr.write(data)); },
+      onChild: proc => { child = proc; if (goServer) { proc.stderr.on('data', data => process.stderr.write(data)); proc.stdout.on('data', data => process.stdout.write(data)); } },
     },
   );
-  if (goServer) { assert.ok(go, 'Go 插件未初始化'); assert.equal((await goHello).deviceId, go); }
+  if (goServer) { assert.ok(go, 'Go 插件未初始化'); console.log('已启动工作台，等待 Go 握手'); assert.equal((await goHello).deviceId, go); }
   // The browser normally exchanges the one-time URL for a session cookie.
   const signal = AbortSignal.timeout(10000);
   const login = await fetch(url, { redirect: 'manual', signal });
