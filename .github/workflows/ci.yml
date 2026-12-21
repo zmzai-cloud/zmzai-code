@@ -6,15 +6,9 @@ on:
   pull_request:
     paths-ignore: ['website/**', '.github/workflows/website.yml']
   workflow_dispatch:
-    inputs:
-      windows_artifact_run:
-        description: "复用指定运行的 Windows 调试包"
-        required: false
-        type: string
   workflow_call:
 permissions:
   contents: read
-  actions: read
 jobs:
   build:
     name: ${{ matrix.target }}
@@ -86,24 +80,8 @@ jobs:
         if: runner.os == 'Windows'
         run: node --test scripts/windows-asar.test.cjs
       - name: 构建 Windows x64 便携 ZIP
-        if: runner.os == 'Windows' && inputs.windows_artifact_run == ''
+        if: runner.os == 'Windows'
         run: npm run build:win
-      - name: 复用 Windows 调试包
-        if: runner.os == 'Windows' && inputs.windows_artifact_run != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-asar-debug
-          path: dist
-          run-id: ${{ inputs.windows_artifact_run }}
-          github-token: ${{ github.token }}
-      - name: 保存 Windows 调试包
-        if: runner.os == 'Windows' && github.ref == 'refs/heads/fix/windows-asar-extraction'
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-asar-debug
-          path: dist/ZMZAI-Code-*-Windows-x64.zip
-          compression-level: 0
-          retention-days: 1
       - name: Windows 解压、架构与登录窗口验收
         if: runner.os == 'Windows'
         run: node scripts/verify-win.cjs "$BUILD_TAG"
