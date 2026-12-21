@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
+import { readFile, readlink, realpath } from 'node:fs/promises';
 
 const entry = pathToFileURL(join(process.argv[2], 'muzhi-start.mjs'));
 const { startDsh, terminateChild } = await import(entry.href);
@@ -17,8 +18,9 @@ if (process.platform === 'win32') {
   goServer = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(goServer, 'listening');
   process.env.ZMZAI_GO_SERVER = `ws://127.0.0.1:${goServer.address().port}`;
+  process.env.ZMZAI_GO_LOG_LEVEL = 'debug';
   goHello = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error('Go 插件未连接测试服务')), 90000);
+    const timer = setTimeout(() => reject(Error('Go 插件未连接测试服务')), 20000);
     goServer.once('connection', (socket, request) => {
       try { assert.equal(request.headers.authorization, 'Bearer fixture-ticket'); }
       catch (error) { clearTimeout(timer); reject(error); return; }
@@ -40,7 +42,7 @@ try {
       onChild: proc => { child = proc; if (goServer) { proc.stderr.on('data', data => process.stderr.write(data)); proc.stdout.on('data', data => process.stdout.write(data)); } },
     },
   );
-  if (goServer) { assert.ok(go, 'Go 插件未初始化'); console.log('已启动工作台，等待 Go 握手'); assert.equal((await goHello).deviceId, go); }
+  if (goServer) { assert.ok(go, 'Go 插件未初始化'); const link = join(homeDir, 'profiles', 'web', 'node_modules', '@zmzai', 'go-bridge'); console.log('Go 联接', await readlink(link), await realpath(link)); const rows = JSON.parse(await readFile(join(settings.dir, 'cordis.patch.yml'), 'utf8')); console.log('Go 配置', JSON.stringify(rows.find(row => row.insert?.some(item => item.id === 'zmzai-go')))); const plugin = await import(pathToFileURL(join(await realpath(link), 'index.mjs')).href); console.log('Go 入口', plugin.name, typeof plugin.apply); console.log('已启动工作台，等待 Go 握手'); assert.equal((await goHello).deviceId, go); }
   // The browser normally exchanges the one-time URL for a session cookie.
   const signal = AbortSignal.timeout(10000);
   const login = await fetch(url, { redirect: 'manual', signal });
