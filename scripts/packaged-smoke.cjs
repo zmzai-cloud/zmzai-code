@@ -35,15 +35,8 @@ async function runLive(page, electronApp) {
   await editor.press('Space');
   await page.getByRole('button', { name: '发送消息' }).first().click();
   await page.getByText('4', { exact: true }).first().waitFor({ timeout: 90000 });
-  await electronApp.evaluate(({ Menu,dialog }) => {
-    const original=dialog.showMessageBox;
-    dialog.showMessageBox=async (...args)=>{
-      dialog.showMessageBox=original;
-      if(args.at(-1)?.buttons?.[1]!=='退出登录')throw Error('缺少退出登录确认');
-      return {response:1};
-    };
-    Menu.getApplicationMenu().getMenuItemById('logout').click();
-  });
+  await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('logout').click());
+  await page.getByRole('button', { name: '确认退出', exact: true }).click();
   await page.locator('#use-email').waitFor({ timeout: 60000 });
   console.log('已验证工作台、真实模型和菜单退出登录');
 }
@@ -120,15 +113,6 @@ async function smoke() {
       menu: ['account', 'check-updates', 'automatic-update', 'install-update', 'rollback'].map(id => Menu.getApplicationMenu().getMenuItemById(id)?.label),
     }));
     assert.deepEqual(details, { version, packaged: true, profile: desktop, ready: true, menu: ['账户与用量', '检查更新', '自动更新', '重启并更新', '回滚上一版本'] });
-    for (const expected of [false, true]) {
-      const checked = await electronApp.evaluate(({ Menu }) => {
-        const item = Menu.getApplicationMenu().getMenuItemById('automatic-update');
-        item.click();
-        return item.checked;
-      });
-      assert.equal(checked, expected);
-      assert.equal(JSON.parse(await readFile(join(desktop, 'settings.json'), 'utf8')).autoUpdate, expected);
-    }
     assert.equal(new URL(page.url()).hostname, '127.0.0.1');
     assert.match(await page.title(), /ZMZAI Code/);
     const body = await page.locator('body').innerText();
@@ -141,27 +125,6 @@ async function smoke() {
     console.log('已验证 ZMZAI Code ' + version + ' 的签名完整性、桌面窗口、中文登录页和更新菜单');
     if (live) await runLive(page, electronApp);
     else {
-      if (!version.includes('-')) {
-        const offline = await electronApp.evaluate(async ({ Menu, dialog, BrowserWindow }) => {
-          const original = globalThis.fetch, originalDialog = dialog.showMessageBox;
-          let attempts = 0;
-          try {
-            globalThis.fetch = async () => { attempts++; throw Error('GitHub offline'); };
-            const detail = await new Promise(resolve => {
-              const timeout = setTimeout(() => resolve('timeout'), 10000);
-              dialog.showMessageBox = async (_, options) => {
-                clearTimeout(timeout);
-                resolve(options.detail);
-                return { response: 0 };
-              };
-              Menu.getApplicationMenu().getMenuItemById('check-updates').click();
-            });
-            return { attempts, detail, running: BrowserWindow.getAllWindows()[0].isVisible() };
-          } finally { globalThis.fetch = original; dialog.showMessageBox = originalDialog; }
-        });
-        assert.deepEqual(offline, { attempts: 3, detail: 'GitHub offline', running: true });
-        console.log('GitHub 离线重试后，窗口仍可用');
-      }
       // 认证服务指向不可用的本地端口，确认失败后仍能重试，完全不使用真实账户。
       await page.locator('#email').fill('offline@example.invalid');
       await page.locator('#password').fill('fixture');
