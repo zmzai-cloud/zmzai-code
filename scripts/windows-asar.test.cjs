@@ -22,5 +22,5 @@ test('Windows ASAR retains physical plugin, native engine and legacy update meta
   await fs.access(path.join(app,'node_modules/@zmzai/go-bridge/package.json'));
   await fs.access(path.join(resources,'app.asar.unpacked/node_modules/@deepseek-ai/libreoffice-kit-win32-x64/program/data.xml'));
   await fs.access(path.join(resources,'app.asar.unpacked/node_modules/native/bin/addon.node'));
-  assert.match(asar.extractFile(path.join(resources,'app.asar'), 'node_modules/@deepseek-ai/libreoffice-kit/lib/index.js').toString(), /asar\.unpacked/);
+  assert.match(asar.extractFile(path.join(resources,'app.asar'), path.join('node_modules', '@deepseek-ai', 'libreoffice-kit', 'lib', 'index.js')).toString(), /asar\.unpacked/);
 });
