@@ -6,8 +6,10 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import { readFile, readlink, realpath } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 
-const entry = pathToFileURL(join(process.argv[2], 'muzhi-start.mjs'));
+const runtimeRoot = process.platform === 'win32' ? realpathSync.native(process.argv[2]) : process.argv[2];
+const entry = pathToFileURL(join(runtimeRoot, 'muzhi-start.mjs'));
 const { startDsh, terminateChild } = await import(entry.href);
 const { accountSettings } = await import(new URL('./model-settings.mjs',entry));
 const homeDir = join(process.cwd(), 'harness');
