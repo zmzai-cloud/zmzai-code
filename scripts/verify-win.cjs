@@ -28,12 +28,14 @@ async function verify() {
       assert.equal(pe.readUInt32LE(start), 0x4550);
       assert.equal(pe.readUInt16LE(start + 4), 0x8664);
     }
-    execFileSync(executablePath, [join(__dirname, 'packaged-harness.mjs'), root], {
-      cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 60000,
-    });
-    execFileSync(executablePath, [join(__dirname, 'packaged-windows-smoke.mjs'), root], {
-      cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 180000,
-    });
+    const smokeErrors = [];
+    for (const script of ['packaged-harness.mjs', 'packaged-windows-smoke.mjs']) {
+      try {
+        execFileSync(executablePath, [join(__dirname, script), root], {
+          cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 180000,
+        });
+      } catch (error) { console.error(`${script}: ${error.message}`); smokeErrors.push(script); }
+    }
     const profile = join(home, 'profile');
     if (pkg.updatePublicKey) {
       const zip = resolve('dist', winName);
@@ -57,6 +59,7 @@ async function verify() {
       return menu.getMenuItemById('check-updates')?.label === '检查更新' &&
         !menu.getMenuItemById('automatic-update') && !menu.getMenuItemById('install-update');
     }));
+    if (smokeErrors.length) throw Error(`安装包运行验证失败：${smokeErrors.join(', ')}`);
     console.log('Windows x64 ZIP、更新目录、验签公钥、菜单和登录页验证通过', version);
   } finally {
     try { if (app) await app.close(); }

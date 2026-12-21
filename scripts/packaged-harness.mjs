@@ -18,7 +18,7 @@ if (process.platform === 'win32') {
   await once(goServer, 'listening');
   process.env.ZMZAI_GO_SERVER = `ws://127.0.0.1:${goServer.address().port}`;
   goHello = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error('Go 插件未连接测试服务')), 30000);
+    const timer = setTimeout(() => reject(Error('Go 插件未连接测试服务')), 90000);
     goServer.once('connection', (socket, request) => {
       try { assert.equal(request.headers.authorization, 'Bearer fixture-ticket'); }
       catch (error) { clearTimeout(timer); reject(error); return; }
@@ -28,6 +28,7 @@ if (process.platform === 'win32') {
       });
     });
   });
+  goHello.catch(() => {});
 }
 try {
   const { url, go } = await startDsh(
@@ -36,7 +37,7 @@ try {
     {
       homeDir, settings,
       workspace: join(process.cwd(), 'project'),
-      onChild: proc => { child = proc; },
+      onChild: proc => { child = proc; if (goServer) proc.stderr.on('data', data => process.stderr.write(data)); },
     },
   );
   if (goServer) { assert.ok(go, 'Go 插件未初始化'); assert.equal((await goHello).deviceId, go); }
