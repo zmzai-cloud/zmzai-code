@@ -1,6 +1,7 @@
 import { accountSettings, writeModelSettings } from './model-settings.mjs';
 import { relayTools } from './relay-mcp.mjs';
 import { access, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -12,7 +13,10 @@ import { createLoginHandler } from './blog-web.mjs';
 import { sandboxProfile } from './compare-sandbox.mjs';
 import { createKeychainStore } from './keychain-store.mjs';
 
-const root = dirname(fileURLToPath(import.meta.url));
+const moduleRoot = dirname(fileURLToPath(import.meta.url));
+// DSH canonicalizes its Windows entry; use the same path for the preload so
+// its module hooks and the CLI do not load separate copies via 8.3 aliases.
+const root = process.platform === 'win32' ? realpathSync.native(moduleRoot) : moduleRoot;
 export function resolveBlogUrl(env = process.env) {
   return env.AUTH_URL || env.BLOG_URL || env.MUZHI_URL || 'https://auth.zmzai.cloud';
 }
@@ -158,7 +162,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   delete childEnv.ZMZAI_MODEL_HOME;
   if (settings) childEnv.ZMZAI_MODEL_HOME = settings.dir;
   const port = await freePort();
-  const args = ['--import', new URL('./workspace-bootstrap.mjs', import.meta.url).href, dshPath, 'web', '--port', String(port), '--no-open'];
+  const args = ['--import', pathToFileURL(join(root, 'workspace-bootstrap.mjs')).href, dshPath, 'web', '--port', String(port), '--no-open'];
   const command = sandboxDirs ? '/usr/bin/sandbox-exec' : executable;
   const launchArgs = sandboxDirs ? ['-p', sandboxProfile(sandboxDirs), executable, ...args] : args;
   const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...childEnv, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability }, stdio: ['ignore', 'pipe', 'pipe'] });
