@@ -16,7 +16,8 @@ async function packWindowsApp(resources) {
   const saved = path.join(resources, 'app-source');
   fs.renameSync(app, saved);
   fs.mkdirSync(app);
-  fs.copyFileSync(path.join(saved, 'package.json'), path.join(app, 'package.json'));
+  // Older updaters inspect package.json; electron-builder validates this entry.
+  for (const name of ['package.json', 'desktop.mjs']) fs.copyFileSync(path.join(saved, name), path.join(app, name));
   for (const name of ['@zmzai/go-bridge', 'ws', 'zod']) {
     const target = path.join(app, 'node_modules', name);
     fs.mkdirSync(path.dirname(target), { recursive: true });

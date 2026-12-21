@@ -11,6 +11,7 @@ test('Windows ASAR retains physical plugin, native engine and legacy update meta
   const app = path.join(resources, 'app');
   const put = async (name, value) => { const p=path.join(app,name); await fs.mkdir(path.dirname(p),{recursive:true}); await fs.writeFile(p,value); };
   await put('package.json', '{"version":"1"}');
+  await put('desktop.mjs', 'entry');
   await put('node_modules/@deepseek-ai/libreoffice-kit/lib/index.js', 'return require.resolve(`${name}/package.json`);');
   await put('node_modules/@deepseek-ai/libreoffice-kit-win32-x64/package.json', '{}');
   await put('node_modules/@deepseek-ai/libreoffice-kit-win32-x64/program/data.xml', 'office');
