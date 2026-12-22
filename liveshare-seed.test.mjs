@@ -19,7 +19,7 @@ test('全新安装预填固定 Relay，升级时仅纠正默认地址', async t 
 
   const previous = {
     ...seeded,
-    relayUrl: 'http://127.0.0.1:6170',
+    relayUrl: 'https://relay.zmzai.cloud/liveshare',
     shares: [{ shareId: 'existing' }],
     pendingRemovals: [{ shareId: 'pending' }],
   };
@@ -43,7 +43,7 @@ test('上游 Host 阻止改址或清空，弹窗地址为只读且构建可重�
   const client = lockRelayDialog(await readFile(require.resolve(pkg + '/client'), 'utf8'));
   assert.equal(lockRelayHost(host), host);
   assert.equal(lockRelayDialog(client), client);
-  assert.match(client, /value:"https:\/\/relay\.zmzai\.cloud\/liveshare",readOnly:true/);
+  assert.match(client, /value:"https:\/\/code\.zmzai\.cloud\/liveshare\/",readOnly:true/);
   assert.doesNotMatch(client, /title:relayDraft,placeholder:t\(`dialog\.relayUnset`\)/);
   assert.doesNotThrow(() => new Script(client));
 
@@ -52,6 +52,6 @@ test('上游 Host 阻止改址或清空，弹窗地址为只读且构建可重�
   const select = new Script(`let relayOverride, effectiveRelay; const RemoteError = Error; ${declaration} selectRelayAddress;`)
     .runInNewContext();
   assert.throws(() => select(undefined), /liveshareShares\/relay-locked/);
-  assert.throws(() => select('http://localhost:6170'), /liveshareShares\/relay-locked/);
+  assert.throws(() => select('https://relay.zmzai.cloud/liveshare'), /liveshareShares\/relay-locked/);
   assert.doesNotThrow(() => select(LIVESHARE_RELAY_URL));
 });

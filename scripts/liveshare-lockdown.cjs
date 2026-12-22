@@ -21,7 +21,7 @@ function lockRelayHost(source) {
 
 function lockRelayDialog(source) {
   const before = 'value:relayDraft,disabled:relayBusy,"aria-label":t(`dialog.relay`),title:relayDraft,placeholder:t(`dialog.relayUnset`),onChange:onRelayChange,onBlur:onRelayBlur,onKeyDown:onRelayKeyDown';
-  const relay = JSON.stringify(LIVESHARE_RELAY_URL);
+  const relay = JSON.stringify(LIVESHARE_RELAY_URL + '/');
   const after = [`value:${relay}`, 'readOnly:true', '"aria-label":t(`dialog.relay`)', `title:${relay}`].join(',');
   return replaceOnce(source, before, after, '分享弹窗地址');
 }

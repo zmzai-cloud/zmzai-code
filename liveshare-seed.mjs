@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDshHome } from './dsh-home.mjs';
 
-export const LIVESHARE_RELAY_URL = 'https://relay.zmzai.cloud/liveshare';
+export const LIVESHARE_RELAY_URL = 'https://code.zmzai.cloud/liveshare';
 
 // The Seed only migrates the default for new shares. Existing share rows and
 // credentials still belong to the Relay that issued them.
