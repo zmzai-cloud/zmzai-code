@@ -24,6 +24,7 @@ test('DSH 启动配置映射模型并只传入临时令牌', async t => {
   assert.equal(config[0].config.model, 'demo');
   const limits = config[1].config.providers['zmzai-relay'];
   assert.ok(limits.streamIdleTimeoutMs > 325_000, '等待 Relay 的空闲超时处理完再重试');
+  assert.deepEqual(limits.compat, { maxTokensField: 'max_tokens' }, '输出上限走 relay 全程认的 max_tokens 字段，避免 16384 截断');
   assert.equal(limits.maxRequestImageBytes, 20 * 1024 * 1024);
   assert.equal(limits.requestImageBudgetCount, 20);
   assert.equal(limits.requestImageMaxBytes, 524288);
