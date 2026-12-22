@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src https://auth.zmzai.cloud; frame-src blob:; base-uri 'none'; form-action 'none'">
-  <title>产物分享 · ZMZAI Code</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src https://auth.zmzai.cloud; frame-src blob: https://relay.zmzai.cloud/liveshare/; base-uri 'none'; form-action 'none'">
+  <title>分享 · ZMZAI Code</title>
   <link rel="icon" href="/favicon.png" type="image/png">
   <link rel="stylesheet" href="/liveshare/viewer.css">
   <script src="/liveshare/viewer.js" defer></script>
@@ -15,12 +15,12 @@
   <header class="site-header">
     <div class="site-header-inner">
       <a class="wordmark" href="/"><img src="/logo.png" width="32" height="32" alt="">ZMZAI Code</a>
-      <span class="section-name">产物分享</span>
+      <span id="share-kind" class="section-name">分享</span>
     </div>
   </header>
   <main class="layout">
     <section id="status" class="status" aria-busy="true" aria-labelledby="status-title">
-      <h1 id="status-title" aria-live="polite">正在打开产物</h1>
+      <h1 id="status-title" aria-live="polite">正在打开分享</h1>
       <p id="status-detail"></p>
       <a id="sign-in" class="action" hidden>登录后打开</a>
       <button id="retry" type="button" class="action" hidden>重试</button>
@@ -36,6 +36,9 @@
       </div>
       <div id="preview" class="preview"></div>
     </article>
+    <iframe id="session" class="session-frame" title="共享会话" referrerpolicy="no-referrer"
+      sandbox="allow-downloads allow-forms allow-popups allow-same-origin allow-scripts"
+      allow="clipboard-write" hidden></iframe>
   </main>
 </body>
 </html>

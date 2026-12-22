@@ -1,5 +1,7 @@
 const authOrigin = 'https://auth.zmzai.cloud';
-const share = new URLSearchParams(window.location.search).get('share');
+const params = new URLSearchParams(window.location.search);
+const share = params.get('share');
+const shareId = params.get('shareId');
 const status = document.getElementById('status');
 const title = document.getElementById('status-title');
 const detail = document.getElementById('status-detail');
@@ -9,6 +11,7 @@ const article = document.getElementById('artifact');
 const nameLabel = document.getElementById('name');
 const preview = document.getElementById('preview');
 const download = document.getElementById('download');
+const shareKind = document.getElementById('share-kind');
 
 const imageTypes = new Map([
   ['avif', 'image/avif'], ['gif', 'image/gif'], ['jpeg', 'image/jpeg'], ['jpg', 'image/jpeg'],
@@ -117,5 +120,28 @@ async function load() {
   }
 }
 
-retry.addEventListener('click', load);
-load();
+function openSession() {
+  shareKind.textContent = '会话分享';
+  document.title = '会话分享 · ZMZAI Code';
+  if (shareId !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(shareId)) {
+    showStatus('分享链接无效', '请让分享者重新发送完整链接。');
+    return;
+  }
+  // The session shell and plugin bundles are served by the share owner. Their
+  // browsing context must remain on the Relay origin so it cannot act as Code.
+  const upstream = new URL(shareId === null ? '/liveshare/shares' : '/liveshare/', 'https://relay.zmzai.cloud');
+  if (shareId !== null) upstream.searchParams.set('shareId', shareId);
+  const frame = document.getElementById('session');
+  frame.parentElement.classList.add('session-layout');
+  frame.src = upstream.href;
+  status.hidden = true;
+  frame.hidden = false;
+}
+
+if (share === null) {
+  openSession();
+} else {
+  shareKind.textContent = '产物分享';
+  retry.addEventListener('click', load);
+  load();
+}

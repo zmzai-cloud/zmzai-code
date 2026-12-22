@@ -10,8 +10,20 @@ import { validArtifactLink, validateArtifact } from './artifact-share.mjs';
 
 const codeOrigin = 'https://code.zmzai.cloud';
 const authOrigin = 'https://auth.zmzai.cloud';
+const sessionOrigin = 'https://relay.zmzai.cloud';
 const share = 'A'.repeat(32);
 const shareLink = `${codeOrigin}/liveshare/?share=${share}`;
+
+async function serveSharePage(page) {
+  await page.route(codeOrigin + '/**', async route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname === '/liveshare/' ? '/liveshare/index.html' : url.pathname;
+    if (!/^\/(?:liveshare\/(?:index\.html|viewer\.(?:js|css))|logo\.png|favicon\.png|fonts\/misans-regular\.woff2)$/.test(path)) {
+      return route.abort();
+    }
+    await route.fulfill({ path: new URL('./website' + path, import.meta.url).pathname });
+  });
+}
 
 test('上传到 Auth 时保留原字节，服务端链接只接受 Code 域名', async t => {
   const contents = new Uint8Array([115, 0, 255, 3]);
@@ -72,14 +84,7 @@ test('接收页登录返回原产物，HTML 用隔离预览并保留原件下载
   const html = '<h1>交付报告</h1><script>document.body.dataset.executed="yes"</script>';
   const fileName = '交付报告.html';
   let loggedIn = false;
-  await page.route(codeOrigin + '/**', async route => {
-    const url = new URL(route.request().url());
-    const path = url.pathname === '/liveshare/' ? '/liveshare/index.html' : url.pathname;
-    if (!/^\/(?:liveshare\/(?:index\.html|viewer\.(?:js|css))|logo\.png|favicon\.png|fonts\/misans-regular\.woff2)$/.test(path)) {
-      return route.abort();
-    }
-    await route.fulfill({ path: new URL('./website' + path, import.meta.url).pathname });
-  });
+  await serveSharePage(page);
   await page.route(authOrigin + '/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/login') {
@@ -107,7 +112,7 @@ test('接收页登录返回原产物，HTML 用隔离预览并保留原件下载
   await page.getByRole('link', { name: '完成测试登录' }).click();
   await page.getByRole('heading', { name: fileName }).waitFor();
   assert.equal(page.url(), shareLink);
-  const frame = page.frameLocator('iframe');
+  const frame = page.frameLocator('#preview iframe');
   await frame.getByRole('heading', { name: '交付报告' }).waitFor();
   assert.equal(await frame.locator('body').getAttribute('data-executed'), null);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -116,4 +121,33 @@ test('接收页登录返回原产物，HTML 用隔离预览并保留原件下载
   const saved = await downloading;
   assert.equal(saved.suggestedFilename(), fileName);
   assert.equal(await readFile(await saved.path(), 'utf8'), html);
+});
+
+test('会话查看页保留 Code 链接，且与分享者的页面资源跨源隔离', { skip: !process.env.WEB_SMOKE }, async t => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const requested = [];
+  await serveSharePage(page);
+  await page.route(authOrigin + '/**', route => route.abort());
+  await page.route(sessionOrigin + '/**', route => {
+    requested.push(route.request().url());
+    return route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<h1>LiveShare 登录</h1>',
+    });
+  });
+
+  const sessionLink = codeOrigin + '/liveshare/?shareId=test-session-1';
+  await page.goto(sessionLink);
+  const viewer = page.locator('#session');
+  await page.frameLocator('#session').getByRole('heading', { name: 'LiveShare 登录' }).waitFor();
+  assert.equal(page.url(), sessionLink);
+  assert.deepEqual(requested, [sessionOrigin + '/liveshare/?shareId=test-session-1']);
+  assert.equal(await viewer.evaluate(frame => frame.contentDocument === null), true);
+  assert.doesNotMatch(await viewer.getAttribute('sandbox'), /allow-top-navigation/);
+
+  await page.goto(codeOrigin + '/liveshare/');
+  await page.frameLocator('#session').getByRole('heading', { name: 'LiveShare 登录' }).waitFor();
+  assert.equal(requested.at(-1), sessionOrigin + '/liveshare/shares');
 });
