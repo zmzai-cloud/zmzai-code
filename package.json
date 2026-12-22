@@ -31,6 +31,7 @@
     "@deepseek-ai/dsh-bash-local": "0.3.0-rc.2",
     "@deepseek-ai/dsh-compaction": "0.3.0-rc.2",
     "@deepseek-ai/dsh-error": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-experimental-liveshare": "0.3.0-rc.2",
     "@deepseek-ai/dsh-fs": "0.3.0-rc.2",
     "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.2",
     "@deepseek-ai/dsh-jobs": "0.3.0-rc.2",
@@ -72,6 +73,8 @@
     },
     "files": [
       "desktop.mjs",
+      "dsh-home.mjs",
+      "liveshare-seed.mjs",
       "artifact-share.mjs",
       "electron/account-preload.cjs",
       "electron/go-pairing.mjs",

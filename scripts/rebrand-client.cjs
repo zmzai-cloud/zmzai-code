@@ -5,6 +5,7 @@ const { handoffDraft, installLightHandoff } = require('./light-handoff.cjs');
 const { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISettings } = require('./zmzai-settings.cjs');
 const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 const { patchArtifactShareMenu } = require('./artifact-share-menu.cjs');
+const { lockLiveShare } = require('./liveshare-lockdown.cjs');
 
 function brandWebEntry(dist) {
   const entry = path.join(dist, 'index.html');
@@ -395,6 +396,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
     }
   }
   if (requireMarkers && (!markers.has('welcomeBody') || !markers.has('hero.preview'))) throw Error('品牌文案校验失败：上游版本或打包内容发生变化');
+  if (requireMarkers || packages.includes('dsh-experimental-liveshare')) lockLiveShare(root);
   if (requireMarkers || packages.includes('dsh-web-frontend')) brandWebEntry(path.join(scope, 'dsh-web-frontend', 'dist'));
   return { replacements: count, markers: [...markers] };
 }

@@ -9,6 +9,7 @@ import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
 import { pairingImage } from './electron/go-pairing.mjs';
 import { requestArtifactShare, validateArtifact } from './artifact-share.mjs';
+import { seedLiveshareRelay } from './liveshare-seed.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -380,7 +381,10 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', restoreWindow);
   app.on('activate', restoreWindow);
-  app.whenReady().then(createWindow);
+  app.whenReady().then(async () => {
+    await seedLiveshareRelay();
+    createWindow();
+  });
   app.on('before-quit', event => { event.preventDefault(); quitting = true; void shutdown(); });
   app.on('window-all-closed', () => app.quit());
 }
