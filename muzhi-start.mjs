@@ -126,6 +126,9 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   // idle window plus one heartbeat tick and transport/settlement overhead.
   const relayLimits = {
     streamIdleTimeoutMs: 360_000,
+    // Output-cap field: `max_tokens` is honored end-to-end by the relay chain;
+    // the pi-ai default `max_completion_tokens` ran into 16384 truncations.
+    compat: { maxTokensField: 'max_tokens' },
     // Preserve the default aggregate budget to avoid durable image offload.
     maxRequestImageBytes: 20 * 1024 * 1024, requestImageBudgetCount: 20,
     requestImageMaxBytes: 512 * 1024, requestImagePixelBudget: 2048 * 2048,
