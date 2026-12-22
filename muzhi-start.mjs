@@ -327,6 +327,16 @@ export async function main() {
   process.on('message', async message => {
     if (message?.type === 'shutdown') return stop();
     if (message?.type === 'logout') return logoutDesktop(gateway, stop, send);
+    if (message?.type === 'share-artifact') {
+      const { requestId, name, bytes } = message;
+      try {
+        const url = await gateway.shareArtifact(name, bytes);
+        send({ type: 'artifact-share-result', requestId, url });
+      } catch (error) {
+        send({ type: 'artifact-share-result', requestId, error: error.message });
+      }
+      return;
+    }
     // 桌面菜单「连接手机…」：主进程直接向 Go 服务发起配对，不经过桥接的数据通道。
     if (message?.type === 'go-pairing') {
       if (!goDeviceId) return send({ type: 'go-pairing', error: 'ZMZAI Go 未启用，请重新登录后重试。' });

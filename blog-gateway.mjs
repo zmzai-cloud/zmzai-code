@@ -5,6 +5,7 @@ import { assistedCatalog, assistedModelNames, VisionError, withImageDescriptions
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { validateArtifact, validArtifactLink } from './artifact-share.mjs';
 
 function endpoint(value, allowLoopbackHttp) {
   const url = new URL(value);
@@ -94,6 +95,34 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     const {user}=await response.json();
     if (active!==cookie || !user || typeof user.email!=='string') return null;
     return {id:user.id,name:String(user.name||user.email.split('@')[0]).slice(0,64),email:user.email.slice(0,254)};
+  }
+
+  async function shareArtifact(name, bytes) {
+    validateArtifact(name, bytes);
+    const active = cookie;
+    if (!active) throw Error('请先登录 ZMZAI 账号。');
+    const response = await fetch(new URL('/api/code/artifacts', blog), {
+      method: 'POST',
+      headers: {
+        cookie: active,
+        'content-type': 'application/octet-stream',
+        'x-code-artifact-name': encodeURIComponent(name),
+      },
+      body: bytes,
+      redirect: 'error',
+      signal: AbortSignal.timeout(20000),
+    }).catch(() => { throw Error('暂时无法上传产物，请检查网络后重试。'); });
+    if (response.status === 401) {
+      await expired(active);
+      throw Error('登录已过期，请重新登录后再分享。');
+    }
+    if (active !== cookie) throw Error('账号已切换，请重新分享。');
+    if (response.status === 413) throw Error('产物超过 8 MiB，无法分享。');
+    if (response.status === 429) throw Error('已达到今天的产物分享次数。');
+    if (response.status !== 201) throw Error('服务暂时无法创建分享，请稍后重试。');
+    const result = await response.json().catch(() => null);
+    if (!validArtifactLink(result?.url)) throw Error('服务未返回有效的分享链接。');
+    return result.url;
   }
   async function account() {
     const active = cookie;
@@ -402,5 +431,5 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   }
   address = `http://127.0.0.1:${server.address().port}`;
-  return { url: address, capability, pathCapability, login, models, account, profile, diagnostics, configureCustomProviders, restore, logout, clear, mintGoTicket, startGoPairing, goHosts, close: () => new Promise(resolve => { resetSession(); server.closeAllConnections(); server.close(resolve); }) };
+  return { url: address, capability, pathCapability, login, models, account, profile, shareArtifact, diagnostics, configureCustomProviders, restore, logout, clear, mintGoTicket, startGoPairing, goHosts, close: () => new Promise(resolve => { resetSession(); server.closeAllConnections(); server.close(resolve); }) };
 }

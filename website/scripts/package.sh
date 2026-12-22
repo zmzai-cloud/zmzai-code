@@ -5,4 +5,5 @@ cd "$(dirname "$0")/.."
 COPYFILE_DISABLE=1 tar -czf site.tgz \
   index.html features.html why.html roadmap.html changelog.html download.html 404.html \
   theme.css theme.js favicon.png apple-touch-icon.png og-image.png logo.png sky.png workbench.png \
-  robots.txt sitemap.xml fonts/*.woff2
+  robots.txt sitemap.xml fonts/*.woff2 \
+  liveshare/index.html liveshare/viewer.css liveshare/viewer.js

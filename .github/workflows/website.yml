@@ -68,6 +68,7 @@ jobs:
         run: |
           ./scripts/guard-pollution.sh --check
           node --check theme.js
+          node --check liveshare/viewer.js
           python3 scripts/check-release.py
           ./scripts/package.sh
 

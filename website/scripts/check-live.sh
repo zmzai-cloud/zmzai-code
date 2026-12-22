@@ -11,6 +11,7 @@ check_file() {
   printf 'OK /%s\n' "$1"
 }
 check_file '' index.html
+check_file 'liveshare/' liveshare/index.html
 tar -tzf site.tgz | while IFS= read -r file; do
   check_file "$file" "$file"
 done

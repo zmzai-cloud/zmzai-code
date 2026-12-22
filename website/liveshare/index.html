@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src https://auth.zmzai.cloud; frame-src blob:; base-uri 'none'; form-action 'none'">
+  <title>产物分享 · ZMZAI Code</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/liveshare/viewer.css">
+  <script src="/liveshare/viewer.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="wordmark" href="/"><img src="/logo.png" width="32" height="32" alt="">ZMZAI Code</a>
+      <span class="section-name">产物分享</span>
+    </div>
+  </header>
+  <main class="layout">
+    <section id="status" class="status" aria-busy="true" aria-labelledby="status-title">
+      <h1 id="status-title" aria-live="polite">正在打开产物</h1>
+      <p id="status-detail"></p>
+      <a id="sign-in" class="action" hidden>登录后打开</a>
+      <button id="retry" type="button" class="action" hidden>重试</button>
+      <noscript><p>请启用 JavaScript 后重新打开分享链接。</p></noscript>
+    </section>
+    <article id="artifact" hidden aria-labelledby="name">
+      <div class="artifact-heading">
+        <div>
+          <h1 id="name" tabindex="-1"></h1>
+          <p id="metadata" class="metadata"></p>
+        </div>
+        <a id="download" class="action">下载原文件</a>
+      </div>
+      <div id="preview" class="preview"></div>
+    </article>
+  </main>
+</body>
+</html>

@@ -16,7 +16,7 @@
     "prebuild:mac": "node node_modules/electron/install.js && swiftc -O keychain-helper.swift -o assets/keychain-helper",
     "prebuild:mac:dir": "node node_modules/electron/install.js && swiftc -O keychain-helper.swift -o assets/keychain-helper",
     "pretest:web": "node scripts/prepare-web.cjs",
-    "test:web": "WEB_SMOKE=1 node --test workspace.test.mjs relay-mcp.test.mjs",
+    "test:web": "WEB_SMOKE=1 node --test workspace.test.mjs relay-mcp.test.mjs artifact-share.test.mjs",
     "predesktop": "node scripts/prepare-web.cjs",
     "prestart": "node scripts/prepare-web.cjs",
     "build:win": "node scripts/build-win.cjs"
@@ -72,6 +72,7 @@
     },
     "files": [
       "desktop.mjs",
+      "artifact-share.mjs",
       "electron/account-preload.cjs",
       "electron/go-pairing.mjs",
       "desktop-policy.mjs",

@@ -4,6 +4,7 @@ const ts = require('typescript');
 const { handoffDraft, installLightHandoff } = require('./light-handoff.cjs');
 const { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISettings } = require('./zmzai-settings.cjs');
 const { buildZMZAITheme } = require('../zmzai-theme.mjs');
+const { patchArtifactShareMenu } = require('./artifact-share-menu.cjs');
 
 function brandWebEntry(dist) {
   const entry = path.join(dist, 'index.html');
@@ -329,6 +330,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
   const replacements = new Map();
   const activePackages = new Set();
   const packages = fs.readdirSync(scope).filter(name => name.startsWith('dsh-'));
+  if (packages.includes('dsh-client-ui-file-actions')) activePackages.add('dsh-client-ui-file-actions');
   replacements.set('intro\u0000登录后即可使用 ZMZAI Relay 模型。也可以添加其他提供商，单独配置 API 密钥。', '登录后即可使用 ZMZAI Relay 模型。自定义提供商和 API 密钥按账号保存在本机，换设备需重新配置。');
   replacements.set('hero.headline\u0000让想法落地', '今天改点什么？');
   replacements.set('__productTitle\u0000DeepSeek Harness', 'ZMZAI Code');
@@ -384,7 +386,10 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
 
       let output = content;
       for (const edit of edits.sort((a,b) => b.start-a.start)) output = output.slice(0,edit.start)+edit.text+output.slice(edit.end);
-      if (path.basename(file) === 'client.js') output = customizeWorkbench(name, output, { required: requireMarkers });
+      if (path.basename(file) === 'client.js') {
+        output = customizeWorkbench(name, output, { required: requireMarkers });
+        if (name === 'dsh-client-ui-file-actions') output = patchArtifactShareMenu(output, requireMarkers);
+      }
       if (content !== output) fs.writeFileSync(file, output);
       count += edits.length;
     }

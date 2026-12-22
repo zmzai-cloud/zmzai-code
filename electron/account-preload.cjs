@@ -25,6 +25,9 @@ if (process.isMainFrame && location.hostname === '127.0.0.1') {
     show: () => ipcRenderer.send('code:account', 'show'),
     logout: () => ipcRenderer.send('code:account', 'logout'),
   });
+  contextBridge.exposeInMainWorld('zmzaiArtifactShare', {
+    create: (name, bytes) => ipcRenderer.invoke('code:share-artifact', name, bytes),
+  });
   const actions = new Set(['load','account','activity','billing','diagnostics','copyReport','copyHistory','pair','checkUpdates','autoUpdate','install','rollback','logout','winUpdate','guide','feedback']);
   contextBridge.exposeInMainWorld('zmzaiSettings', {
     send: (action, value) => { if (actions.has(action)) ipcRenderer.send('code:settings', action, value); },

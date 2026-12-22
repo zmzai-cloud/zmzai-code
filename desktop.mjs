@@ -8,6 +8,7 @@ import { buildZMZAITheme } from './zmzai-theme.mjs';
 import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
 import { pairingImage } from './electron/go-pairing.mjs';
+import { requestArtifactShare, validateArtifact } from './artifact-share.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -119,6 +120,7 @@ function startBackend() {
     cwd: app.getPath('home'),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    serialization: 'advanced',
   });
   let stderr = '';
   backend.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2048); });
@@ -250,6 +252,37 @@ function createWindow() {
     if (!window || !dshOrigin || event.sender!==window.webContents ||
         event.senderFrame!==window.webContents.mainFrame || new URL(event.senderFrame.url).origin!==dshOrigin) return;
     if (action === 'show' || action === 'logout') openWorkbenchSettings(action === 'show' ? 'usage' : 'logout');
+  });
+  let sharingArtifact = false;
+  ipcMain.handle('code:share-artifact', async (event, name, bytes) => {
+    const trusted = () => window && !window.isDestroyed() && dshOrigin &&
+      event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
+      new URL(event.senderFrame.url).origin === dshOrigin;
+    const child = backend;
+    if (!trusted() || !child?.connected) return { error: '工作台已断开，请重新打开。' };
+    if (sharingArtifact) return { error: '正在创建另一条分享链接。' };
+    sharingArtifact = true;
+    try {
+      validateArtifact(name, bytes);
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'question',
+        message: '分享这个产物？',
+        detail: `${name}\n将上传一份快照。持有链接并登录 ZMZAI 的人可以查看，链接 7 天后失效。`,
+        buttons: ['取消', '创建并复制链接'],
+        defaultId: 1,
+        cancelId: 0,
+      });
+      if (response !== 1) return { cancelled: true };
+      if (!trusted() || backend !== child || !child.connected || loggingOut) return { error: '工作台已断开，请重试。' };
+      const url = await requestArtifactShare(child, name, bytes);
+      if (!trusted() || backend !== child || loggingOut) return { error: '工作台已切换。' };
+      clipboard.writeText(url);
+      return { url };
+    } catch (error) {
+      return { error: error.message };
+    } finally {
+      sharingArtifact = false;
+    }
   });
   ipcMain.on('code:settings', async (event, action, value) => {
     if (!window || !dshOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || new URL(event.senderFrame.url).origin !== dshOrigin) return;
