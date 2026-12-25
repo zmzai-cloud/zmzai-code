@@ -145,7 +145,9 @@ test('会话查看页保留 Code 链接，且与分享者的页面资源跨源�
   assert.equal(page.url(), sessionLink);
   assert.deepEqual(requested, [sessionOrigin + '/liveshare/?shareId=test-session-1']);
   assert.equal(await viewer.evaluate(frame => frame.contentDocument === null), true);
-  assert.doesNotMatch(await viewer.getAttribute('sandbox'), /allow-top-navigation/);
+  const sandbox = await viewer.getAttribute('sandbox');
+  assert.match(sandbox, /(?:^|\s)allow-top-navigation-by-user-activation(?:\s|$)/, '登录后需回到原会话页面');
+  assert.doesNotMatch(sandbox, /(?:^|\s)allow-top-navigation(?:\s|$)/, '不允许脚本自行跳转顶层页面');
 
   await page.goto(codeOrigin + '/liveshare/');
   await page.frameLocator('#session').getByRole('heading', { name: 'LiveShare 登录' }).waitFor();

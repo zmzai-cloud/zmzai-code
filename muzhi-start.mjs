@@ -12,6 +12,8 @@ import { createBlogGateway } from './blog-gateway.mjs';
 import { createLoginHandler } from './blog-web.mjs';
 import { sandboxProfile } from './compare-sandbox.mjs';
 import { createKeychainStore } from './keychain-store.mjs';
+import { resolveDshHome } from './dsh-home.mjs';
+export { resolveDshHome } from './dsh-home.mjs';
 
 const moduleRoot = dirname(fileURLToPath(import.meta.url));
 // DSH canonicalizes its Windows entry; use the same path for the preload so
@@ -21,14 +23,9 @@ export function resolveBlogUrl(env = process.env) {
   return env.AUTH_URL || env.BLOG_URL || env.MUZHI_URL || 'https://auth.zmzai.cloud';
 }
 
-export function resolveDshHome({ platform = process.platform, homeDir = homedir(), env = process.env } = {}) {
-  if (env.ZMZAI_DSH_HOME) return resolve(env.ZMZAI_DSH_HOME);
-  if (platform === 'darwin') return join(homeDir, 'Library', 'Application Support', 'zmzai-dsh');
-  if (platform === 'win32') return join(env.APPDATA || join(homeDir, 'AppData', 'Roaming'), 'zmzai-dsh');
-  return join(env.XDG_DATA_HOME || join(homeDir, '.local', 'share'), 'zmzai-dsh');
-}
 const home = resolveDshHome();
 const runtimeFile = join(home, 'runtime.json');
+const liveShareBundle = '@deepseek-ai/dsh-experimental-liveshare';
 const freePort = () => new Promise((resolve, reject) => { const s = createServer(); s.once('error', reject); s.listen(0, '127.0.0.1', () => { const port = s.address().port; s.close(() => resolve(port)); }); });
 
 export function defaultEffort(model, requested) {
@@ -73,9 +70,9 @@ export async function prepareGo(gateway, homeDir, { bridgeDir = join(process.pla
     } catch (error) { log(`ZMZAI Go 暂不可用（${error.message}），电脑上的工作不受影响，手机暂时无法连接。`); }
     return {
       deviceId,
-      patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry'], config: { enabled: true } }] },
+      patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry', 'modelController'], config: { enabled: true } }] },
       env: {
-        ZMZAI_GO_SERVER: serverUrl, ZMZAI_GO_DEVICE_ID: deviceId, ZMZAI_GO_DEVICE_NAME: hostname(), ZMZAI_GO_HOME: homeDir, ZMZAI_CODE_VERSION: appVersion,
+        ZMZAI_GO_SERVER: serverUrl, ZMZAI_GO_DEVICE_ID: deviceId, ZMZAI_GO_DEVICE_NAME: process.env.ZMZAI_GO_DEVICE_NAME?.trim() || hostname(), ZMZAI_GO_HOME: homeDir, ZMZAI_CODE_VERSION: appVersion,
         ZMZAI_GO_TICKET_URL: `${gateway.url}/zmzai-go/ticket?deviceId=${encodeURIComponent(deviceId)}`,
         ...(ticket?.ticket ? { ZMZAI_GO_TICKET: ticket.ticket } : {}),
       },
@@ -83,7 +80,7 @@ export async function prepareGo(gateway, homeDir, { bridgeDir = join(process.pla
   } catch (error) { log(`ZMZAI Go 未启用：${error.message}`); return null; }
 }
 
-export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, settings, custom, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, extraPatch = [], goBridgeDir, onChild = () => {} } = {}) {
+export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, settings, custom, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, extraPatch = [], goBridgeDir, liveShare = false, onChild = () => {} } = {}) {
   const models = (catalog.models ?? []).filter(m => typeof m.model === 'string').map(m => ({
     id: m.model,
     ...(m.imageReader ? { name: `${m.model}（Flash 辅助识图）` } : {}),
@@ -134,6 +131,14 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     requestImageMaxBytes: 512 * 1024, requestImagePixelBudget: 2048 * 2048,
   };
   const go = await prepareGo(gateway, homeDir, { bridgeDir: goBridgeDir, log: message => console.log(message) });
+  const profileManifest = liveShare
+    ? await readFile(join(homeDir, 'profiles', 'web', 'package.json'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '{}';
+      throw error;
+    })
+    : '{}';
+  const bundles = JSON.parse(profileManifest)?.dsh?.profile?.bundles;
+  const profileHasLiveShare = Array.isArray(bundles) && bundles.includes(liveShareBundle);
   const patch = [
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
     { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', ...relayLimits, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models }, ...customProviders } } },
@@ -144,6 +149,11 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
         startupTimeoutMs: 5000, toolCallTimeoutMs: 60000, failOnStartupError: false },
     }] }] : []),
     ...extraPatch,
+    ...(liveShare && !profileHasLiveShare ? [{ insert: [{
+      id: 'liveshare-share-host',
+      name: liveShareBundle,
+      config: {},
+    }] }] : []),
     ...(go ? [go.patch] : []),
     { id: 'locale', config: { preference: 'zh' } },
     ...['llm-deepseek', 'llm-deepseek-account', 'deepseek-account', 'web-search-deepseek', 'web-deepseek-api',
@@ -161,6 +171,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   const selectedModel = await writeModelSettings(homeDir, settings, patch, { custom, explicitModel: modelId });
   const childEnv = { ...process.env };
   Object.assign(childEnv, go?.env);
+  if (liveShare) childEnv.LIVESHARE_OWNER_STATE_FILE = join(homeDir, 'liveshare', 'owner-shares.json');
   delete childEnv.ZMZAI_CUSTOM_PROVIDERS;
   delete childEnv.ZMZAI_MODEL_HOME;
   if (settings) childEnv.ZMZAI_MODEL_HOME = settings.dir;
@@ -271,6 +282,7 @@ export async function main() {
     const result = await startDsh(catalog, gateway, {
       settings, custom, modelId: process.env.RELAY_MODEL, reasoningEffort: process.env.ZMZAI_REASONING,
       workspace: process.env.ZMZAI_WORKSPACE || (comparison ? process.cwd() : undefined),
+      liveShare: !!process.send,
       ...(comparison ? { sandboxDirs: [process.cwd(), home], tempDir, browserPicker: true } : {}),
     });
     dsh = result.child;

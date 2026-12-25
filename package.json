@@ -31,6 +31,7 @@
     "@deepseek-ai/dsh-bash-local": "0.3.0-rc.2",
     "@deepseek-ai/dsh-compaction": "0.3.0-rc.2",
     "@deepseek-ai/dsh-error": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-experimental-liveshare": "0.3.0-rc.2",
     "@deepseek-ai/dsh-fs": "0.3.0-rc.2",
     "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.2",
     "@deepseek-ai/dsh-jobs": "0.3.0-rc.2",
@@ -50,7 +51,7 @@
     "@deepseek-ai/dsh-web": "0.3.0-rc.2",
     "@deepseek-ai/dsh-workflow": "0.3.0-rc.2",
     "@deepseek-ai/dsh-workspace": "0.3.0-rc.2",
-    "@zmzai/go-bridge": "file:vendor/zmzai-go-bridge-0.1.2.tgz",
+    "@zmzai/go-bridge": "file:vendor/zmzai-go-bridge-0.1.7.tgz",
     "qrcode": "^1.5.4",
     "yaml": "2.9.1"
   },
@@ -72,6 +73,8 @@
     },
     "files": [
       "desktop.mjs",
+      "dsh-home.mjs",
+      "liveshare-seed.mjs",
       "artifact-share.mjs",
       "electron/account-preload.cjs",
       "electron/go-pairing.mjs",
