@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile, realpath, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import { startDsh, terminateChild } from './muzhi-start.mjs';
+import { createBlogGateway } from './blog-gateway.mjs';
+import { relayRefreshPath } from './relay-model-refresh.mjs';
 import { chromium } from 'playwright';
 import pkg from './package.json' with { type: 'json' };
 import branding from './scripts/rebrand-client.cjs';
@@ -274,4 +277,94 @@ test('同一台设备按账号保存自定义模型与密钥，重启和切换�
     await dialog.getByRole('button',{name:/编辑 本地测试渠道/}).click();
     await dialog.getByText('local-model',{exact:true}).waitFor();
   });
+});
+
+test('刷新模型列表在当前工作台替换 Relay 模型并保留草稿和自定义渠道', { skip: !process.env.WEB_SMOKE, timeout: 90000 }, async t => {
+  const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-model-refresh-')));
+  const initial = { models: [{ model: 'retired-relay' }, { model: 'retained-relay' }] };
+  let catalog = initial;
+  let fail = false;
+  let modelReads = 0;
+  const upstream = createServer((req, res) => {
+    if (req.url === '/api/login') {
+      res.setHeader('set-cookie', 'muzhi_session=refresh-fixture; Path=/');
+      res.end('{"ok":true}');
+      return;
+    }
+    if (req.url !== '/v1/models' || req.headers.cookie !== 'muzhi_session=refresh-fixture' || req.headers.authorization) {
+      res.writeHead(401).end();
+      return;
+    }
+    modelReads++;
+    res.writeHead(fail ? 503 : 200, { 'content-type': 'application/json' })
+      .end(JSON.stringify(fail ? { error: 'fixture unavailable' } : catalog));
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${upstream.address().port}`;
+  let gateway, app, browser;
+  t.after(async () => {
+    await browser?.close();
+    if (app) await terminateChild(app.child);
+    await gateway?.close();
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+    await rm(homeDir, { recursive: true, force: true });
+  });
+  gateway = await createBlogGateway({ blogUrl: origin, relayUrl: origin + '/v1', allowLoopbackHttp: true });
+  await gateway.login('fixture@example.test', 'fixture-password');
+  assert.equal((await fetch(gateway.url + '/relay/models')).status, 401);
+  app = await startDsh(await gateway.models(), gateway, {
+    homeDir,
+    workspace: join(homeDir, 'project'),
+    custom: { providers: JSON.stringify([{ name: 'fixture-custom', baseURL: 'https://example.invalid/v1', models: [{ id: 'local-only' }] }]) },
+  });
+  const appOrigin = new URL(app.url).origin;
+  const unauthenticated = await fetch(appOrigin + relayRefreshPath, { method: 'POST' });
+  assert.equal(unauthenticated.status, 401);
+
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(14000);
+  await page.goto(app.url);
+  await page.getByRole('button', { name: '继续', exact: true }).first().click();
+  const session = page.locator('[data-row-key^="session:"][aria-selected="true"]');
+  await session.waitFor();
+  const sessionKey = await session.getAttribute('data-row-key');
+  const draft = page.locator('[data-composer-input]').last();
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-composer-input]')].at(-1)?.isContentEditable);
+  await draft.click();
+  await page.keyboard.insertText('刷新时保留我的草稿');
+  await draft.filter({ hasText: '刷新时保留我的草稿' }).waitFor();
+  await page.getByRole('button', { name: /选择模型.*retired-relay/ }).last().click();
+  const menu = page.locator('[data-model-menu]');
+  const refresh = menu.getByRole('menuitem', { name: '刷新模型列表' });
+
+  fail = true;
+  await refresh.click();
+  await menu.getByRole('alert').getByText('Relay 模型列表读取失败，请稍后重试。').waitFor();
+  assert.equal(modelReads, 2);
+  assert.equal(await draft.innerText(), '刷新时保留我的草稿', '刷新失败后保留草稿');
+  assert.ok(await menu.getByText('retired-relay', { exact: true }).isVisible());
+
+  fail = false;
+  catalog = { models: [
+    { model: 'updated-relay', maxInputTokens: 1000000, maxOutputTokens: 64000, allowedReasoningEfforts: ['low', 'high'] },
+    { model: 'retained-relay' },
+  ] };
+  await refresh.click();
+  await menu.getByRole('status').getByText('已刷新 2 个 Relay 模型').waitFor();
+  assert.equal(modelReads, 3);
+  assert.equal(await draft.innerText(), '刷新时保留我的草稿', '刷新成功后保留草稿');
+  const intoModels = menu.getByRole('menuitem', { name: /^模型/ });
+  if (await intoModels.count()) await intoModels.click();
+  const latest = menu.getByRole('menuitemradio', { name: 'updated-relay' });
+  await latest.waitFor();
+  assert.equal(await menu.getByRole('menuitemradio', { name: 'retired-relay' }).count(), 0);
+  await menu.getByRole('menuitemradio', { name: 'retained-relay' }).waitFor();
+  await menu.getByRole('menuitemradio', { name: 'local-only' }).waitFor();
+  await latest.click();
+  await page.getByRole('button', { name: /选择模型.*updated-relay/ }).last().waitFor();
+  assert.equal(await session.getAttribute('data-row-key'), sessionKey);
+  assert.equal(await draft.innerText(), '刷新时保留我的草稿');
+  assert.equal(app.child.exitCode, null);
 });

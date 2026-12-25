@@ -5,6 +5,7 @@ const { handoffDraft, installLightHandoff } = require('./light-handoff.cjs');
 const { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISettings } = require('./zmzai-settings.cjs');
 const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 const { patchArtifactShareMenu } = require('./artifact-share-menu.cjs');
+const { patchModelRefreshMenu } = require('./model-refresh-menu.cjs');
 const { lockLiveShare } = require('./liveshare-lockdown.cjs');
 
 function brandWebEntry(dist) {
@@ -194,6 +195,7 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     const anchor = 'const forkInjected=()=>({forkSession:';
     edit(anchor, `(${installLightHandoff})(ctx,uiWorkspace,notify,${handoffDraft});` + anchor);
   }
+  if (name === 'dsh-client-ui-model-selection') output = patchModelRefreshMenu(output, required);
   if (source.includes(tag)) return accountMenu(output);
   if (name === 'dsh-client-ui-workspace') {
     // Search results originally only exposed an unarchive button. Share the

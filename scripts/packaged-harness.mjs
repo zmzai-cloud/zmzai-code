@@ -5,13 +5,26 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
 
 const entry = pathToFileURL(join(process.argv[2], 'muzhi-start.mjs'));
 const { startDsh, terminateChild } = await import(entry.href);
 const { accountSettings } = await import(new URL('./model-settings.mjs',entry));
+const { relayRefreshPath } = await import(new URL('./relay-model-refresh.mjs', entry));
 const homeDir = join(process.cwd(), 'harness');
 const settings = await accountSettings(homeDir, 'https://auth.example.test', 'packaged-smoke');
 let child, goServer, goHello;
+const gateway = createServer((request, response) => {
+  if (request.url !== '/relay/models' || request.headers.authorization !== 'Bearer fixture') {
+    response.writeHead(401).end();
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'application/json' })
+    .end(JSON.stringify({ models: [{ model: 'smoke-refreshed' }] }));
+});
+gateway.listen(0, '127.0.0.1');
+await once(gateway, 'listening');
 if (process.platform === 'win32') {
   const { WebSocketServer } = createRequire(join(process.argv[2], 'package.json'))('ws');
   goServer = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -33,7 +46,7 @@ if (process.platform === 'win32') {
 try {
   const { url, go } = await startDsh(
     { models: [{ model: 'smoke' }] },
-    { url: 'http://127.0.0.1:1', capability: 'fixture', mintGoTicket: async () => ({ ticket: 'fixture-ticket' }) },
+    { url: `http://127.0.0.1:${gateway.address().port}`, capability: 'fixture', mintGoTicket: async () => ({ ticket: 'fixture-ticket' }) },
     {
       homeDir, settings,
       workspace: join(process.cwd(), 'project'),
@@ -50,8 +63,18 @@ try {
   const response = await fetch(new URL('/', url), { headers: { cookie }, redirect: 'error', signal });
   assert.equal(response.status, 200);
   assert.match(await response.text(), /<title>ZMZAI Code<\/title>/);
-  console.log('已验证安装包内的 Harness 启动和工作台入口');
+  const refreshed = await fetch(new URL(relayRefreshPath, url), {
+    method: 'POST', headers: { cookie }, redirect: 'error', signal: AbortSignal.timeout(15000),
+  });
+  assert.equal(refreshed.status, 200);
+  assert.deepEqual(await refreshed.json(), { count: 1 });
+  const patch = await readFile(join(settings.dir, 'cordis.patch.yml'), 'utf8');
+  assert.match(patch, /smoke-refreshed/);
+  assert.equal(child.exitCode, null);
+  console.log('已验证安装包内的 Harness 启动、工作台入口和 Relay 模型热刷新');
 } finally {
   await terminateChild(child);
+  gateway.closeAllConnections();
+  await new Promise(resolve => gateway.close(resolve));
   if (goServer) { for (const socket of goServer.clients) socket.terminate(); await new Promise(resolve => goServer.close(resolve)); }
 }

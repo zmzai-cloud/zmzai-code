@@ -1,5 +1,6 @@
 import { accountSettings, writeModelSettings } from './model-settings.mjs';
 import { relayTools } from './relay-mcp.mjs';
+import { relayModelChoices } from './relay-model-refresh.mjs';
 import { access, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -81,14 +82,7 @@ export async function prepareGo(gateway, homeDir, { bridgeDir = join(process.pla
 }
 
 export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, settings, custom, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, extraPatch = [], goBridgeDir, liveShare = false, onChild = () => {} } = {}) {
-  const models = (catalog.models ?? []).filter(m => typeof m.model === 'string').map(m => ({
-    id: m.model,
-    ...(m.imageReader ? { name: `${m.model}（Flash 辅助识图）` } : {}),
-    ...(m.maxInputTokens > 0 ? { contextWindow: m.maxInputTokens } : {}),
-    ...(m.maxOutputTokens > 0 ? { maxTokens: m.maxOutputTokens } : {}),
-    ...(Array.isArray(m.inputModalities) && m.inputModalities.includes('image') ? { input: ['text', 'image'] } : {}),
-    ...(Array.isArray(m.allowedReasoningEfforts) && m.allowedReasoningEfforts.some(x => x !== 'off') ? { reasoningEfforts: Object.fromEntries(m.allowedReasoningEfforts.map(x => [x, x])) } : {}),
-  }));
+  const models = relayModelChoices(catalog);
   if (!models.length) throw new Error('Relay 没有返回可用模型');
   const model = modelId || models[0].id;
   if (!models.some(m => m.id === model)) throw new Error('指定模型不可用');
@@ -148,6 +142,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
         headers: { Authorization: 'Bearer ${credential:ZMZAI_RELAY_API_KEY}' }, expandTemplates: true,
         startupTimeoutMs: 5000, toolCallTimeoutMs: 60000, failOnStartupError: false },
     }] }] : []),
+    { insert: [{ id: 'zmzai-relay-model-refresh', name: pathToFileURL(join(root, 'relay-model-refresh.mjs')).href }] },
     ...extraPatch,
     ...(liveShare && !profileHasLiveShare ? [{ insert: [{
       id: 'liveshare-share-host',
@@ -179,7 +174,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   const args = ['--import', pathToFileURL(join(root, 'workspace-bootstrap.mjs')).href, dshPath, 'web', '--port', String(port), '--no-open'];
   const command = sandboxDirs ? '/usr/bin/sandbox-exec' : executable;
   const launchArgs = sandboxDirs ? ['-p', sandboxProfile(sandboxDirs), executable, ...args] : args;
-  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...childEnv, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...childEnv, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability, ZMZAI_RELAY_GATEWAY_URL: gateway.url }, stdio: ['ignore', 'pipe', 'pipe'] });
   onChild(child);
   const url = await new Promise((resolve, reject) => {
     let output = ''; const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('工作台启动超时')); }, 30000);

@@ -81,6 +81,7 @@
       "desktop-policy.mjs",
       "muzhi-start.mjs",
       "model-settings.mjs",
+      "relay-model-refresh.mjs",
       "blog-gateway.mjs",
       "diagnostics.mjs",
       "request-report.mjs",

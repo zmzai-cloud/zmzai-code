@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { validateArtifact, validArtifactLink } from './artifact-share.mjs';
+import { relayModelChoices } from './relay-model-refresh.mjs';
 
 function endpoint(value, allowLoopbackHttp) {
   const url = new URL(value);
@@ -174,16 +175,20 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     return { ok: true };
   }
   async function clear() { resetSession(); await sessionStore?.delete(); }
-  async function models() {
+  async function models({ refresh = false } = {}) {
     if (!cookie) throw new Error('未登录');
     const active = cookie;
     const response = await fetch(`${relay}/models`, { headers: { cookie, "x-zmzai-code-tools":"1" }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
-    if (response.status === 401 && active === cookie) await clear();
+    if (response.status === 401 && active === cookie) {
+      if (refresh) await expired(active);
+      else await clear();
+    }
     if (!response.ok) throw new Error(`Relay 模型目录请求失败：HTTP ${response.status}`);
     const catalog = await response.json();
     if (active !== cookie) throw Error('登录状态已变更');
-    tools = relayTools(catalog);
     const local = assistedCatalog(catalog);
+    if (refresh && !relayModelChoices(local).length) return local;
+    tools = relayTools(catalog);
     knownModels = new Set(Array.isArray(local?.models) ? local.models.map(m => m?.model)
       .filter(id => typeof id === 'string' && /^[a-z][a-z0-9._-]{0,95}$/i.test(id)) : []);
     assistedNames = assistedModelNames(local);
@@ -236,6 +241,20 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   const server = createServer(async (req, res) => {
     let trace;
     try {
+      if (req.url === '/relay/models' && req.method === 'GET') {
+        if (!cookie || !sameToken(req.headers.authorization, `Bearer ${capability}`)) {
+          res.writeHead(401, { 'cache-control': 'no-store' }).end();
+          return;
+        }
+        try {
+          const catalog = await models({ refresh: true });
+          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+            .end(JSON.stringify({ models: catalog?.models }));
+        } catch {
+          res.writeHead(cookie ? 502 : 401, { 'cache-control': 'no-store' }).end();
+        }
+        return;
+      }
       if (req.url === '/relay/mcp') {
         if (!cookie || !sameToken(req.headers.authorization, 'Bearer '+capability)) return res.writeHead(401).end();
         const active = cookie;

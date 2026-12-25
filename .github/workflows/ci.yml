@@ -68,11 +68,11 @@ jobs:
           else
             PACKAGED_SMOKE=1 node --test --test-name-pattern='真机安装包' electron/updater.source-test.cjs
           fi
-      - name: Windows 会话菜单、归档恢复与账号模型配置
+      - name: Windows 会话菜单、归档恢复、账号模型配置和刷新
         if: runner.os == 'Windows'
         run: |
           node scripts/prepare-web.cjs
-          WEB_SMOKE=1 node --test --test-name-pattern='会话菜单|按账号保存自定义模型' relay-mcp.test.mjs workspace.test.mjs
+          WEB_SMOKE=1 node --test --test-name-pattern='会话菜单|按账号保存自定义模型|刷新模型列表' relay-mcp.test.mjs workspace.test.mjs
       - name: Windows 更新确认、目录替换与失败恢复
         if: runner.os == 'Windows'
         run: node --test --test-name-pattern='Windows' electron/windows-install.source-test.cjs electron/updater.source-test.cjs
