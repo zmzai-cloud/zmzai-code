@@ -23,9 +23,23 @@ import { pickModelPatch } from './zmzai-model.mjs';
 export const ZMZAI_CLI_VERSION = '1.1.6';
 const moduleRoot = dirname(fileURLToPath(import.meta.url));
 
+// 定位内嵌 DSH CLI：优先本包安装树的 node_modules（npm 全局/本地安装独立包时
+// packageRoot 与模块根不同——bin/ 在 packageRoot 下），回退逐级向上找最近
+// 一个含 @deepseek-ai/dsh 的 node_modules（仓库源码运行、pnpm 布局均覆盖）。
 export function resolveDshBin(root = moduleRoot) {
-  const bin = join(root, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
-  return existsSync(bin) ? bin : null;
+  const candidates = [root, dirname(root), dirname(dirname(root))];
+  for (const base of candidates) {
+    const bin = join(base, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+    if (existsSync(bin)) return bin;
+  }
+  let dir = root;
+  while (true) {
+    const bin = join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+    if (existsSync(bin)) return bin;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
 }
 
 export function cliHelp({ version = ZMZAI_CLI_VERSION, bin } = {}) {
