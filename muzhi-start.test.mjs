@@ -50,7 +50,7 @@ test('ZMZAI Go：桥接插件链接进 profile，patch 行启用，子进程只�
   // 不指定桥接目录：走 prepareGo 的默认值，也就是生产用的已安装的包（npm ci 之后一定在）
   const go = await prepareGo(gateway, join(dir, 'home'), { serverUrl: 'https://go.example' });
   assert.equal(go.patch.insert[0].name, '@zmzai/go-bridge');
-  assert.deepEqual(go.patch.insert[0].inject, ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry']);
+  assert.deepEqual(go.patch.insert[0].inject, ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry', 'modelController']);
   assert.equal(go.env.ZMZAI_GO_TICKET, 'one-time-ticket');
   assert.equal(go.env.ZMZAI_GO_SERVER, 'https://go.example');
   assert.equal(go.env.ZMZAI_GO_TICKET_URL, `http://127.0.0.1:4321/zmzai-go/ticket?deviceId=${go.deviceId}`);
@@ -135,7 +135,7 @@ test('关闭工作台等待子进程退出', async () => {
 });
 
 test('仅选择目录允许的推理档，显式选择优先，错误档位不启动', async () => {
-  const { defaultEffort } = await import('./muzhi-start.mjs');
+  const { defaultEffort } = await import('./relay-patch.mjs');
   const model = {id:'glm-5.3-flash',reasoningEfforts:{minimal:'minimal',high:'high'}};
   assert.equal(defaultEffort(model), 'minimal');
   assert.equal(defaultEffort(model,'high'),'high');

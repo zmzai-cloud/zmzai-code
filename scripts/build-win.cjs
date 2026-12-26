@@ -41,6 +41,10 @@ async function main() {
         rebrandClientAssets(app);
         await require('./windows-asar.cjs').packWindowsApp(path.dirname(app));
         const { marker } = require('../electron/windows-install.cjs');
+        // zmzai CLI shim：便携版无安装器，放在应用根目录，用户自行加入 PATH。
+        // 相对路径自引用（%~dp0..），应用移动位置无需改写。
+        fs.copyFileSync(path.join(root, 'assets', 'zmzai.cmd'), path.join(appOutDir, 'zmzai.cmd'));
+        fs.accessSync(path.join(app, 'bin', 'zmzai.mjs'));
         const files = fs.readdirSync(appOutDir).filter(file => file !== marker);
         fs.writeFileSync(path.join(appOutDir, marker), JSON.stringify({ version: pkg.version, arch: 'x64', files }));
       }

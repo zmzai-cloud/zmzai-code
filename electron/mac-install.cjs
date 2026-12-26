@@ -2,6 +2,34 @@ const { basename, dirname, join } = require('node:path');
 const { lstatSync } = require('node:fs');
 
 const APP = 'ZMZAI Code.app';
+// zmzai CLI shim：安装事务成功后指向应用内入口，折页等本地应用在 PATH 或
+// ~/.zmzai/bin 上发现它。/usr/local/bin 可能不可写（无 sudo 权限），失败时
+// 回退用户目录——折页 local_ai.rs 的 find_zmzai_cli 两处都会找。shim 按
+// realpath 解析入口，App 更新换目录后无需重写。
+const CLI_ROOT = '/usr/local/bin';
+const CLI_USER = '$HOME/.zmzai/bin';
+// 内容与 assets/zmzai-shim.sh 保持一致（该文件是给人工/排查用的样板）。
+const CLI_SHIM = [
+  '#!/bin/sh',
+  // Electron 二进制 + ELECTRON_RUN_AS_NODE 即纯 node 运行时：不依赖系统安装的
+  // node（DSH 引擎要求 ^24.22.3 || >=26.13.1，系统 node 版本不可控）。
+  'ELECTRON_RUN_AS_NODE=1 exec "$APP_ROOT/Contents/MacOS/ZMZAI Code" "$APP_ROOT/Contents/Resources/app/bin/zmzai.mjs" "$@"',
+].join('\n');
+// 优先写 /usr/local/bin（可能因无管理员权限失败），失败时回退 ~/.zmzai/bin。
+// 折页 local_ai.rs 的 find_zmzai_cli 两处都会查找；shim 内容含固定 App 路径，
+// bin/zmzai.mjs 自身按 realpath 解析安装树，App 更新后无需重写。
+// 注意 POSIX `!` 优先级高于 `&&`：条件必须整体加括号，否则
+// `if ! mkdir … && { … }` 在 mkdir 成功时右侧整组被跳过。
+function cliShimCommands(root, mode) {
+  if (mode === 'rollback') return [
+    'rm -f ' + shq(`${CLI_ROOT}/zmzai`) + ' || true',
+    'rm -f ' + `${CLI_USER}/zmzai` + ' || true',
+  ];
+  const write = dest => `mkdir -p "$(dirname "${dest}")" && { cat > "${dest}" <<'ZMZAI_EOF'\n${CLI_SHIM.replaceAll('$APP_ROOT', root)}\nZMZAI_EOF\nchmod 0755 "${dest}"; }`;
+  return [
+    `if ! ( ${write(`${CLI_ROOT}/zmzai`)} ) 2>/dev/null; then ( ${write(`${CLI_USER}/zmzai`)} ) || true; fi`,
+  ];
+}
 function shq(value) { return "'" + String(value).replaceAll("'", "'\\''") + "'"; }
 function backupPath(profile) { return join(profile, 'updates', 'rollback.noindex', 'previous.zip'); }
 function hasBackup(profile) {
@@ -82,6 +110,7 @@ function macInstallScript({ root, profile, source, version, mode, preference, sh
     );
     if (rollback) commands.push('rm -f "$backup"');
   }
+  commands.push(...cliShimCommands(root, mode));
   return commands.join('\n');
 }
-module.exports = { APP, backupPath, hasBackup, macInstallScript, shq };
+module.exports = { APP, backupPath, hasBackup, macInstallScript, cliShimCommands, shq };

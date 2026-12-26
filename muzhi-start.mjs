@@ -1,5 +1,5 @@
 import { accountSettings, writeModelSettings } from './model-settings.mjs';
-import { relayTools } from './relay-mcp.mjs';
+import { relayPatchRows } from './relay-patch.mjs';
 import { access, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -30,15 +30,6 @@ export function resolveDshHome({ platform = process.platform, homeDir = homedir(
 const home = resolveDshHome();
 const runtimeFile = join(home, 'runtime.json');
 const freePort = () => new Promise((resolve, reject) => { const s = createServer(); s.once('error', reject); s.listen(0, '127.0.0.1', () => { const port = s.address().port; s.close(() => resolve(port)); }); });
-
-export function defaultEffort(model, requested) {
-  if (requested === 'auto') return undefined;
-  if (requested) {
-    if (!Object.hasOwn(model.reasoningEfforts ?? {}, requested)) throw Error('模型不支持指定的推理强度');
-    return requested;
-  }
-  if (/^glm-5\.[34](?:-flash)?$/.test(model.id) && model.reasoningEfforts?.minimal) return 'minimal';
-}
 
 // DSH 只从安装目录和 profile 目录的 node_modules 解析插件包名。应用自带的插件两处都不在，
 // 启动前把它链接进 web profile；旧版本留下的失效链接一并替换。
@@ -73,9 +64,9 @@ export async function prepareGo(gateway, homeDir, { bridgeDir = join(process.pla
     } catch (error) { log(`ZMZAI Go 暂不可用（${error.message}），电脑上的工作不受影响，手机暂时无法连接。`); }
     return {
       deviceId,
-      patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry'], config: { enabled: true } }] },
+      patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry', 'modelController'], config: { enabled: true } }] },
       env: {
-        ZMZAI_GO_SERVER: serverUrl, ZMZAI_GO_DEVICE_ID: deviceId, ZMZAI_GO_DEVICE_NAME: hostname(), ZMZAI_GO_HOME: homeDir, ZMZAI_CODE_VERSION: appVersion,
+        ZMZAI_GO_SERVER: serverUrl, ZMZAI_GO_DEVICE_ID: deviceId, ZMZAI_GO_DEVICE_NAME: process.env.ZMZAI_GO_DEVICE_NAME?.trim() || hostname(), ZMZAI_GO_HOME: homeDir, ZMZAI_CODE_VERSION: appVersion,
         ZMZAI_GO_TICKET_URL: `${gateway.url}/zmzai-go/ticket?deviceId=${encodeURIComponent(deviceId)}`,
         ...(ticket?.ticket ? { ZMZAI_GO_TICKET: ticket.ticket } : {}),
       },
@@ -84,18 +75,6 @@ export async function prepareGo(gateway, homeDir, { bridgeDir = join(process.pla
 }
 
 export async function startDsh(catalog, gateway, { modelId, reasoningEffort, homeDir = home, settings, custom, workspace = join(homedir(), 'ZMZAI Code', 'default-workspace'), executable = process.execPath, dshPath = join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), sandboxDirs, tempDir, browserPicker = false, extraPatch = [], goBridgeDir, onChild = () => {} } = {}) {
-  const models = (catalog.models ?? []).filter(m => typeof m.model === 'string').map(m => ({
-    id: m.model,
-    ...(m.imageReader ? { name: `${m.model}（Flash 辅助识图）` } : {}),
-    ...(m.maxInputTokens > 0 ? { contextWindow: m.maxInputTokens } : {}),
-    ...(m.maxOutputTokens > 0 ? { maxTokens: m.maxOutputTokens } : {}),
-    ...(Array.isArray(m.inputModalities) && m.inputModalities.includes('image') ? { input: ['text', 'image'] } : {}),
-    ...(Array.isArray(m.allowedReasoningEfforts) && m.allowedReasoningEfforts.some(x => x !== 'off') ? { reasoningEfforts: Object.fromEntries(m.allowedReasoningEfforts.map(x => [x, x])) } : {}),
-  }));
-  if (!models.length) throw new Error('Relay 没有返回可用模型');
-  const model = modelId || models[0].id;
-  if (!models.some(m => m.id === model)) throw new Error('指定模型不可用');
-  const effort = defaultEffort(models.find(m => m.id === model), reasoningEffort);
   await mkdir(homeDir, { recursive: true, mode: 0o700 });
   // 自定义渠道 provider：由 custom-providers.json 注册（账号设置迁移时传入）。
   // baseURL 指向本地网关代理 /custom/<name>，由网关完成纯文本模型的辅助识图
@@ -122,34 +101,15 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
       };
     }
   } catch { /* 配置损坏时不注入，Relay 仍可用 */ }
-  // The SDK watches parsed events, not SSE comments. Allow the server's 300s
-  // idle window plus one heartbeat tick and transport/settlement overhead.
-  const relayLimits = {
-    streamIdleTimeoutMs: 360_000,
-    // Output-cap field: `max_tokens` is honored end-to-end by the relay chain;
-    // the pi-ai default `max_completion_tokens` ran into 16384 truncations.
-    compat: { maxTokensField: 'max_tokens' },
-    // Preserve the default aggregate budget to avoid durable image offload.
-    maxRequestImageBytes: 20 * 1024 * 1024, requestImageBudgetCount: 20,
-    requestImageMaxBytes: 512 * 1024, requestImagePixelBudget: 2048 * 2048,
-  };
   const go = await prepareGo(gateway, homeDir, { bridgeDir: goBridgeDir, log: message => console.log(message) });
+  // 模型目录映射与 patch 行来自共享模块 relay-patch.mjs；CLI（zmzai-cli.mjs）
+  // 与桌面端共用同一份组装，两条链路不再各自维护 provider 行与禁用行。
+  const { rows, tail, model } = relayPatchRows(catalog, { modelId, reasoningEffort, gatewayUrl: gateway.url, customProviders });
   const patch = [
-    { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
-    { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', ...relayLimits, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models }, ...customProviders } } },
-    ...(relayTools(catalog).length ? [{ insert: [{
-      id: 'zmzai-relay-mcp', inject: ['credentials'], name: '@deepseek-ai/dsh-mcp-client',
-      config: { serverName: 'relay', transport: 'streamable-http', url: gateway.url+'/relay/mcp',
-        headers: { Authorization: 'Bearer ${credential:ZMZAI_RELAY_API_KEY}' }, expandTemplates: true,
-        startupTimeoutMs: 5000, toolCallTimeoutMs: 60000, failOnStartupError: false },
-    }] }] : []),
+    ...rows,
     ...extraPatch,
     ...(go ? [go.patch] : []),
-    { id: 'locale', config: { preference: 'zh' } },
-    ...['llm-deepseek', 'llm-deepseek-account', 'deepseek-account', 'web-search-deepseek', 'web-deepseek-api',
-      'ui-message-feedback', 'ui-settings-session-log', 'message-feedback', 'command-feedback',
-      'session-log-deepseek', 'session-telemetry-otel', 'product-analytics', 'desktop-product-telemetry']
-      .map(id => ({ id, disabled: true })),
+    ...tail,
     ...(browserPicker ? [
       { id: 'directory-picker', disabled: true },
       { insert: [
