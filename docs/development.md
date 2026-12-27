@@ -39,7 +39,7 @@ ZMZAI_CODE_ROOT="$PWD" node ../zmzai-go/verify-receipts.mjs
 
 跨端脚本使用两个临时项目、本机模拟账号与模型、真实 DSH 和 Chrome。需先在 Go 的 server 目录安装依赖。通过 `RECEIPT_SHOTS` 指定本地目录可保存任务中心与手机验收卡截图。
 
-1.2.3 使用 DSH `0.4.0-rc.1` 和 Go 桥接 `0.1.16`。在本机 Chrome 以临时项目和模拟模型复测。以下脚本也可以检查解压包，见 [RC10 验收](evaluation-1.2.3-rc.10.md)。
+1.2.3 使用 DSH `0.4.0-rc.1` 和 Go 桥接 `0.1.17`。在本机 Chrome 以临时项目和模拟模型复测。以下脚本也可以检查解压包，见 [RC10 验收](evaluation-1.2.3-rc.10.md)。
 
 ```sh
 node scripts/verify-session-search.mjs
