@@ -1,0 +1,148 @@
+/* Keep the file page and document tabs on the same path and tool baseline. */
+[data-sidebar-right-tab] svg[class*="_folder"][class$="_titleIcon"] { --dsh-file-type-icon-color: var(--zm-action); }
+:is([data-files-page], [data-textpreview-state]) > [class$="_header"] {
+  container: zm-file-header / inline-size;
+  height: 42px; padding-inline: 14px 8px; gap: 3px; border-color: var(--zm-rule);
+}
+:is([data-files-page], [data-textpreview-state]) [data-path-label] {
+  font: 12px/20px var(--zm-code); margin-inline-end: 5px;
+}
+:is([data-files-page], [data-textpreview-state]) [data-path-label] [class$="_directory"] { color: var(--zm-caption); }
+:is([data-files-page], [data-textpreview-state]) [data-path-label] [class$="_name"] { color: var(--zm-ink); font-weight: 570; }
+:is([data-files-page], [data-textpreview-state]) > [class$="_header"] button:where([data-files-reload],[data-files-search-toggle],[data-files-navigator-toggle],[data-document-viewer-menu],[data-textpreview-tool]) {
+  border-radius: 6px; color: var(--zm-muted);
+}
+:is([data-files-page], [data-textpreview-state]) > [class$="_header"] button:is([aria-expanded="true"],[aria-pressed="true"]),
+[data-files-navigator] :is([data-files-search-settings-toggle][aria-expanded="true"],[data-files-show-hidden][aria-pressed="true"]) {
+  color: var(--zm-action); background: var(--zm-tint);
+}
+@container zm-file-header (min-width: 455px) {
+  [data-files-page] button[data-files-search-toggle] {
+    width: auto; max-width: 40%; gap: 6px; padding-inline: 8px;
+    background-color: var(--zm-secondary); font: 500 12px/18px var(--dsw-font-family);
+  }
+  [data-files-search-toggle]::after {
+    content: attr(aria-label); white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+  }
+  [data-files-page] button[data-files-search-toggle]:hover { background-color: var(--zm-selected); }
+}
+
+@container zm-file-header (max-width: 390px) {
+  [data-textpreview-state] [data-textpreview-path][data-path-label] { font-size: 11px; }
+}
+
+/* The same tree appears full-width, beside the preview or over it. Retain
+   the upstream resize handle, pane widths and touch navigation. */
+[data-files-navigator] {
+  --files-search-bar-height: 48px;
+  container: zm-file-tree / inline-size;
+  background-color: var(--zm-paper); color: var(--zm-ink);
+}
+@media (min-width: 768px) {
+  [data-files-navigator]:is([data-files-navigator-mode="push"],[data-files-navigator-mode="overlay"]) {
+    border-radius: 9px; background: var(--zm-surface);
+    box-shadow: 0 0 0 1px var(--zm-rule), 0 3px 10px #1617220a;
+  }
+  [data-files-navigator][data-files-navigator-mode="overlay"] {
+    box-shadow: 0 0 0 1px var(--zm-rule), 0 8px 26px #16172224;
+  }
+}
+[data-files-navigator] [data-files-body] { padding: 7px 4px 10px 8px; }
+[data-files-body] [data-files-entry] > ul {
+  position: relative; padding-inline-start: 18px;
+}
+[data-files-entry] > ul::before {
+  content: ""; pointer-events: none; position: absolute; inset: 1px auto 1px 11px;
+  width: 1px; background: var(--zm-rule);
+}
+[data-files-entry] > div { border-radius: 6px; }
+[data-files-entry] > div > :is(button, span[aria-disabled]) {
+  box-sizing: border-box; min-height: 28px; padding: 4px 8px; gap: 7px;
+  border-radius: 6px; line-height: 1.42; text-align: start;
+}
+[data-files-entry="directory"] > div > button { font-weight: 500; }
+[data-files-entry="directory"] > div > button::before {
+  content: ""; flex: none; box-sizing: border-box; width: 6px; height: 6px;
+  margin-inline: 0 1px; border: solid var(--zm-caption); border-width: 1.4px 1.4px 0 0;
+  transform: rotate(45deg);
+}
+[data-files-entry="directory"] > div > button[aria-expanded="true"]::before {
+  transform: translateY(-1px) rotate(135deg);
+}
+[data-files-entry="directory"] > div > button svg { color: var(--zm-muted); }
+[data-files-entry="directory"] > div > button[aria-expanded="true"] svg { color: var(--zm-action); }
+[data-files-entry]:not([data-files-entry="directory"]) > div > :is(button, span[aria-disabled]) { padding-inline-start: 22px; }
+[data-files-entry] [class$="_fileIcon"] { filter: saturate(.68); }
+[data-files-entry] > div:has(> button[aria-current="true"]) {
+  background-color: var(--zm-tint); color: var(--zm-action); font-weight: 530;
+}
+[data-files-entry] mark {
+  background-color: var(--zm-tint); color: var(--zm-action); font-weight: 600;
+  border-radius: 3px;
+}
+:is([data-files-page], [data-files-navigator], [data-textpreview-state]) button:focus-visible {
+  outline: 2px solid var(--zm-action); outline-offset: -2px;
+}
+
+/* Search and exclusions. The panel shares the search bar's height token. */
+[data-files-navigator] [class$="_searchBar"] { padding: 9px 10px 5px; }
+[data-files-navigator] [class$="_searchField"],
+[data-files-search-settings] [class$="_addRule"] {
+  border: 1px solid var(--zm-rule); border-radius: 7px; background: var(--zm-secondary); padding-inline: 4px;
+}
+[data-files-navigator] [class$="_searchField"]:focus-within,
+[data-files-search-settings] [class$="_addRule"]:focus-within {
+  background: var(--zm-paper); border-color: var(--zm-action);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zm-action) 12%, transparent);
+}
+[data-files-navigator] input::placeholder { color: var(--zm-caption); }
+[data-files-navigator] [data-files-search-status]:not(:empty) {
+  color: var(--zm-caption); padding: 4px 17px 1px; font: 12px/18px var(--dsw-font-family);
+}
+[data-files-navigator] [data-files-search-settings] {
+  border-radius: 9px; padding: 9px 10px; background-color: var(--zm-surface);
+  box-shadow: 0 0 0 1px var(--zm-rule), 0 8px 26px #16172220;
+}
+[data-files-search-settings] [class$="_settingsTitle"] { font-weight: 570; }
+[data-files-search-settings] [class$="_settingsDescription"] { color: var(--zm-caption); }
+[data-files-search-settings] [class$="_addRule"] { margin-block: 5px 7px; padding-inline: 8px; }
+[data-files-search-settings] [data-files-rule] { border: 0; border-radius: 5px; font: 12px/18px var(--zm-code); }
+[data-files-search-settings] [data-files-rule]:hover { background-color: var(--zm-secondary); }
+[data-files-search-settings] [data-files-rule] button { color: var(--zm-caption); }
+[data-files-search-settings] [data-files-rule] button:hover { color: var(--zm-danger); }
+
+/* CodeMirror owns text layout, highlighting, selection and line measurement. */
+[data-textpreview-body] [data-code-viewer] {
+  --dsw-font-markdown-code-block: var(--dsh-code-font-size, 13px) / 1.7 var(--dsh-font-family-code, var(--zm-code));
+}
+[data-textpreview-body] [data-code-viewer] > [class$="_toolbar"] {
+  padding: 5px 10px 5px 15px; background-color: var(--zm-secondary); border-bottom: 1px solid var(--zm-rule);
+}
+[data-textpreview-body] [data-code-viewer] [class$="_language"] { font: 500 12px/18px var(--zm-code); color: var(--zm-muted); }
+[data-textpreview-body] [data-code-viewer] button[data-active] { color: var(--zm-action); background-color: var(--zm-tint); }
+[data-textpreview-body] [data-code-viewer] .cm-editor .cm-gutters {
+  color: var(--zm-caption); background: var(--zm-secondary); border-right: 1px solid var(--zm-rule);
+}
+[data-textpreview-body] [data-code-viewer] .cm-editor .cm-line { padding-inline: 13px 16px; }
+@media (forced-colors: none) {
+  [data-textpreview-body] [data-code-viewer] .cm-line > span {
+    -webkit-text-fill-color: color-mix(in srgb, currentColor 82%, var(--zm-ink));
+  }
+}
+[data-textpreview-body] [data-code-viewer] .cm-editor .cm-panel.cm-search [data-search-field] {
+  border-radius: 6px; border: 1px solid var(--zm-rule);
+}
+[data-textpreview-body] [data-code-viewer] .cm-editor .cm-panel.cm-search [data-search-field]:focus-within {
+  border-color: var(--zm-action);
+}
+[data-textpreview-body] [data-code-viewer] .cm-editor .cm-searchMatch { background-color: var(--zm-tint); }
+[data-textpreview-body] [data-code-viewer] .cm-editor .cm-searchMatch-selected { outline-color: var(--zm-action); }
+
+@container zm-file-tree (max-width: 300px) {
+  [data-files-body] [data-files-entry] > ul { padding-inline-start: 14px; }
+  [data-files-navigator] [data-files-body] { padding-inline-start: 5px; }
+}
+@media (pointer: coarse) {
+  [data-files-navigator] { --files-search-bar-height: 54px; }
+  [data-files-entry] > div > :is(button, span[aria-disabled]) { min-height: 44px; }
+}

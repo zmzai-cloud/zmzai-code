@@ -2,9 +2,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 const { handoffDraft, installLightHandoff } = require('./light-handoff.cjs');
-const { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISettings } = require('./zmzai-settings.cjs');
+const { zmSections, zmIcon, zmMenu, zmNavigate, useZMSettingsNav, registerZMSettings, ZMZAISettings } = require('./zmzai-settings.cjs');
 const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 const { patchArtifactShareMenu } = require('./artifact-share-menu.cjs');
+const { zmWelcome } = require('./welcome.cjs');
+const { patchChatCode, patchFenceRenderer, patchCodeFont } = require('./chat-code.cjs');
 const { patchModelRefreshMenu } = require('./model-refresh-menu.cjs');
 const { commandSummary } = require('@zmzai/go-bridge/lib/receipt.mjs');
 const { patchTaskReceipt } = require('./task-receipt.cjs');
@@ -38,7 +40,7 @@ function brandWebEntry(dist) {
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
 }
 
-const appVersion = require('../package.json').version;
+const sourceVersion = require('../package.json').version;
 const zhLabels = new Map(Object.entries({
   welcomeTitle: '欢迎使用 ZMZAI Code',
   'project.field.foldersHint': '新会话从主目录开始。已有会话保留原工作目录，下一轮会使用更新后的目录列表。',
@@ -46,7 +48,7 @@ const zhLabels = new Map(Object.entries({
   'chat.deepDivingFor': '正在执行 · {duration}',
   'message.contextInjection': '载入上下文',
   'message.turnProcess.worked': '本轮结束',
-  'message.turnProcess.took': '本轮结束 · ',
+  'message.turnProcess.took': '用时 ',
   'message.turnProcess.failed': '本轮失败，请检查执行记录',
   'message.turnProcess.subagents.one': '{count} 个子任务',
   'message.turnProcess.subagents.other': '{count} 个子任务',
@@ -60,8 +62,8 @@ const zhLabels = new Map(Object.entries({
   'message.stopped': '已停止，可发送新指令继续',
   'message.turnError': '本轮执行失败，请检查下方原因后重试',
   'input.continue': '继续执行',
-  'placeholder.default': '补充要求，输入 @ 引用文件，输入 / 调用指令',
-  'placeholder.hero': '描述要完成的任务，输入 @ 引用文件，输入 / 调用指令',
+  'placeholder.default': '继续对话，@ 引用文件，/ 查看命令',
+  'placeholder.hero': '描述任务，@ 引用文件，/ 查看命令',
   'menu.effort': '推理强度',
   'menu.aria': '模型与推理强度',
   'trigger.ariaEffort': '选择模型，当前 {model}，推理强度 {effort}',
@@ -113,9 +115,16 @@ function useSessionMenu(useContextMenu) {
   };
 }
 
+function interactionLabel(pending, paused, zh) {
+  if (paused) return zh ? '连接中断，等待恢复' : 'Reconnecting…';
+  if (pending === 'approval') return zh ? '等待审批' : 'Waiting for approval';
+  if (pending === 'plan-review') return zh ? '等待确认计划' : 'Waiting for plan review';
+  if (pending === 'question') return zh ? '等待回答' : 'Waiting for your answer';
+}
+
 // Scope every integration point to one component of the pinned client. Fail
 // the build on upstream drift rather than silently changing unrelated code.
-function customizeWorkbench(name, source, { required = true } = {}) {
+function customizeWorkbench(name, source, { required = true, appVersion = sourceVersion } = {}) {
   const tag = '/* zmzai-code:workbench */';
   // A delimited block lets prepare-web update the injected code on every run.
   function injectSettings(code, anchor, functions) {
@@ -138,7 +147,21 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     const anchor = ',GeneralSection));';
     if (required && !result.includes(anchor)) throw Error('工作台设置接口发生变化');
     if (!result.includes(anchor + 'registerZMSettings(ctx);')) result = result.replace(anchor, anchor + 'registerZMSettings(ctx);');
-    return injectSettings(result, 'function GeneralSection(', [zmSections, zmIcon, registerZMSettings, ZMZAISettings]);
+    // Keep registration order, the native modal focus trap and the original
+    // row renderer. Filter the navigation only, never the settings outlets.
+    if (!result.includes('const zmNav=useZMSettingsNav(rows,onSelect);')) {
+      const hooks = [
+        ['function SettingsPanel({rows,renderSlot,renderFactorySlot,activeId,onSelect,onClose}){', 'const zmNav=useZMSettingsNav(rows,onSelect);'],
+        ['className:SettingsRoot_module_css_default.options,', '"data-zm-page":active,'],
+        ['className:clsx(SettingsRoot_module_css_default.navCell,row.id===active&&SettingsRoot_module_css_default.active),', '"data-zm-section":row.id,'],
+      ];
+      const nav = 'className:SettingsRoot_module_css_default.navList,children:rows.map(row=>';
+      if ([nav, ...hooks.map(([pattern]) => pattern)].every(pattern => result.split(pattern).length === 2)) {
+        for (const [from, extra] of hooks) result = result.replace(from, from + extra);
+        result = result.replace(nav, nav.replace('rows.map(row=>', 'zmNav((row,onSelect)=>'));
+      } else if (required) throw Error('设置导航接口发生变化');
+    }
+    return injectSettings(result, 'function GeneralSection(', [zmSections, zmIcon, useZMSettingsNav, registerZMSettings, ZMZAISettings]);
   }
   const userIcon = '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconUserOutlineRegular,{size:14})';
   function accountMenu(code) {
@@ -180,7 +203,19 @@ function customizeWorkbench(name, source, { required = true } = {}) {
   }
   if (name === 'dsh-client-ui-workspace') output = patchTaskCenter(output, required);
   if (name === 'dsh-client-ui-workspace' || name === 'dsh-client-ui-chat') output = patchHistoryJump(name, output, required);
-  if (name === 'dsh-client-ui-conversation') output = patchNativeQueue(output);
+  if (name === 'dsh-client-ui-brand-official' && !output.includes('/* zmzai-code:plain-frame */')) {
+    // Unregister the animated canvas at build time. The host still renders the
+    // scroll body and any other frame providers, including embedded views.
+    edit('ctx.slots.inject(`conversation.hero.frame`,()=>ctx.slots.register({name:`conversation.hero.frame`,id:`pixel-whale`},PixelWhale));',
+      '/* zmzai-code:plain-frame */');
+  }
+  if (name === 'dsh-client-ui-conversation') {
+    output = patchNativeQueue(output);
+    // Use the native workspace picker as the title. Keep explicit headlines
+    // from embedded surfaces and leave the editor and its slot order intact.
+    const heading = 'hero&&(props.variant===`embedded`||props.headline!==void 0)&&(0,react_jsx_runtime.jsx)(HeroShell,';
+    if (!output.includes(heading)) edit('hero&&(0,react_jsx_runtime.jsx)(HeroShell,', heading);
+  }
   if (name === 'dsh-client-ui-model-selection') output = patchModelRefreshMenu(output, required);
   if (name === 'dsh-client-ui-tool') {
     // Refresh the earlier inline summary too on an already prepared install.
@@ -190,6 +225,33 @@ function customizeWorkbench(name, source, { required = true } = {}) {
       else if (required) throw Error('工作台测试摘要接口发生变化');
     }
     output = patchTaskReceipt(output, required, commandSummary);
+  }
+  if (name === 'dsh-client-ui-chat') output = patchChatCode(output, required);
+  if (name === 'dsh-client-ui-chat' && !output.includes('"data-zm-waiting":')) {
+    // Subscribe to the same per-session status as the composer. An approval in
+    // a background session must not pause the clock or label in this chat.
+    edit('function ChatFlow({entries,', 'function ChatFlow({sessionId,useSessionStatus,entries,');
+    edit('const holding=!running&&latestTurnOpen;',
+      'const holding=!running&&latestTurnOpen;const pending=useSessionStatus(s=>s.get(sessionId)?.pendingInteraction?.kind);');
+    edit('RunningStatus,{startTime:runningStartTime,paused:disconnected,',
+      'RunningStatus,{pending,startTime:pending?void 0:runningStartTime,paused:disconnected,');
+    edit('function RunningStatus({startTime,paused,holding=false,t}){',
+      'function RunningStatus({pending,startTime,paused,holding=false,t}){const waiting=(' + interactionLabel + ')(pending,paused,t(`view.chat`)===`对话`);');
+    edit('"data-holding":holding?``:void 0,"aria-hidden":holding||void 0,children:[holding?null:',
+      '"data-zm-waiting":pending,"data-holding":holding?``:void 0,"aria-hidden":holding||void 0,children:[holding?null:');
+    edit('"aria-atomic":`true`,children:t(`chat.deepDiving`)', '"aria-atomic":`true`,children:waiting??t(`chat.deepDiving`)');
+    edit('TextShimmer,{active:!holding,className:ChatView_module_css_default.runningText,',
+      'TextShimmer,{active:!holding&&!waiting,className:ChatView_module_css_default.runningText,');
+    edit('ChatView_module_css_default.runningText,children:label', 'ChatView_module_css_default.runningText,children:waiting??label');
+  }
+  if (name === 'dsh-client-ui-settings-models') {
+    const header = 'title:t(`welcomeTitle`),focusTitle:true,children:[';
+    const guide = 'zmWelcome(react_jsx_runtime,t(`welcomeTitle`)),';
+    if (!output.includes(header + guide)) {
+      edit(header, header + guide);
+      edit('className:WelcomeNotice_module_css_default.copy,', '"data-zm-welcome":true,');
+    }
+    output = injectSettings(output, 'function WelcomeNotice(', [zmWelcome]);
   }
   if (source.includes(tag)) return accountMenu(output);
   if (name === 'dsh-client-ui-workspace') {
@@ -242,8 +304,8 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     edit('const label=startTime===void 0?', 'const isZh=t(`view.chat`)===`对话`;const label=paused&&isZh?`连接中断，等待恢复`:startTime===void 0?');
     edit('"data-chat-running":true', '"data-chat-running":true,"data-paused":paused||void 0');
     edit('(0,react_jsx_runtime.jsx)(RunningWhaleTail,{})', '(0,react_jsx_runtime.jsx)(`span`,{"data-zmzai-mark":true,"aria-hidden":true})');
-    edit('className:ChatView_module_css_default.runningText,children:label',
-      'className:ChatView_module_css_default.runningText,children:label+(isZh&&!paused&&now-startTime>=60000?` · 可展开步骤查看进度`:``)');
+    edit('className:ChatView_module_css_default.runningText,children:waiting??label',
+      'className:ChatView_module_css_default.runningText,children:waiting??label+(isZh&&!paused&&now-startTime>=60000?` · 可展开步骤查看进度`:``)');
     edit('"data-turn-process":node.data.turn', '"data-turn-process":node.data.turn,"data-end-reason":reason');
     edit('children:part.text},index))]}),canCollapse',
       'children:part.text},index)),node.data.toolCallCount>0&&` · `+t(`message.turnProcess.toolCalls.other`,{count:node.data.toolCallCount}),node.data.subagentCount>0&&` · `+t(`message.turnProcess.subagents.other`,{count:node.data.subagentCount})]}),canCollapse');
@@ -322,7 +384,7 @@ function stringsIn(source, file, visit) {
   }
   walk(tree);
 }
-function rebrandClientAssets(root, { requireMarkers = true } = {}) {
+function rebrandClientAssets(root, { requireMarkers = true, appVersion = sourceVersion } = {}) {
   const scope = path.join(root, 'node_modules', '@deepseek-ai');
   if (!fs.existsSync(scope)) throw Error('未找到运行时组件');
   const replacements = new Map();
@@ -334,12 +396,30 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
     const updated = patchSearchHost(source);
     if (source !== updated) fs.writeFileSync(host, updated);
   }
+  for (const [name, file, patch] of [
+    ['dsh-client-ui-theme', 'client.js', patchCodeFont],
+    ['dsh-client-ui-theme', 'index.js', patchCodeFont],
+    ['dsh-client-ui-primitives', 'client.js', patchFenceRenderer],
+  ]) {
+    if (!packages.includes(name)) continue;
+    const target = path.join(scope, name, 'lib', file);
+    const source = fs.readFileSync(target, 'utf8');
+    const updated = patch(source, requireMarkers);
+    if (updated !== source) fs.writeFileSync(target, updated);
+  }
   if (packages.includes('dsh-client-ui-file-actions')) activePackages.add('dsh-client-ui-file-actions');
   replacements.set('intro\u0000登录后即可使用 ZMZAI Relay 模型。也可以添加其他提供商，单独配置 API 密钥。', '登录后即可使用 ZMZAI Relay 模型。自定义提供商和 API 密钥按账号保存在本机，换设备需重新配置。');
+  // Upgrade assets that were prepared with the 1.2.3 copy.
+  replacements.set('message.turnProcess.took\u0000本轮结束 · ', zhLabels.get('message.turnProcess.took'));
+  replacements.set('placeholder.hero\u0000描述要完成的任务，输入 @ 引用文件，输入 / 调用指令', zhLabels.get('placeholder.hero'));
+  replacements.set('placeholder.default\u0000补充要求，输入 @ 引用文件，输入 / 调用指令', zhLabels.get('placeholder.default'));
+  const previewNotice = '执行前请核对工作区和权限，重要改动完成后请检查结果。';
+  replacements.set('welcomeBody\u0000ZMZAI Code 当前仍处于测试阶段，功能和插件接口可能调整。', previewNotice);
+  replacements.set('welcomeBody\u0000ZMZAI Code 当前仍处于测试阶段，功能和插件接口会持续完善。请根据任务需要选择权限，并留意重要操作的结果。', previewNotice);
   replacements.set('hero.headline\u0000让想法落地', '今天改点什么？');
   replacements.set('__productTitle\u0000DeepSeek Harness', 'ZMZAI Code');
   replacements.set('message\u0000The DSH process exited before this turn finished.', 'The ZMZAI Code process exited before this turn finished.');
-  for (const name of ['dsh-client-ui-layout', 'dsh-client-ui-workspace', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-approval', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account', 'dsh-client-ui-settings-models']) if (packages.includes(name)) activePackages.add(name);
+  for (const name of ['dsh-client-ui-brand-official', 'dsh-client-ui-layout', 'dsh-client-ui-workspace', 'dsh-client-ui-chat', 'dsh-client-ui-tool', 'dsh-client-ui-conversation', 'dsh-client-ui-model-selection', 'dsh-client-ui-approval', 'dsh-client-ui-settings-general', 'dsh-client-ui-settings-account', 'dsh-client-ui-settings-models']) if (packages.includes(name)) activePackages.add(name);
   for (const name of packages) {
     const src = path.join(scope, name, 'src');
     const locales = walkFiles(src, file => /(?:locale|locales|i18n)[^/]*\.(?:ts|tsx)$/.test(path.basename(file)) || /\/locales?\/[^/]+\.(?:ts|tsx)$/.test(file));
@@ -350,7 +430,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
       if (key === 'intro' && value === '填入各提供商的 API 密钥即可使用其模型。') next = '登录后即可使用 ZMZAI Relay 模型。自定义提供商和 API 密钥按账号保存在本机，换设备需重新配置。';
       if (key === 'menu' && value === '账号菜单') next = '工作台菜单';
       if (key === 'contactUs' && value === '意见反馈') next = '在 GitHub 反馈';
-      if (isZh && key === 'welcomeBody' && /DeepSeek Harness/.test(value)) next = 'ZMZAI Code 当前仍处于测试阶段，功能和插件接口会持续完善。请根据任务需要选择权限，并留意重要操作的结果。';
+      if (isZh && key === 'welcomeBody' && /DeepSeek Harness/.test(value)) next = previewNotice;
       if (key === 'hero.headline' && ['探索未至之境', '让想法落地'].includes(value)) next = '今天改点什么？';
       if (key === 'hero.preview' && value === '预览版') next = '测试版';
       if (key === 'hero.preview' && value === 'Preview') next = 'Beta';
@@ -382,7 +462,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
     for (const file of files) {
       const content = fs.readFileSync(file, 'utf8'), edits = [];
       stringsIn(content, file, (key, value, node) => {
-        if ((key === 'welcomeBody' && value.startsWith('ZMZAI Code 当前仍处于测试阶段')) || (key === 'hero.preview' && value === '测试版')) markers.add(key);
+        if ((key === 'welcomeBody' && (value.startsWith('ZMZAI Code 当前仍处于测试阶段') || value === previewNotice)) || (key === 'hero.preview' && value === '测试版')) markers.add(key);
         const next = replacements.get(`${key}\u0000${value}`);
         if (next === undefined) return;
         edits.push({ start: node.getStart(), end: node.end, text: JSON.stringify(next) }); markers.add(key);
@@ -391,7 +471,7 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
       let output = content;
       for (const edit of edits.sort((a,b) => b.start-a.start)) output = output.slice(0,edit.start)+edit.text+output.slice(edit.end);
       if (path.basename(file) === 'client.js') {
-        output = customizeWorkbench(name, output, { required: requireMarkers });
+        output = customizeWorkbench(name, output, { required: requireMarkers, appVersion });
         if (name === 'dsh-client-ui-file-actions') output = patchArtifactShareMenu(output, requireMarkers);
       }
       if (content !== output) fs.writeFileSync(file, output);

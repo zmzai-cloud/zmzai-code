@@ -1,0 +1,85 @@
+/* Use the same Shiki palette in answers and review. Preserve the token roles,
+   so e.g. a comment is distinct from a string inside either side of a diff. */
+body :is(.zm-chat-code, [data-review-view], [data-changed-files], [data-chat-flow-kind="assistant-step"] .md-code-block) {
+  --shiki-foreground: var(--zm-ink);
+  --shiki-token-keyword: #83458d;
+  --shiki-token-function: #414da9;
+  --shiki-token-parameter: #964c21;
+  --shiki-token-constant: #195986;
+  --shiki-token-string: #206944;
+  --shiki-token-string-expression: #206944;
+  --shiki-token-comment: #686b75;
+  --shiki-token-punctuation: #535662;
+  --shiki-token-link: #345da0;
+}
+body[data-ds-dark-theme] :is(.zm-chat-code, [data-review-view], [data-changed-files], [data-chat-flow-kind="assistant-step"] .md-code-block) {
+  --shiki-token-keyword: #d5a5de;
+  --shiki-token-function: #b5b3fc;
+  --shiki-token-parameter: #edbf99;
+  --shiki-token-constant: #8fc5e9;
+  --shiki-token-string: #98cea8;
+  --shiki-token-string-expression: #98cea8;
+  --shiki-token-comment: #a0a3af;
+  --shiki-token-punctuation: #c5c6ce;
+  --shiki-token-link: #9dc7ff;
+}
+
+.zm-chat-code, [data-chat-flow-kind="assistant-step"] .md-code-block:not(.zm-chat-code > *) {
+  min-width: 0; border-radius: 9px; margin-block: 14px; color: var(--zm-ink);
+  background: var(--zm-paper); border: 1px solid var(--zm-rule);
+}
+[data-chat-flow-kind="assistant-step"] .md-code-block {
+  --dsl-code-block-content-font: var(--dsh-code-font-size, 13px) / 1.68 var(--zm-code);
+  --dsl-code-block-background: var(--zm-paper);
+  --dsl-code-block-border-radius: 8px;
+  --shiki-background: var(--zm-paper);
+}
+.zm-chat-code > .md-code-block { margin: 0; }
+.zm-chat-code [data-code-block-content] pre {
+  font: var(--dsl-code-block-content-font); padding: 13px 16px 14px; scrollbar-width: thin;
+  tab-size: 4; font-variant-ligatures: none; overscroll-behavior-inline: contain;
+}
+.zm-chat-code [data-line-numbers] [data-code-block-content] pre { padding-inline-start: 10px; }
+.zm-chat-code [data-line-numbers] pre code > .line {
+  padding-inline-start: calc(var(--dsl-code-block-line-number-width) + 23px);
+}
+.zm-chat-code [data-line-numbers] pre code > .line::before {
+  color: var(--zm-caption); padding-inline-end: 11px; border-inline-end: 1px solid var(--zm-rule);
+  box-sizing: content-box; height: 100%; inset-block-start: 0; font-size: .94em; line-height: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.zm-chat-code [data-code-block-content] pre:focus-visible { outline: 2px solid var(--zm-action); outline-offset: -2px; }
+[data-chat-flow-kind="assistant-step"] [data-code-block-banner] {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
+  min-height: 36px; padding: 4px 8px 4px 13px; color: var(--zm-caption);
+  background: var(--zm-secondary); border-bottom: 1px solid var(--zm-rule); border-radius: 8px 8px 0 0;
+  user-select: none; font: 12px/18px var(--dsw-font-family); box-sizing: border-box;
+}
+.zm-chat-code [data-code-block-banner] > svg { flex: none; }
+.zm-code-lang {
+  font-weight: 520; color: var(--zm-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.zm-code-length {
+  font-size: 11.5px; font-variant-numeric: tabular-nums; flex: none; padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--zm-rule); line-height: 13px;
+}
+.zm-code-actions { display: flex; gap: 3px; flex: none; margin-inline-start: auto; align-items: center; }
+.zm-code-actions button {
+  display: grid; place-items: center; width: 27px; height: 26px; border: none; padding: 0;
+  background: transparent; color: var(--zm-muted); cursor: pointer; border-radius: 5px;
+}
+.zm-code-actions button[data-zm-code-action="lines"] { font: 500 15px/1 var(--zm-code); }
+.zm-code-actions button[aria-pressed="true"] { color: var(--zm-action); }
+.zm-code-actions button:hover { background-color: var(--zm-selected); }
+.zm-code-actions button:active { background-color: var(--zm-rule); }
+.zm-code-actions button:focus-visible { outline: 2px solid var(--zm-action); outline-offset: -2px; }
+@media (pointer: coarse) {
+  .zm-code-actions button { width: 34px; height: 34px; }
+}
+@media (max-width: 540px) {
+  .zm-chat-code [data-code-block-content] pre { padding: 11px; }
+  .zm-chat-code [data-line-numbers] pre code > .line {
+    padding-inline-start: calc(var(--dsl-code-block-line-number-width) + 15px);
+  }
+  .zm-chat-code [data-line-numbers] pre code > .line::before { padding-inline-end: 7px; }
+}

@@ -2,33 +2,38 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 const logo = readFileSync(new URL('./assets/zmzai-logo.png', import.meta.url)).toString('base64');
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>用户登录 · ZMZAI Code</title><style>
-:root{color-scheme:light dark;--bg:#fff;--ink:#14213b;--muted:#5d6b83;--accent:#294fc0;--line:#d5dbe6;--hover:#f4f7fc;--dot:#e1e7f2;--on-accent:white;font:14px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+:root{color-scheme:light dark;--bg:#fafafb;--surface:#fff;--ink:#202126;--muted:#62636c;--accent:#5454c7;--line:#dedee3;--hover:#f4f4f6;--on-accent:#fff;
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:32px 24px}
-body:before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(var(--dot) .8px,transparent 1px) center/18px 18px;mask-image:radial-gradient(ellipse 56% 68% at center,transparent 35%,black)}
-main{width:min(100%,344px);text-align:center;padding-bottom:4vh}
-h1{display:flex;align-items:center;justify-content:center;gap:12px;font:650 31px/1.3 -apple-system,"Segoe UI",sans-serif;letter-spacing:-.045em;margin:0}
-h1 img{width:46px}
-p{font-size:14px;line-height:1.65;margin:12px 0 30px;color:var(--muted)}
-button,input{width:100%;height:45px;font:inherit;color:inherit;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 14px}
-button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;font-weight:550}
-button svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:28px 22px}
+main{width:min(100%,304px);text-align:center;padding-bottom:4vh}
+h1{display:grid;justify-items:center;gap:10px;font-weight:610;font-size:24px;line-height:1.25;letter-spacing:-.035em;margin:0}
+h1 img{width:52px}
+p{line-height:1.6;margin:7px 0 26px;color:var(--muted)}
+button,input{width:100%;height:38px;font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--surface);padding:0 12px;box-shadow:0 1px 2px #18192309}
+button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:500}
+button svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
 button:hover{background:var(--hover)}
 button:disabled{opacity:.6;cursor:wait}
 .primary{background:var(--accent);color:var(--on-accent);border:0}
 .primary:hover{background:var(--accent);filter:brightness(.93)}
-:focus-visible{outline:3px solid #799aff70;outline-offset:2px}
-#use-email{margin-top:12px}
-label{display:block;text-align:left;margin:16px 0 7px;font-size:13px;font-weight:550}
-#submit{margin-top:22px}
-#back{margin:12px auto 0;border:0;background:none;width:auto;height:32px;color:var(--accent)}
-.error{color:#b3312b;margin-top:14px;line-height:1.6}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#use-email{margin-top:10px}
+label{display:block;text-align:left;margin:14px 0 6px;font-size:13px;font-weight:500}
+#submit{margin-top:20px}
+#back{margin:9px auto 0;border:0;box-shadow:none;background:none;width:auto;height:30px;color:var(--muted);font-size:13px}
+.error{color:#b52f3d;margin-top:14px;line-height:1.6;overflow-wrap:anywhere}
 .error:empty{display:none}
-.foot{font-size:13px;margin:26px 0 0}
-a{color:var(--accent);text-decoration:none;font-weight:550}
+.foot{font-size:13px;margin:24px 0 0}
+a{color:var(--accent);text-decoration:none;font-weight:500}
 a:hover,#back:hover{text-decoration:underline}
-@media(prefers-color-scheme:dark){:root{--bg:#121722;--ink:#f4f7ff;--muted:#acb7cc;--line:#38445b;--accent:#abc4ff;--on-accent:#142647;--dot:#283249;--hover:#20293b}h1 img{filter:invert(1)}.error{color:#ffaca5}}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#1b1c1f;--surface:#26272b;--ink:#f0f0f2;--muted:#b9b9c2;--line:#414249;--accent:#b0adff;--on-accent:#18162e;--hover:#303136}
+  h1 img{filter:invert(1)}.error{color:#ff929b}
+}
+@media(max-height:560px){body{padding-block:16px}main{padding:0}h1{display:flex;align-items:center;justify-content:center;font-size:21px}h1 img{width:34px}p,.foot{margin:10px 0 14px}}
+@media(pointer:coarse){button,input{height:44px}input{font-size:16px}}
 </style></head><body><main>
 <h1><img alt="" src="data:image/png;base64,${logo}">ZMZAI Code</h1>
 <p id="note" aria-live="polite">使用 ZMZAI 账号登录</p>

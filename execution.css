@@ -1,0 +1,185 @@
+/* Only the request body scrolls. Permission, reason and command are separate
+   lines, so a long command never pushes the approval actions off screen. */
+[data-approval-key] > [class$="_card"] {
+  background: var(--zm-paper); color: var(--zm-ink);
+  border: 1px solid var(--zm-rule); border-radius: 12px;
+  box-shadow: 0 2px 5px #15162107, 0 8px 28px #1516210a;
+}
+[data-approval-key] [class$="_strip"] {
+  color: var(--zm-wait); background: transparent; font-size: 12px; font-weight: 540;
+  padding: 14px 17px 0; line-height: 18px; gap: 7px;
+}
+[data-approval-key] [class$="_strip"] [data-state="warning"] { color: inherit; }
+[data-approval-key] [data-approval-scroll] { gap: 7px; padding: 9px 16px 0; }
+[data-approval-scroll] [class$="_headline"] {
+  min-width: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6; font-weight: 580;
+}
+[data-approval-scroll] [class$="_description"] {
+  color: var(--zm-muted); overflow-wrap: anywhere; font-size: 13px; line-height: 1.6;
+}
+[data-approval-scroll] [class$="_command"] {
+  font: 12px/1.65 var(--zm-code); color: var(--zm-ink); user-select: text;
+  white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere;
+}
+[data-approval-scroll] [class$="_command"]:has([data-slot="conversation.approval.detail"]:not(:empty)) {
+  margin-top: 4px; padding: 9px 12px; background: var(--zm-secondary); border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--zm-rule) 65%, transparent);
+}
+[data-approval-key] [class$="_actionRow"] { padding: 14px 16px; }
+[data-approval-key] [class$="_actions"] button {
+  min-height: 31px; height: auto; border-radius: 7px; font: 500 13px/19px var(--dsw-font-family);
+  padding: 5px 13px; box-shadow: 0 1px 2px #14151f0a;
+}
+[data-approval-key] [class$="_actions"] button[class*="_outline"] { border: 1px solid var(--zm-rule); }
+[data-approval-key] [class$="_actions"] button[class*="_primary"] { background: var(--zm-ink); color: var(--zm-paper); }
+[data-approval-key] [class$="_actions"] button[class*="_primary"]:hover { background: var(--zm-muted); }
+
+/* A turn can finish with failed checks. Reserve green for verified outcomes. */
+[data-chat-running] [class*="_runningContent"] {
+  color: var(--zm-action); font: 500 13px/20px var(--dsw-font-family); gap: 8px;
+}
+[data-chat-running]:is([data-paused],[data-zm-waiting]) [class*="_runningContent"] { color: var(--zm-wait); }
+[data-chat-running] [data-zmzai-mark] { width: 17px; height: 17px; flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-chat-running]:not([data-paused],[data-zm-waiting],[data-holding]) [data-zmzai-mark] {
+    animation: zmzai-pulse 1.55s ease-in-out infinite;
+  }
+  @keyframes zmzai-pulse { 50% { opacity: .48; } }
+}
+[data-chat-turn] [data-turn-process] {
+  font-size: 13px; font-weight: 510; color: var(--zm-muted);
+  border-color: var(--zm-rule); gap: 8px;
+}
+[data-chat-turn] [data-turn-process][data-end-reason="error"] { color: var(--zm-danger); }
+[data-chat-turn] [data-turn-process]:is([data-end-reason="aborted"], [data-end-reason="interrupted"]) { color: var(--zm-wait); }
+[data-chat-flow] [data-process-activity] { color: var(--zm-ink); font-size: 13px; font-weight: 520; }
+
+/* The guide runs between disclosure icons, independent of row and output height. */
+[data-chat-flow] [data-step-process-content] {
+  padding-inline-start: 0; border-inline-start: 0;
+}
+[data-step-process-content] > :is([data-chat-flow-kind="context"],[data-chat-flow-kind="tool-call"]) {
+  position: relative;
+}
+[data-step-process-content] > :is([data-chat-flow-kind="context"],[data-chat-flow-kind="tool-call"]):not(:last-child)::before {
+  content: ""; position: absolute; inset: 15px auto -15px 12px;
+  width: 1px; pointer-events: none; background: var(--zm-rule);
+}
+[data-step-process-content] [data-disclosure-row] {
+  gap: 10px; min-height: 28px; border-radius: 6px; padding-inline-end: 6px;
+  font-size: 13px; color: var(--zm-muted);
+}
+[data-step-process-content] [data-disclosure-row][data-expandable="true"]:hover { background: var(--zm-secondary); }
+[data-step-process-content] [data-disclosure-row] > [class$="_leading"] {
+  flex: 0 0 24px; width: 24px; height: 24px; border-radius: 6px; z-index: 1;
+  background-color: var(--zm-secondary); color: var(--zm-muted);
+}
+[data-step-process-content] [data-chat-flow-kind="context"] [data-disclosure-row] {
+  color: var(--zm-caption); font-size: 12px;
+}
+[data-step-process-content] [data-chat-flow-kind="context"] [class$="_leading"] { background: var(--zm-paper); }
+[data-chat-call-id] [data-inspect-scope] { --zm-step: var(--zm-muted); }
+[data-chat-call-id] [data-inspect-scope][data-state="error"] { --zm-step: var(--zm-danger); }
+[data-chat-call-id] [data-inspect-scope][data-state="running"] { --zm-step: var(--zm-action); }
+[data-chat-call-id] [data-inspect-scope]:is([data-state="error"],[data-state="running"]) [data-disclosure-row] > [class$="_leading"] {
+  color: var(--zm-step); background-color: color-mix(in srgb, var(--zm-step) 10%, var(--zm-paper));
+}
+[data-chat-call-id] [data-disclosure-row] [class$="_title"] { color: var(--zm-ink); font-weight: 490; }
+[data-chat-call-id] [data-disclosure-row] :is([class$="_root"], [class$="_content"]):has([data-command-summary]) {
+  flex: 1; min-width: 0;
+}
+[data-chat-call-id] [data-command-summary] {
+  flex: none; max-width: 50%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+  margin-inline-start: auto; padding-inline-start: 8px;
+  font-size: 12px; font-weight: 500; color: var(--zm-step);
+}
+[data-inspect-scope][data-state="error"] [data-disclosure-row] [class$="_badge"] {
+  border-radius: 4px; background-color: color-mix(in srgb, var(--zm-danger) 8%, transparent);
+  color: var(--zm-danger);
+}
+[data-chat-call-id] [data-terminal] {
+  background: var(--zm-paper); color: var(--zm-ink); border: 1px solid var(--zm-rule); border-radius: 8px;
+  margin-inline-start: 33px; max-width: calc(100% - 33px); width: auto;
+}
+[data-terminal] [data-terminal-banner] {
+  background: var(--zm-secondary); border-color: var(--zm-rule);
+}
+[data-terminal] :is([data-terminal-output],[data-terminal-prompt],[data-command-text]) {
+  font: 12px/1.6 var(--zm-code);
+}
+[data-terminal] [data-command-text] { color: var(--zm-ink); font-weight: 500; }
+[data-terminal] [data-terminal-prompt] { color: var(--zm-caption); }
+[data-terminal] [data-terminal-banner] button { color: var(--zm-muted); font-size: 12px; }
+@media (max-width: 640px) {
+  [data-chat-call-id] [data-terminal] { margin-inline-start: 0; max-width: 100%; }
+  /* Give the description its own line before the test counts and exit code. */
+  [data-chat-call-id] [data-disclosure-row]:has([data-command-summary]) {
+    height: auto; align-items: start;
+  }
+  [data-chat-call-id] [data-disclosure-row] :is([class$="_root"],[class$="_content"]):has([data-command-summary]) {
+    height: auto; flex-wrap: wrap;
+  }
+  [data-chat-call-id] [class$="_summary"]:has(~ [data-command-summary]) { flex: 1 1 calc(100% - 85px); }
+  [data-chat-call-id] [data-command-summary] { padding: 0; margin-inline-start: 0; max-width: 65%; }
+}
+[data-command-summary] { font-family: var(--zm-code); font-size: 12px; }
+
+/* Keep the outcome and duration readable with the evidence collapsed. */
+[data-zmzai-receipt] {
+  --zm-result: var(--zm-muted);
+  min-width: 0; font-size: 13px; line-height: 1.6; color: var(--zm-muted);
+  border-block-start: 1px solid var(--zm-rule); padding-block-start: 9px;
+}
+[data-zmzai-receipt="verified"] { --zm-result: var(--zm-live); }
+[data-zmzai-receipt="failed"] { --zm-result: var(--zm-danger); }
+[data-zmzai-receipt] summary {
+  display: flex; align-items: center; gap: 9px; cursor: pointer;
+  list-style: none; min-height: 30px; color: var(--zm-ink);
+}
+[data-zmzai-receipt] summary::-webkit-details-marker { display: none; }
+[data-zmzai-receipt] summary::before {
+  content: ""; flex: none; height: 7px; width: 7px; margin-inline: 4px 2px;
+  border-radius: 50%; background: var(--zm-result);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--zm-result) 10%, transparent);
+}
+[data-zmzai-receipt] summary::after {
+  content: ""; width: 6px; height: 6px; flex: none; margin: 0 5px 3px;
+  border: solid var(--zm-caption); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+[data-zmzai-receipt] details[open] summary::after { transform: rotate(225deg); margin-block: 4px 0; }
+[data-zmzai-receipt] summary strong { font-weight: 570; overflow-wrap: anywhere; color: var(--zm-result); }
+[data-zmzai-receipt] summary span { margin-inline-start: auto; color: var(--zm-caption); font-size: 12px; white-space: nowrap; }
+[data-zmzai-receipt] button { color: var(--zm-action); cursor: pointer; font: inherit; text-align: start; border: 0; }
+.zm-receipt-files button { font: 12px/1.6 var(--zm-code); padding: 0; background: transparent; overflow-wrap: anywhere; }
+.zm-receipt-files button:hover { text-decoration: underline; }
+[data-zmzai-receipt] :is(summary,button):focus-visible { outline: 2px solid var(--zm-action); outline-offset: 2px; }
+.zm-receipt-body { display: grid; gap: 10px; padding-block: 8px 2px; overflow-wrap: anywhere; }
+.zm-receipt-count { color: var(--zm-muted); font-size: 12px; }
+.zm-receipt-files { display: grid; gap: 6px; }
+.zm-receipt-path { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.zm-receipt-scope { color: var(--zm-muted); background: var(--zm-secondary); border-radius: 5px; padding: 1px 6px; font-size: 12px; }
+.zm-receipt-scope:is([data-file-scope="outside"],[data-file-scope="unknown"]) { color: var(--zm-danger); }
+.zm-receipt-check {
+  display: grid; gap: 3px; min-width: 0; padding: 10px 13px; border-radius: 7px;
+  background: var(--zm-secondary); font-size: 12px;
+}
+.zm-receipt-check code { font: 500 12px/1.6 var(--zm-code); color: var(--zm-ink); white-space: pre-wrap; }
+.zm-receipt-check code::before { content: "$ " / ""; color: var(--zm-caption); user-select: none; }
+.zm-receipt-metrics { display: flex; flex-wrap: wrap; gap: 2px 15px; font-size: 12px; color: var(--zm-caption); }
+[data-zmzai-receipt] .zm-receipt-retry {
+  margin-block-start: 8px; padding: 5px 11px; background: var(--zm-surface); border-radius: 6px;
+  color: var(--zm-ink); border: 1px solid var(--zm-rule); box-shadow: 0 1px 2px #1616210a;
+  font-size: 12px; font-weight: 500;
+}
+[data-zmzai-receipt] .zm-receipt-retry:hover { background: var(--zm-secondary); }
+
+/* The review pane can leave the transcript much narrower than the window. */
+[data-zmzai-receipt] { container: zm-receipt / inline-size; }
+@container zm-receipt (max-width: 440px) {
+  [data-zmzai-receipt] summary {
+    display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; gap: 2px 8px;
+  }
+  [data-zmzai-receipt] summary span { grid-column: 3; grid-row: 1; }
+  [data-zmzai-receipt] summary::after { grid-column: 4; grid-row: 1; }
+  .zm-receipt-count { grid-row: 2; grid-column: 2 / -1; }
+}

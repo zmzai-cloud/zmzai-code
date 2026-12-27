@@ -14,7 +14,17 @@ import { seedLiveshareRelay } from './liveshare-seed.mjs';
 
 const windows = process.platform === 'win32';
 
-app.setName('ZMZAI Code');
+// UI previews can run alongside the stable application. Set paths before
+// taking the instance lock, seeding a workspace or spawning the backend.
+const uiPreview = app.isPackaged && /-ui\.\d+$/.test(app.getVersion());
+app.setName(uiPreview ? 'ZMZAI Code Preview' : 'ZMZAI Code');
+if (uiPreview) {
+  const profile = join(app.getPath('appData'), 'zmzai-code-ui-preview');
+  process.env.ZMZAI_DESKTOP_HOME ||= join(profile, 'desktop');
+  process.env.ZMZAI_DSH_HOME ||= join(profile, 'sessions');
+  process.env.ZMZAI_WORKSPACE ||= join(app.getPath('home'), 'ZMZAI Code Preview', 'default-workspace');
+  process.env.ZMZAI_SESSION_EPHEMERAL = '1';
+}
 const root = dirname(fileURLToPath(import.meta.url));
 const policy = createDesktopPolicy();
 let window, loginWindow, backend, quitting = false, loggingOut = false, logoutResult, dshOrigin;

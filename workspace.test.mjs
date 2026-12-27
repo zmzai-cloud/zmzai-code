@@ -97,14 +97,33 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
       await page.goto(app.url);
       const next=page.getByRole('button',{name:'继续',exact:true});
       await Promise.race([next.waitFor(),page.locator('[data-composer-input]').last().waitFor()]);
-      if (checkStarters) await next.click({timeout:10000});
+      if (checkStarters) {
+        const notice = page.getByRole('dialog', { name: '欢迎使用 ZMZAI Code' });
+        await notice.waitFor({ timeout: 10000 });
+        assert.deepEqual(await notice.locator('li strong').allTextContents(), ['打开项目', '描述任务', '确认权限']);
+        assert.deepEqual(await notice.locator('kbd').allTextContents(), ['@', '/']);
+        assert.match(await notice.innerText(), /只读/);
+        assert.equal(await page.locator('#root').evaluate(root => root.inert), true);
+        await page.keyboard.press('Escape');
+        await notice.getByRole('button', {name:'继续', exact:true}).press('Enter');
+      }
       await page.locator('[data-composer-input]').last().waitFor();
       if (checkStarters) {
         const editor = page.locator('[data-composer-input]').last();
         const buttons = page.locator('[data-zmzai-starters] button');
         const drafts = ['请只读检查当前项目', '请审查当前未提交的改动', '请确定本项目适用的测试命令', '请先复现一条失败测试'];
+        // The starter is already visible beneath the closing onboarding dialog.
+        // Its focus trap still owns the arrow keys until Continue unmounts.
+        await next.waitFor({ state: 'detached', timeout: 5000 });
+        assert.equal(await page.locator('#root').evaluate(root => root.inert), false);
+        await buttons.first().waitFor({ state: 'visible' });
+        await buttons.first().press('ArrowUp');
+        assert.ok(await buttons.last().evaluate(el => el === document.activeElement));
+        await page.keyboard.press('ArrowDown');
+        assert.ok(await buttons.first().evaluate(el => el === document.activeElement));
         for (const [i,expected] of drafts.entries()) {
-          await buttons.nth(i).click({timeout:5000});
+          if (i === 0) await page.keyboard.press('Enter');
+          else await buttons.nth(i).click({timeout:5000});
           await editor.filter({hasText:expected}).waitFor({timeout:3000});
           assert.equal(await buttons.first().isVisible(),false);
           assert.equal(await page.locator('[data-chat-turn]').count(),0);
@@ -138,6 +157,19 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
         await page.setViewportSize({width:1280,height:720});
         await openItem('账户与用量','账户与用量');
         await settings.getByText('¥12.00',{exact:true}).waitFor({timeout:5000});
+        const settingsSearch = settings.getByRole('searchbox',{name:'搜索设置'});
+        await settingsSearch.fill('没有这个功能');
+        await settings.getByRole('status').filter({hasText:'没有匹配的设置'}).waitFor({timeout:3000});
+        assert.equal(await settings.getByText('¥12.00',{exact:true}).isVisible(), true);
+        await settingsSearch.fill('权限');
+        await settingsSearch.press('ArrowDown');
+        assert.equal(await page.evaluate(() => document.activeElement.dataset.zmSection), 'general');
+        await page.keyboard.press('Enter');
+        assert.equal(await settingsSearch.inputValue(), '');
+        await settingsSearch.fill('配对');
+        await settingsSearch.press('Enter');
+        await settings.getByRole('heading',{name:'ZMZAI Go',exact:true}).waitFor({timeout:3000});
+        assert.equal(await settingsSearch.inputValue(), '');
         await page.keyboard.press('Escape');
         await openItem('任务通知','任务通知');
         const failedAlert = settings.getByRole('switch', {name:'测试失败'});
@@ -301,7 +333,9 @@ test('同一台设备按账号保存自定义模型与密钥，重启和切换�
 
 test('刷新模型列表在当前工作台替换 Relay 模型并保留草稿和自定义渠道', { skip: !process.env.WEB_SMOKE, timeout: 90000 }, async t => {
   const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-model-refresh-')));
-  const initial = { models: [{ model: 'retired-relay' }, { model: 'retained-relay' }] };
+  // The native picker shows search for more than four choices. Refreshing to
+  // a shorter list must also clear the previous search and preserve the draft.
+  const initial = { models: ['retired-relay', 'retained-relay', 'small', 'medium', 'large'].map(model => ({ model })) };
   let catalog = initial;
   let fail = false;
   let modelReads = 0;
@@ -359,6 +393,15 @@ test('刷新模型列表在当前工作台替换 Relay 模型并保留草稿和�
   const menu = page.locator('[data-model-menu]');
   const refresh = menu.getByRole('menuitem', { name: '刷新模型列表' });
 
+  const modelRow = menu.getByRole('menuitem', { name: /^模型/ });
+  await modelRow.click();
+  await menu.getByRole('searchbox').fill('retained');
+  await menu.getByRole('menuitemradio', { name: 'retained-relay' }).waitFor();
+  assert.equal(await menu.getByRole('menuitemradio', { name: 'retired-relay' }).count(), 0);
+  await menu.getByRole('button', { name: '返回模型设置' }).click();
+  assert.ok(await modelRow.evaluate(el => el === document.activeElement));
+  assert.equal(await draft.innerText(), '刷新时保留我的草稿');
+
   fail = true;
   await refresh.click();
   await menu.getByRole('alert').getByText('Relay 模型列表读取失败，请稍后重试。').waitFor();
@@ -375,8 +418,7 @@ test('刷新模型列表在当前工作台替换 Relay 模型并保留草稿和�
   await menu.getByRole('status').getByText('已刷新 2 个 Relay 模型').waitFor();
   assert.equal(modelReads, 3);
   assert.equal(await draft.innerText(), '刷新时保留我的草稿', '刷新成功后保留草稿');
-  const intoModels = menu.getByRole('menuitem', { name: /^模型/ });
-  if (await intoModels.count()) await intoModels.click();
+  if (await modelRow.count()) await modelRow.click();
   const latest = menu.getByRole('menuitemradio', { name: 'updated-relay' });
   await latest.waitFor();
   assert.equal(await menu.getByRole('menuitemradio', { name: 'retired-relay' }).count(), 0);

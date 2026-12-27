@@ -1,0 +1,96 @@
+/* Chat is a reading surface. The composer, plugin views, tool logs and settings
+   keep their own typography. Preserve per-user content and code font sizes. */
+[data-chat-flow-kind="user"] [class$="_userRow"] { gap: 3px; }
+[data-chat-flow-kind="user"] [data-message-bubble] {
+  color: var(--zm-ink); background: color-mix(in srgb, var(--zm-action) 5%, var(--zm-secondary));
+  border-radius: 13px 13px 4px 13px; padding: 10px 15px;
+  font: 430 var(--dsh-content-font-size, 14px) / 1.65 var(--dsw-font-family);
+  overflow-wrap: anywhere;
+}
+[data-chat-flow] [data-clock] { color: var(--zm-caption); gap: 4px; }
+[data-clock] :is([class$="_timeStart"], [class$="_timeEnd"]) {
+  color: var(--zm-caption); font: 400 12px/18px var(--dsw-font-family); font-variant-numeric: tabular-nums;
+}
+[data-clock="start"] [class$="_timeStart"] { padding-right: 2px; }
+[data-clock] button[class$="_action"] { color: var(--zm-caption); border-radius: 6px; }
+[data-clock] button[class$="_action"]:hover { color: var(--zm-ink); background-color: var(--zm-secondary); }
+[data-clock="end"] [class$="_endInfo"] { gap: 4px; margin-inline-start: 4px; }
+[data-clock="end"] button[aria-haspopup="dialog"] {
+  color: var(--zm-caption); border-radius: 6px; font-size: 12px; gap: 4px;
+}
+
+/* The disclosure remains the single way to open a completed turn's steps. */
+[data-chat-flow-kind="turn-process"] [data-turn-process][data-end-reason="completed"] {
+  width: fit-content; max-width: 100%; border: 0; border-radius: 6px; padding: 1px 4px;
+  margin-inline-start: -4px; gap: 7px; height: auto; min-height: 26px;
+  font-size: var(--dsh-content-font-size-secondary, 13px); font-weight: 430; color: var(--zm-caption);
+}
+[data-turn-process][data-end-reason="completed"]::before {
+  content: ""; flex: none; width: 17px; height: 17px;
+  background: center / contain no-repeat var(--zm-logo);
+  filter: var(--zm-invert, none);
+}
+[data-turn-process][data-end-reason="completed"] > svg { margin: 0; }
+[data-chat-flow-kind="turn-process"] [data-turn-process][data-end-reason="completed"]:enabled:hover {
+  background-color: var(--zm-secondary); color: var(--zm-ink);
+}
+[data-turn-process] [class$="_durationNumber"] { font-variant-numeric: tabular-nums; margin-inline-end: 2px; }
+[data-chat-flow-kind] :is([data-turn-process],[data-clock] button):focus-visible {
+  outline: 2px solid var(--zm-action); outline-offset: -2px;
+}
+
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] {
+  --dsl-markdown-paragraph-gap: 12px;
+  --dsw-alias-link: var(--zm-action);
+  color: var(--zm-ink); font: 400 var(--dsh-content-font-size, 14px) / 1.76 var(--dsw-font-family);
+  text-underline-offset: .19em;
+}
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] :is(h1,h2,h3,h4,h5,h6) {
+  font-family: var(--dsw-font-family); font-weight: 580; line-height: 1.45;
+  letter-spacing: -.016em; margin: 1.32em 0 .5em; text-wrap: pretty;
+}
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] h1 { font-size: 1.54em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] h2 { font-size: 1.35em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] h3 { font-size: 1.13em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] :is(h4,h5,h6) { font-size: 1em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] p { margin-block: 12px; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] :is(ul,ol) { margin-block: 10px; padding-inline-start: 1.45em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] li { padding-inline-start: .25em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] li + li { margin-block-start: .42em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] li::marker { color: var(--zm-caption); font-weight: 500; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] li > :is(ol,ul) { margin-block: .4em; }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] :not(pre) > code {
+  display: inline; font-family: var(--zm-code); font-weight: 450; color: var(--zm-ink);
+  background: var(--zm-secondary); border: 1px solid var(--zm-rule); border-radius: 5px;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone; padding: .08em .31em;
+  overflow-wrap: anywhere;
+}
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] blockquote {
+  border-inline-start: 2px solid color-mix(in srgb,var(--zm-action) 46%,var(--zm-rule));
+  margin: 16px 0; padding: 1px 0 1px 13px; color: var(--zm-muted);
+}
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] hr {
+  margin-block: 20px; height: 1px; background-color: var(--zm-rule);
+}
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] :is(a,[class$="_fileLink"]):hover {
+  text-decoration: underline; text-underline-offset: .22em;
+}
+
+/* Keep the host's table measurer and horizontal keyboard scrolling intact. */
+[data-chat-flow-kind="assistant-step"] [class*="_tableScroll"] {
+  border: 1px solid var(--zm-rule); border-radius: 8px; margin-block: 14px; box-sizing: border-box;
+}
+[data-chat-flow-kind="assistant-step"] [class*="_tableScroll"] tr > :is(th,td) {
+  padding: .62em 1em; font: 400 .94em/1.6 var(--dsw-font-family);
+  border: 0; border-block-end: 1px solid var(--zm-rule); font-variant-numeric: tabular-nums;
+}
+[data-chat-flow-kind="assistant-step"] [class*="_tableScroll"] tr > th {
+  background: var(--zm-secondary); font-weight: 550; color: var(--zm-muted);
+}
+[data-chat-flow-kind="assistant-step"] [class*="_tableScroll"] tbody tr:last-child td { border-bottom: 0; }
+[data-chat-flow-kind="assistant-step"] [class*="_tableScroll"] tbody tr:hover { background: color-mix(in srgb,var(--zm-action) 4%,transparent); }
+[data-chat-flow-kind="assistant-step"] [class$="_markdown"] :is(p,ul,ol,blockquote,li,h1,h2,h3,h4,h5,h6) + :is(p,ul,ol):where(:not(:first-child)) {
+  margin-block-start: 0;
+}
+[data-chat-flow-kind="assistant-step"] :is([class$="_markdown"],blockquote,li) > :first-child { margin-block-start: 0; }
+[data-chat-flow-kind="assistant-step"] :is([class$="_markdown"],blockquote,li) > :last-child { margin-block-end: 0; }

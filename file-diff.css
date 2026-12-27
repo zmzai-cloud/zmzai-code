@@ -1,0 +1,120 @@
+/* Changed files. Keep the totals on the same baseline and in the same
+   columns as the per-file counts, including while the pointer is over it. */
+[data-chat-turn] [data-changed-files] {
+  --dsh-file-type-icon-color: var(--zm-muted);
+  --changes-fill: var(--zm-secondary);
+  --changes-hover: var(--zm-selected);
+  border: 1px solid var(--zm-rule); border-radius: 9px;
+  color: var(--zm-ink); background: var(--zm-paper);
+}
+[data-changed-files] button[class$="_header"] {
+  gap: 8px; height: auto; min-height: 40px; padding: 8px 14px;
+}
+[data-changed-files] [class$="_tile"] {
+  width: 17px; height: 17px; border: 0; background: transparent;
+}
+[data-changed-files] [class$="_tile"] svg { width: 16px; height: 16px; }
+[data-changed-files] [class$="_titles"] {
+  flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;
+}
+[data-changed-files] [class$="_title"] { font-weight: 560; }
+[data-changed-files] button[class$="_header"] [class$="_statCounts"],
+[data-changed-files] button [class$="_counts"] {
+  display: inline-flex; gap: 8px; font: 500 12px/18px var(--zm-code);
+  white-space: nowrap; color: var(--zm-caption);
+}
+[data-changed-files] [class$="_statCounts"] > span,
+[data-changed-files] [class$="_counts"] > span { min-width: 3ch; text-align: right; }
+[data-changed-files] button [class$="_previewHint"] {
+  order: -1; margin-right: 12px; color: var(--zm-caption); font-size: 11px; white-space: nowrap;
+}
+[data-changed-files] ul { border-top: 1px solid var(--zm-rule); padding-block: 3px; }
+[data-changed-files] li button[class$="_row"] { padding: 6px 14px; gap: 6px; }
+[data-changed-files] button [class$="_path"] {
+  color: var(--zm-muted); font: 12px/18px var(--zm-code);
+  white-space: normal; overflow-wrap: anywhere;
+}
+[data-changed-files] button[class$="_toggle"] {
+  border-top: 1px solid var(--zm-rule); padding: 7px 14px; color: var(--zm-muted);
+}
+[data-changed-files] button:is(:hover,:focus-visible) [class$="_path"] { color: var(--zm-ink); }
+[data-changed-files] button:focus-visible,
+[data-changes-review] button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--zm-action); }
+@media (pointer: coarse) {
+  [data-changed-files] button[class$="_header"] { min-height: 44px; }
+}
+
+/* File selector, including its portalled dropdown and quick preview. */
+:is([data-changed-files], [data-changes-review], [role="menu"] [class$="_itemCounts"]) [class$="_added"] { color: var(--zm-live); }
+:is([data-changed-files], [data-changes-review], [role="menu"] [class$="_itemCounts"]) [class$="_deleted"] { color: var(--zm-danger); }
+:is([data-changes-review], [data-changes-hover-preview]) > [class$="_header"] {
+  height: 42px; padding-inline: 6px 8px; border-color: var(--zm-rule);
+}
+[data-changes-review] [data-review-file],
+[data-changes-review] [class$="_counts"],
+[data-changes-preview-path],
+[role="menu"]:has([class$="_itemCounts"]) :is([class$="_itemPath"], [class$="_itemCounts"]) { font: 12px/20px var(--zm-code); }
+[data-changes-review] [data-review-file] [class$="_name"] { color: var(--zm-ink); font-weight: 570; }
+[data-changes-review] [data-review-file] [class$="_directory"] { color: var(--zm-caption); }
+[data-changes-review] [data-review-tool][aria-pressed="true"] {
+  border-radius: 6px; background: var(--zm-tint); color: var(--zm-action);
+}
+[role="menu"]:has([class$="_itemCounts"]) {
+  background: var(--zm-surface); border-radius: 10px; padding: 5px;
+  box-shadow: 0 0 0 1px var(--zm-rule), 0 8px 24px #16172220;
+}
+
+@media (max-width: 440px) {
+  [data-changes-review] > [class$="_header"] { gap: 4px; padding-inline: 4px; }
+  [data-changes-review] [data-review-file] { padding-inline: 4px; font-size: 11px; }
+}
+
+/* In split view data-diff-line describes the pair. Only the individual
+   cell knows whether it contains an addition, a deletion or a blank. */
+body [data-review-view] {
+  --zm-gutter: max(40px, calc(var(--dsh-code-font-size, 13px) * 3));
+  --diff-empty-fill: var(--zm-secondary);
+  background: var(--zm-paper); padding-block-start: 0;
+  font: var(--dsh-code-font-size, 13px) / 1.7 var(--dsh-font-family-code, var(--zm-code));
+  font-variant-ligatures: none; tab-size: 4;
+}
+[data-review-view] [data-diff-line] { line-height: max(22px, 1.6em); }
+[data-review-view] [data-diff-hunk-header] {
+  padding: 4px 14px; color: var(--zm-muted); background: var(--zm-secondary);
+  font-size: 11px; line-height: 20px; font-weight: 500;
+}
+[data-review-view="unified"] [data-diff-line] {
+  grid-template-columns: var(--zm-gutter) var(--zm-gutter) 2.5ch minmax(0,1fr);
+}
+[data-review-view] [data-diff-side] [data-diff-line] { grid-template-columns: var(--zm-gutter) max-content; }
+[data-review-view="split"][data-review-wrap] [data-diff-line] > span { grid-template-columns: var(--zm-gutter) minmax(0,1fr); }
+[data-review-view] [class$="_add"] { --diff-marker: var(--zm-live); }
+[data-review-view] [class$="_del"] { --diff-marker: var(--zm-danger); }
+[data-review-view] :is([class$="_add"],[class$="_del"]) {
+  --diff-gutter-fill: color-mix(in srgb, var(--diff-marker) 15%, var(--zm-paper));
+  background: color-mix(in srgb, var(--diff-marker) 9%, var(--zm-paper));
+}
+[data-review-view] [class$="_number"] {
+  background: var(--zm-secondary); color: var(--zm-caption); padding-right: 7px;
+  font-size: clamp(11px, calc(var(--dsh-code-font-size, 13px) - 1px), 13px);
+  font-variant-numeric: tabular-nums;
+}
+[data-review-view] :is([class$="_add"],[class$="_del"]) [class$="_number"] {
+  color: var(--diff-marker); background: var(--diff-gutter-fill); font-weight: 550;
+}
+[data-review-view] :is([class$="_add"],[class$="_del"]) [class$="_number"]:first-child {
+  box-shadow: inset 2px 0 var(--diff-marker);
+}
+[data-review-view] [class$="_sign"] { color: var(--diff-marker); font-weight: 600; }
+[data-review-view="split"] [class$="_text"] { padding-inline: 8px 12px; }
+/* Keep both line numbers and change markers visible when scrolling. */
+[data-review-view]:not([data-review-wrap]) [class$="_number"] {
+  position: sticky; left: 0; z-index: 1;
+}
+[data-review-view="unified"]:not([data-review-wrap]) [class$="_number"]:nth-child(2) {
+  left: var(--zm-gutter);
+}
+[data-review-view="unified"]:not([data-review-wrap]) [class$="_sign"] {
+  position: sticky; left: calc(2 * var(--zm-gutter)); z-index: 1; background: inherit;
+}
+[data-review-view="unified"] [data-diff-line="context"] { background: var(--zm-paper); }

@@ -42,6 +42,48 @@ function zmNavigate(openSettings, target) {
   window.dispatchEvent(new Event('zm-settings-navigate'));
 }
 
+// The active page stays mounted during filtering so unsaved provider fields
+// and pending confirmations survive a search. Only render registered sections.
+function useZMSettingsNav(rows, onSelect) {
+  const h = react.createElement;
+  const [query, setQuery] = react.useState('');
+  const terms = {
+    general: '语言 外观 主题 深色 浅色 字号 字体 权限 工作步骤 快捷键 交互 导入 theme',
+    models: '提供商 密钥 api relay 推理',
+    'zm-usage': '账号 余额 充值 费用 退出 登录 mcp',
+    'zm-go': '手机 扫码 配对',
+    'zm-alerts': '提醒 授权 交付 失败',
+    'zm-diagnostics': '诊断 报告 延迟',
+    'zm-updates': '升级 回滚',
+    'zm-support': '指南 github',
+  };
+  const choose = id => {
+    onSelect(id);
+    setQuery('');
+  };
+  const key = query.trim().toLowerCase();
+  const hits = key ? rows.filter(row =>
+    [row.label, row.id, terms[row.id]].join(' ').toLowerCase().includes(key)) : rows;
+  return render => h(react.Fragment, null,
+    h('label', { className: 'zm-settings-search' },
+      zmIcon('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6'),
+      h('input', {
+        type: 'search', value: query, placeholder: '搜索设置', 'aria-label': '搜索设置',
+        autoComplete: 'off', onChange: event => setQuery(event.target.value),
+        onKeyDown: event => {
+          if (event.nativeEvent.isComposing || !hits.length) return;
+          if (event.key === 'Enter' && key) {
+            event.preventDefault();
+            choose(hits[0].id);
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            event.currentTarget.closest('nav').querySelector('button')?.focus();
+          }
+        },
+      })),
+    hits.length ? hits.map(row => render(row, choose)) : h('span', { className: 'zm-settings-empty', role: 'status' }, '没有匹配的设置'));
+}
+
 function registerZMSettings(ctx) {
   if (!window.zmzaiSettings) return;
   for (const [id, title, order, path] of zmSections()) {
@@ -88,20 +130,36 @@ function ZMZAISettings({ id, title }) {
   const button = (label, action, extra = {}) => h('button', { type: 'button', onClick: () => send(action), ...extra }, label);
   const row = (label, detail, control) => h('div', { className: 'zm-settings-row', key: label }, h('div', null, h('strong', null, label), h('p', null, detail)), control);
   const card = (...children) => h('div', { className: 'zm-settings-card' }, ...children);
-  const ask = (id, label) => h('button', { type: 'button', onClick: () => setConfirm(id) }, label);
+  const ask = (id, label) => h('button', { type: 'button', 'data-confirm': id, onClick: () => setConfirm(id) }, label);
   const confirmation = confirm && h('div', { className: 'zm-settings-confirm', role: 'alert' },
     h('p', null, ({ logout: '退出后将清除本机登录状态，保留项目和会话。', install: '请先保存工作并结束后台任务，确认后重启更新。', rollback: '回滚后将退出并暂停自动更新，请先保存工作。', winUpdate: '确认后下载更新并重启，请先保存工作。' })[confirm]),
     confirm === 'rollback' && h('p', null, '回滚只替换应用。RC7 及更早版本无法读取升级后的工作区。若要退回这些版本，请取消回滚，将升级前的快照还原到独立目录，再用旧版打开。'),
     h('div', { className: 'zm-settings-buttons' }, h('button', { type: 'button', onClick: () => setConfirm('') }, '取消'),
-      h('button', { type: 'button', onClick: () => { send(confirm); setConfirm(''); } }, confirm === 'logout' ? '确认退出' : '确认')));
+      h('button', { type: 'button', 'data-confirm': confirm, onClick: () => { send(confirm); setConfirm(''); } }, confirm === 'logout' ? '确认退出' : '确认')));
   return h('div', { ref: root, className: 'zm-settings', 'data-zmzai-settings': id },
     h('h2', null, title),
-    id === 'usage' && card(
-      row(account.name || 'ZMZAI 账号', account.email || account.error || (account.name ? '已登录' : '正在加载账号信息…'), button('刷新', 'account')),
-      row('可用余额', account.error || (typeof account.balance === 'string' ? h('b', { className: 'zm-balance' }, '¥' + account.balance) : '正在加载…'), h('div', { className: 'zm-settings-buttons' }, button('用量明细', 'activity'), button('充值', 'billing', { className: 'zm-primary' }))),
-      row('本次登录用量', account.error || (Number.isFinite(account.requests) ? `模型请求 ${account.requests} 次 · MCP 调用 ${account.mcpCalls || 0} 次，¥${account.mcpCost || '0.000000'}` : '正在加载…')),
-      ...(account.tools || []).map(tool => row(tool.name, `¥${tool.price}/次`))),
-    id === 'usage' && card(confirm === 'logout' ? confirmation : row('退出登录', '只退出这台电脑，保留本地项目和会话。', ask('logout', '退出登录'))),
+    id === 'usage' && h(react.Fragment, null,
+      h('div', { className: 'zm-identity' },
+        h('span', { 'aria-hidden': true }, Array.from(account.name || 'Z')[0].toUpperCase()),
+        h('div', null, h('strong', null, account.name || 'ZMZAI 账号'),
+          h('p', null, account.email || (account.name ? '已登录' : '正在加载账号信息…'))),
+        button('刷新', 'account')),
+      account.error ? h('p', { className: 'zm-settings-error', role: 'alert' }, account.error)
+        : h('div', { className: 'zm-usage' },
+          row('可用余额', typeof account.balance === 'string' ? h('b', { className: 'zm-balance' }, '¥' + account.balance) : '正在加载…',
+            h('div', { className: 'zm-settings-buttons' }, button('用量明细', 'activity'), button('充值', 'billing', { className: 'zm-primary' }))),
+          h('h3', null, '本次登录用量'),
+          h('dl', { className: 'zm-usage-stats' }, ...[
+            ['模型请求', account.requests],
+            ['MCP 调用', account.mcpCalls ?? 0],
+            ['MCP 费用', '¥' + (account.mcpCost || '0.000000')],
+          ].map(([label, value]) => h('div', { key: label },
+            h('dt', null, label), h('dd', null, Number.isFinite(account.requests) ? value : '—'))))),
+      !!account.tools?.length && h('div', { className: 'zm-tool-prices' },
+        h('h3', null, '工具单价'),
+        h('dl', null, ...account.tools.map(tool => h('div', { key: tool.name },
+          h('dt', null, h('code', null, tool.name)), h('dd', null, '¥' + tool.price + ' / 次'))))),
+      h('div', { className: 'zm-signout' }, confirmation || row('本机登录', '退出后保留本地项目和会话。', ask('logout', '退出登录')))),
     id === 'go' && card(
       row('连接手机', '使用与电脑相同的账号，继续会话和处理授权。', button(go.busy ? '正在生成…' : '重新生成', 'pair', { disabled: !!go.busy })),
       go.error && h('p', { className: 'zm-settings-error', role: 'alert' }, go.error),
@@ -142,4 +200,4 @@ function ZMZAISettings({ id, title }) {
     data.notice && h('p', { className: 'zm-settings-notice', role: 'status' }, data.notice));
 }
 
-module.exports = { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISettings };
+module.exports = { zmSections, zmIcon, zmMenu, zmNavigate, useZMSettingsNav, registerZMSettings, ZMZAISettings };

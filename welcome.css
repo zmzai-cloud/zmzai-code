@@ -1,0 +1,102 @@
+/* Only the first-run notice. Other settings dialogs use the same modal host. */
+body [role="presentation"]:has(> [role="dialog"] [data-zm-welcome]) > [class*="_mask"] {
+  --dsw-alias-bg-mask-1: rgb(25 26 36 / 18%);
+  backdrop-filter: blur(2.5px);
+}
+body[data-ds-dark-theme] [role="presentation"]:has(> [role="dialog"] [data-zm-welcome]) > [class*="_mask"] {
+  --dsw-alias-bg-mask-1: rgb(0 0 0 / 36%);
+}
+body [role="dialog"]:has([data-zm-welcome]) {
+  width: min(448px, 100%);
+  border-radius: 16px;
+  color: var(--zm-ink);
+  background: var(--zm-surface);
+  box-shadow: 0 0 0 1px #13142019, 0 2px 6px #1314200a, 0 18px 72px #13142024;
+}
+body [role="dialog"]:has([data-zm-welcome]) > [class*="_content"] {
+  padding: 26px 28px 20px;
+  overscroll-behavior: contain;
+}
+body [role="dialog"]:has([data-zm-welcome]) h2 {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font: 600 19px/26px var(--dsw-font-family);
+  letter-spacing: -.025em;
+}
+body [role="dialog"]:has([data-zm-welcome]) h2::before {
+  content: "";
+  flex: none;
+  width: 33px;
+  height: 33px;
+  background: var(--zm-logo) center / contain no-repeat;
+  filter: var(--zm-invert, none);
+}
+body .zm-first-run {
+  display: grid;
+  gap: 18px;
+  list-style: none;
+  margin: 15px 0 18px;
+  padding: 0;
+}
+body .zm-first-run li {
+  display: grid;
+  grid-template-columns: 33px 1fr;
+  gap: 2px 11px;
+  color: var(--zm-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+body .zm-first-run svg {
+  justify-self: center;
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  color: var(--zm-action);
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+}
+body .zm-first-run strong { font-weight: 550; color: var(--zm-ink); font-size: 14px; }
+body .zm-first-run kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 0 .2em;
+  font: 12px/16px var(--zm-code);
+  background: var(--zm-secondary);
+  border-radius: 4px;
+  border: 1px solid var(--zm-rule);
+  text-align: center;
+}
+body [data-zm-welcome] { color: var(--zm-muted); font-size: 13px; line-height: 1.6; }
+body [data-zm-welcome] p { margin: 0; }
+body [data-zm-welcome] p + p { margin-top: .6em; }
+body .zm-first-run + [data-zm-welcome] {
+  border-top: 1px solid var(--zm-rule);
+  padding-top: 14px;
+  color: var(--zm-caption);
+  font-size: 12px;
+  text-wrap: pretty;
+}
+body [data-zm-welcome] ~ [class*="_actions"] { margin-top: 16px; }
+body [data-zm-welcome] ~ div button {
+  min-width: 84px;
+  height: 32px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--zm-action);
+  color: var(--zm-on-action);
+  font: 500 13px/20px var(--dsw-font-family);
+  box-shadow: var(--zm-shadow);
+}
+body [data-zm-welcome] ~ div button:hover:enabled { filter: brightness(.93); }
+body [data-zm-welcome] ~ div button:focus-visible { outline: 2px solid var(--zm-action); outline-offset: 3px; }
+@media (max-width: 560px), (max-height: 510px) {
+  body [role="dialog"]:has([data-zm-welcome]) > [class*="_content"] { padding: 18px; }
+  body [role="dialog"]:has([data-zm-welcome]) h2 { font-size: 17px; }
+  body .zm-first-run { gap: 13px; margin-block: 10px 14px; }
+  body .zm-first-run li { grid-template-columns: 26px 1fr; gap: 1px 8px; }
+  body [data-zm-welcome] ~ div button { height: 38px; }
+}

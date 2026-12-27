@@ -12,7 +12,7 @@ import { startDsh,terminateChild } from './muzhi-start.mjs';
 // 测试既不去解析、连接生产域名，子进程也不会因为连不上而变慢。
 process.env.ZMZAI_GO_SERVER='http://127.0.0.1:9';
 
-async function fixture(t, toolCall){
+async function fixture(t, toolCall, reply = 'TESTFINISHED'){
   const paid=[],tools=[],messages=[];
   const server=createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');
@@ -33,7 +33,7 @@ async function fixture(t, toolCall){
     const call=names.includes(name)&&!final;
     const args=JSON.stringify(toolCall?.args ?? {search_query:'test'});
     const delta=call?{role:'assistant',tool_calls:[{index:0,id:'call_01',type:'function',function:{name,arguments:args}}]}:
-      {role:'assistant',content:'TESTFINISHED'};
+      {role:'assistant',content:reply};
     if(!body.stream)return res.end(JSON.stringify({choices:[{index:0,message:delta,finish_reason:'stop'}]}));
     res.writeHead(200,{'content-type':'text/event-stream'});
     for(const [d,f] of [[delta,null],[{},call?'tool_calls':'stop']]){
@@ -84,6 +84,78 @@ async function openWorkbench(t, {gateway,catalog}){
     await p.getByRole('button',{name:'发送消息'}).first().click();
   }};
 }
+
+test('命令筛选保留草稿，代码块可切换行号和换行，复制不带行号', {skip:!process.env.WEB_SMOKE, timeout:60000}, async t => {
+  const source = [
+    'export function title() {',
+    "  const text = '" + 'a'.repeat(100) + "'",
+    '  return text',
+    '}',
+  ].join('\n');
+  const reply = ['## 示例', '', '```ts', source, '```', '', '```', 'plain output', '```'].join('\n');
+  const {page,send} = await openWorkbench(t, await fixture(t, null, reply));
+  page.setDefaultTimeout(10000);
+  const draft = page.locator('[data-composer-input=true]').last();
+  await draft.click();
+  await page.keyboard.type('/mo');
+  const commands = page.locator('[data-trigger-menu]');
+  await commands.getByRole('option',{selected:true}).filter({hasText:'模型'}).waitFor();
+  await page.keyboard.press('Escape');
+  await commands.waitFor({state:'hidden'});
+  assert.equal(await draft.innerText(), '/mo');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.copyResult = text; }}});
+  });
+  await send('展示示例');
+  const code = page.getByRole('group',{name:'TypeScript',exact:true});
+  const content = code.locator('pre');
+  await page.locator('[data-turn-tail]').last().waitFor();
+  await content.waitFor();
+  assert.equal(await content.textContent(), source);
+  assert.equal(await content.locator('code > .line').count(), 4);
+  const lines = code.getByRole('button',{name:'显示行号'});
+  assert.equal(await lines.getAttribute('aria-pressed'), 'true');
+  await code.getByRole('button',{name:'复制',exact:true}).click();
+  assert.equal(await page.evaluate(() => window.copyResult), source);
+  await lines.press('Enter');
+  assert.equal(await lines.getAttribute('aria-pressed'), 'false');
+  assert.equal(await code.locator('[data-line-numbers]').count(), 0);
+  await page.setViewportSize({width:375,height:760});
+  const wrap = code.getByRole('button',{name:'自动换行'});
+  await wrap.press('Space');
+  assert.equal(await wrap.getAttribute('aria-pressed'), 'false');
+  assert.ok(await content.evaluate(el => el.scrollWidth > el.clientWidth));
+  await wrap.press('Space');
+  assert.ok(await content.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  assert.equal(await content.textContent(), source);
+  const plain = page.locator('.zm-chat-code').filter({hasText:'plain output'});
+  assert.equal(await plain.locator('[data-zm-code-action="lines"]').count(), 0);
+  assert.equal(await plain.locator('pre').textContent(), 'plain output');
+});
+
+test('文件变更卡可从键盘打开，切换 Diff 视图保留增删内容', {skip:!process.env.WEB_SMOKE, timeout:60000}, async t => {
+  const input = ['*** Begin Patch', '*** Update File: example.ts', '@@', '-export const limit = 10',
+    '+export const limit = 20', '*** End Patch'].join('\n');
+  const mock = await fixture(t, {name:'apply_patch',args:{input}});
+  const {page,homeDir,send} = await openWorkbench(t,mock);
+  page.setDefaultTimeout(10000);
+  await writeFile(join(homeDir,'example.ts'), 'export const limit = 10\n');
+  await send('修改分页大小');
+  const header = page.locator('[data-changed-files] button').first();
+  await header.press('Enter');
+  const pane = page.locator('[data-changes-review]');
+  const view = pane.locator('[data-review-view]');
+  for (const mode of ['unified', 'split']) {
+    await view.waitFor();
+    if (await view.getAttribute('data-review-view') !== mode) await pane.locator('[data-review-tool="split"]').click();
+    await pane.locator('[data-review-view="' + mode + '"]').waitFor();
+    assert.match(await view.innerText(), /limit = 10/);
+    assert.match(await view.innerText(), /limit = 20/);
+    const colors = await view.evaluate(el => ['add','del'].map(kind =>
+      getComputedStyle(el.querySelector('[class$="_' + kind + '"]')).backgroundColor));
+    assert.notEqual(colors[0], colors[1]);
+  }
+});
 
 test('失败测试只生成当前会话的复跑草稿，保留已有输入和原测试', { skip: !process.env.WEB_SMOKE, timeout: 60000 }, async t => {
   // A nested Node test runner otherwise skips the fixture as recursive.
@@ -174,18 +246,25 @@ test('会话菜单支持列表和搜索中的右键、更多按钮及归档恢�
   await page.getByText('检查项目说明',{exact:true}).waitFor();
 });
 
-test('审批卡独立于欢迎标题排版，窄窗口中的长说明和多行命令不溢出',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
+test('审批卡独立于项目标题排版，窄窗口中的长说明和多行命令不溢出',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
   const justification = '目标目录 D:\\项目\\示例 位于工作区之外，需要临时访问以核对三个项目文件的校验值。';
   const command = "echo '仅测试排版'\necho '" + 'abcd'.repeat(80) + "'";
   const mock = await fixture(t, {name:'bash', args:{
     description:'测试审批卡换行', command, justification, sandbox_permissions:'danger-full-access',
   }});
   const {page,send} = await openWorkbench(t, mock);
-  const hero = page.locator('[class*="_composerHero"] [class$="_headline"]').first();
-  assert.equal(await hero.evaluate(el=>getComputedStyle(el).fontSize), '31px');
+  const home = page.locator('[data-content-phase="hero"]');
+  const workspace = home.getByRole('button', { name: '选择工作区', exact: true });
+  assert.ok(await workspace.isVisible());
+  assert.equal(await home.locator('[data-home-whale], [class$="_previewBadge"]').count(), 0);
+  assert.ok(await workspace.evaluate(el => parseFloat(getComputedStyle(el).fontSize) > 15));
   await send('测试审批卡换行');
   const card = page.locator('[data-approval-key]');
   await card.waitFor({timeout:10000});
+  const waiting = page.locator('[data-chat-running][data-zm-waiting="approval"]');
+  await waiting.waitFor({timeout:3000});
+  assert.equal(await waiting.getByRole('status').textContent(), '等待审批');
+  assert.doesNotMatch(await waiting.innerText(), /正在执行/);
   const body = card.locator('[data-approval-scroll]');
   assert.equal(await body.locator('p').textContent(), justification);
   assert.equal(await body.locator('[data-slot="conversation.approval.detail"]').textContent(), command);

@@ -43,16 +43,19 @@ async function runLive(page, electronApp) {
 
 async function smoke() {
   const live = process.argv.includes('--live');
-  const executablePath = resolve(process.env.PACKAGED_EXEC || 'dist/mac-arm64/ZMZAI Code.app/Contents/MacOS/ZMZAI Code');
+  const preview = process.argv.includes('--ui-preview') ? require('./ui-preview.cjs') : null;
+  const product = preview?.productName ?? 'ZMZAI Code';
+  const output = preview?.directories.output ?? 'dist';
+  const executablePath = resolve(process.env.PACKAGED_EXEC || join(output, 'mac-arm64', product + '.app', 'Contents/MacOS', product));
   const bundle = resolve(executablePath, '../../..');
-  assert.equal(basename(bundle), 'ZMZAI Code.app');
+  assert.equal(basename(bundle), product + '.app');
   const metadata = (app, key) => execFileSync('/usr/bin/plutil',
     ['-extract', key, 'raw', join(app, 'Contents/Info.plist')], { encoding:'utf8' }).trim();
   for (const key of ['CFBundleExecutable', 'CFBundleName', 'CFBundleDisplayName']) {
-    assert.equal(metadata(bundle, key), 'ZMZAI Code');
+    assert.equal(metadata(bundle, key), product);
   }
   for (const suffix of ['', ' (GPU)', ' (Plugin)', ' (Renderer)']) {
-    const name = 'ZMZAI Code Helper' + suffix;
+    const name = product + ' Helper' + suffix;
     const app = join(bundle, 'Contents/Frameworks', name + '.app');
     assert.equal(metadata(app, 'CFBundleExecutable'), name);
     assert.equal(metadata(app, 'CFBundleDisplayName'), name);
@@ -64,23 +67,31 @@ async function smoke() {
   assert.ok((await read('muzhi-start.mjs')).includes('ZMZAI_SESSION_EPHEMERAL'), '此安装包尚不支持临时登录');
   execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 120000 });
   const version = JSON.parse(await read('package.json')).version;
+  if (preview) {
+    assert.equal(metadata(bundle, 'CFBundleIdentifier'), preview.appId);
+    assert.equal(version, preview.extraMetadata.version);
+    assert.match(version, /^\d+\.\d+\.\d+-ui\.\d+$/);
+    const settings = await read('node_modules/@deepseek-ai/dsh-client-ui-settings-general/lib/client.js');
+    assert.ok(settings.includes('t(`general.currentVersion`,{version:`' + version + '`})'));
+  }
   const home = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-desktop-')));
-  const desktop = join(home, 'desktop');
+  let desktop = join(home, 'desktop');
   let electronApp;
   try {
     execFileSync(executablePath, [join(__dirname, 'packaged-harness.mjs'), resources], {
       cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', timeout: 60000,
     });
-    await mkdir(desktop, { mode: 0o700 });
+    if (!preview) await mkdir(desktop, { mode: 0o700 });
     electronApp = await _electron.launch({
       executablePath,
-      args: ['--use-mock-keychain', '--user-data-dir=' + desktop],
+      args: preview ? ['--use-mock-keychain'] : ['--use-mock-keychain', '--user-data-dir=' + desktop],
       cwd: home, timeout: 60000,
       env: {
         PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, CFFIXED_USER_HOME: home,
         TMPDIR: home, LANG: 'zh_CN.UTF-8',
-        ZMZAI_DSH_HOME: join(home, 'workspace'), ZMZAI_DESKTOP_HOME: desktop,
-        ZMZAI_SESSION_EPHEMERAL: '1', ZMZAI_KEYCHAIN_NAMESPACE: 'cloud.zmzai.test.' + randomUUID(),
+        // Preview defaults must provide isolation without the test forcing them.
+        ...(!preview && { ZMZAI_DSH_HOME: join(home, 'workspace'), ZMZAI_DESKTOP_HOME: desktop, ZMZAI_SESSION_EPHEMERAL: '1' }),
+        ZMZAI_KEYCHAIN_NAMESPACE: 'cloud.zmzai.test.' + randomUUID(),
         ...(live ? { RELAY_MODEL: process.env.RELAY_MODEL || 'glm-5.3-flash' }
           : { BLOG_URL: 'https://127.0.0.1:1', MUZHI_URL: 'https://127.0.0.1:1', RELAY_URL: 'https://127.0.0.1:1/api/v1' }),
       },
@@ -92,6 +103,21 @@ async function smoke() {
       await page.locator('#use-email').click();
     }
     await page.locator('#email').waitFor({ timeout: 30000 });
+    if (preview) {
+      // macOS can expose /private/var as /var through Electron's path API.
+      const appHome = await electronApp.evaluate(({ app }) => app.getPath('home'));
+      assert.equal(await realpath(appHome), home);
+      const profile = join(appHome, 'Library', 'Application Support', 'zmzai-code-ui-preview');
+      desktop = join(profile, 'desktop');
+      const defaults = await electronApp.evaluate(({ app }) => ({
+        name: app.getName(), ephemeral: process.env.ZMZAI_SESSION_EPHEMERAL,
+        sessions: process.env.ZMZAI_DSH_HOME, workspace: process.env.ZMZAI_WORKSPACE,
+      }));
+      assert.deepEqual(defaults, {
+        name: product, ephemeral: '1', sessions: join(profile, 'sessions'),
+        workspace: join(appHome, product, 'default-workspace'),
+      });
+    }
     const firstPageIsLogin = await electronApp.evaluate(({ BrowserWindow }) => {
       const [main] = BrowserWindow.getAllWindows();
       const pages = main.webContents.navigationHistory.getAllEntries().filter(entry => entry.url !== 'about:blank');

@@ -1,0 +1,212 @@
+/* The Plugins page shares its top bar with the window controls. Keep the host's
+   sticky offsets and the resizable navigation rail intact. */
+body [data-plugin-panel] {
+  --dsw-alias-border-l3: var(--zm-rule);
+  --dsw-alias-label-secondary: var(--zm-muted);
+  --dsw-alias-label-tertiary: var(--zm-caption);
+  color: var(--zm-ink);
+}
+[data-plugin-body] [data-plugin-header-part="title"] { font: 600 15px/24px var(--dsw-font-family); }
+[data-plugin-bar] [data-plugin-toolbar] { gap: 8px; }
+[data-plugin-toolbar] > button { border-radius: 7px; color: var(--zm-muted); }
+[data-plugin-toolbar] [role="group"] { border-radius: 7px; }
+[data-plugin-toolbar] [role="group"] button { background-color: var(--zm-ink); color: var(--zm-paper); }
+[data-plugin-toolbar] [role="group"] button:hover { background-color: var(--zm-muted); }
+@container (min-width: 610px) {
+  [data-plugin-bar] header:has([data-plugin-header-part="tabs"]) {
+    grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 18px;
+  }
+  [data-plugin-bar] header:has([data-plugin-header-part="tabs"]) [class$="_pageHeading"] {
+    position: static; width: auto; height: auto; clip-path: none; overflow: visible;
+  }
+  [data-plugin-bar] header [data-plugin-header-part="tabs"] { grid-column: 2; }
+  [data-plugin-bar] header:has([data-plugin-header-part="tabs"]) [data-plugin-toolbar] { grid-column: 3; }
+}
+[data-plugin-panel] :is([data-plugin-bar], [data-tabs="visible"]) [role="tablist"] {
+  max-width: 100%; height: auto; gap: 2px; margin: 0; padding: 2px;
+  background: var(--zm-secondary); border-radius: 8px; overflow-x: auto; scrollbar-width: none;
+}
+[data-plugin-panel] :is([data-plugin-bar], [data-tabs="visible"]) [role="tablist"] button[role="tab"] {
+  height: 27px; padding: 0 12px; border: 0; border-radius: 6px;
+  color: var(--zm-muted); font: 450 13px/20px var(--dsw-font-family);
+}
+[data-plugin-panel] :is([data-plugin-bar], [data-tabs="visible"]) [role="tablist"] button[role="tab"][aria-selected="true"] {
+  background: var(--zm-surface); color: var(--zm-ink); box-shadow: var(--zm-shadow); font-weight: 550;
+}
+[data-plugin-panel] [data-plugin-bar] button[role="tab"][aria-selected="true"]::after { content: none; }
+[data-plugin-panel] [role="tablist"] button[role="tab"]:focus-visible { outline-offset: -2px; }
+
+/* Discover and My Plugins use the same search treatment. */
+[data-plugin-body] :is([data-discover-toolbar] [class$="_search"], nav [class$="_searchField"]) {
+  background: var(--zm-secondary); color: var(--zm-muted);
+  border: 1px solid var(--zm-rule); border-radius: 7px; box-shadow: none;
+}
+[data-plugin-body] :is([data-discover-toolbar] [class$="_search"], nav [class$="_searchField"]):focus-within {
+  border-color: var(--zm-action); box-shadow: 0 0 0 2px var(--zm-tint); background: var(--zm-surface);
+}
+[data-plugin-body] :is([data-discover-toolbar], nav) input { caret-color: var(--zm-action); color: var(--zm-ink); }
+[data-discover-toolbar] button { border-radius: 6px; color: var(--zm-muted); }
+[data-discover-toolbar] button[aria-expanded="true"] { background: var(--zm-selected); color: var(--zm-ink); }
+[data-discover-toolbar] button[class$="_marketButton"] { font-weight: 550; font-size: 13px; color: var(--zm-ink); }
+[data-plugin-tab="discover"] { container: zm-discover / inline-size; gap: 14px; }
+[data-plugin-tab="discover"] > p[class$="_muted"] { padding: 44px 0; text-align: center; }
+[data-plugin-tab="discover"] [class$="_categories"] { gap: 3px; }
+[data-plugin-tab="discover"] [role="group"] button[aria-pressed] {
+  border: 0; border-radius: 6px; padding: 0 11px; height: 28px;
+  font-size: 12px; color: var(--zm-muted); box-shadow: none; background: transparent;
+}
+[data-plugin-tab="discover"] [role="group"] button[aria-pressed="true"] {
+  color: var(--zm-action); background: var(--zm-tint); font-weight: 550;
+}
+
+/* Each result keeps its title button stretched over the whole card.
+   The install/update button remains independently focusable above it. */
+[data-plugin-tab="discover"] [class$="_cards"] {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px;
+}
+[data-plugin-tab="discover"] [data-market-entry] {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start; column-gap: 12px; margin: 0; padding: 16px;
+  border: 1px solid var(--zm-rule); border-radius: 11px; background: var(--zm-surface);
+}
+[data-plugin-tab="discover"] [data-market-entry]:focus-within { border-color: var(--zm-action); }
+[data-market-entry] [class$="_cardOpen"]::after { border-radius: 10px; }
+[data-market-entry] [class$="_cardOpen"] { font-weight: 550; color: var(--zm-ink); }
+[data-market-entry] [class$="_titleRow"] { gap: 6px; }
+[data-plugin-tab="discover"] [data-tone="outline"] {
+  padding: 0 6px; border: none; border-radius: 4px; color: var(--zm-muted);
+  background: var(--zm-secondary); font: 450 11px/18px var(--dsw-font-family);
+}
+[data-plugin-tab="discover"] :is([data-market-entry], [class$="_detailHead"]) > [class$="_icon"] {
+  width: 36px; height: 36px; margin-top: 2px; border: none; border-radius: 8px;
+  background: var(--zm-secondary); color: var(--zm-muted);
+}
+[data-plugin-tab="discover"] img[class$="_image"] { border-radius: 8px; }
+[data-market-entry] [class$="_description"] {
+  margin-block: 2px 5px; -webkit-line-clamp: 2; overflow-wrap: anywhere;
+  font-size: 13px; line-height: 20px; color: var(--zm-muted);
+}
+[data-market-entry] [class$="_meta"] { margin-top: auto; font-size: 11.5px; color: var(--zm-caption); }
+[data-plugin-tab="discover"] :is([class$="_cardEnd"], [class$="_detailHead"], [data-market-version]) button {
+  min-width: 50px; border-radius: 6px; font-size: 12px; font-weight: 500;
+}
+[data-market-entry] [class$="_cardEnd"] button[class*="_ghost"] { color: var(--zm-action); }
+[data-market-entry] [class$="_cardEnd"] button[class*="_outline"] {
+  background: var(--zm-secondary); border-color: var(--zm-rule); color: var(--zm-ink); box-shadow: none;
+}
+@media (hover: hover) {
+  [data-plugin-tab="discover"] [data-market-entry]:hover { border-color: color-mix(in srgb, var(--zm-ink) 26%, var(--zm-rule)); }
+  [data-market-entry] [class$="_cardEnd"] button:enabled:not([aria-disabled="true"]):hover {
+    color: var(--zm-paper); background: var(--zm-ink);
+  }
+  [data-plugin-tab="discover"] [role="group"] button[aria-pressed="false"]:hover { background: var(--zm-secondary); }
+}
+
+/* A secondary column for provenance leaves the release list easy to scan. */
+[data-market-detail] > [class$="_detailHead"] { gap: 12px; }
+[data-market-detail] [class$="_detailHead"] > button { color: var(--zm-paper); background: var(--zm-ink); box-shadow: none; }
+[data-market-detail] [class$="_detailTitle"] { font-weight: 600; letter-spacing: -.025em; }
+[data-market-detail] > [class$="_detailSection"] { gap: 4px; min-width: 0; }
+[data-market-detail] [class$="_sectionTitle"] { font-size: 13px; font-weight: 600; }
+[data-market-detail] [data-market-version] { padding: 12px 0; border-color: var(--zm-rule); }
+[data-market-detail] [class$="_facts"] div {
+  min-height: 40px; box-sizing: border-box; padding: 8px 0; border-color: var(--zm-rule);
+}
+[data-market-detail] :is(code, [class$="_strong"]) { font: 12px/18px var(--zm-code); }
+[data-market-detail] [class$="_facts"] dt { color: var(--zm-caption); }
+@container zm-discover (min-width: 750px) {
+  [data-plugin-tab="discover"] [data-market-detail] {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 42%); gap: 16px 48px;
+  }
+  [data-market-detail] > :not(section) { grid-column: 1 / -1; }
+}
+@container zm-discover (max-width: 570px) {
+  [data-plugin-tab="discover"] [data-discover-toolbar] { gap: 5px; }
+  [data-discover-toolbar] [class$="_search"] { order: -1; flex-basis: 100%; margin-bottom: 3px; }
+  [data-discover-toolbar] > button { margin-inline-start: auto; }
+  [data-discover-toolbar] button[aria-haspopup] { padding-inline: 6px; }
+  [data-plugin-tab="discover"] [data-market-entry] { padding: 13px; gap: 6px 10px; align-items: center; }
+  [data-market-entry] [class$="_main"] { display: contents; }
+  [data-market-entry] [class$="_cardEnd"] { grid-area: 1 / 3; }
+  [data-market-entry] [class$="_titleRow"] { align-self: center; min-width: 0; }
+  [data-market-entry] [class$="_description"] {
+    grid-column: 1 / -1; margin: 0; text-wrap: balance;
+  }
+  [data-market-entry] [class$="_meta"] { grid-column: 1 / -1; text-wrap: balance; }
+}
+
+/* Installed navigation, empty state, package and component settings. */
+[data-plugin-body] [class$="_myWorkspace"] { --mine-group-gap: 16px; --mine-search-padding: 12px; }
+[data-plugin-body] [class$="_navigationShell"] { --mine-search-edge-inset: 0px; }
+[data-mine-group] [class$="_groupHeader"] { margin-bottom: 4px; }
+[data-mine-group] h2 { color: var(--zm-caption); font: 550 11px/18px var(--dsw-font-family); }
+[data-mine-group] [class$="_entry"] { border-radius: 6px; gap: 8px; }
+[data-mine-group] [data-muted="true"] { filter: saturate(.36); }
+[data-mine-group] [data-selected] button[aria-current="page"] { background: var(--zm-selected); font-weight: 550; }
+[data-mine-group] [data-selected] [class$="_label"] { color: var(--zm-ink); }
+[data-mine-group] [class$="_expand"] { color: var(--zm-muted); margin-top: 4px; }
+[data-plugin-panel] [data-plugin-empty-artwork] {
+  width: 38px; height: 38px; margin-bottom: 15px; background: var(--zm-caption);
+  mask: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 32 32'%3E%3Cpath d='M4 5h9v9H4zM4 19h9v9H4zM18 19h9v9h-9zM18 9h10m-5-5v10' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+[data-plugin-body] [data-empty] h2 { font-size: 15px; font-weight: 550; }
+[data-plugin-body] [data-empty] p { margin-top: 4px; font-size: 13px; }
+[data-plugin-panel] [class$="_detailPane"] > [class$="_content"]:not([data-empty]) {
+  padding: clamp(20px, 3cqw, 32px);
+}
+[data-plugin-panel] :is([data-plugin-item-detail], [data-plugin-detail]) > [class$="_hero"] {
+  grid-template-columns: minmax(0, 1fr); gap: 20px;
+}
+[data-plugin-panel] [class$="_hero"] > [class$="_identity"] {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 3px 13px; align-items: center;
+}
+[data-plugin-panel] [class$="_hero"] > [class$="_identity"] > [class$="_icon"] {
+  grid-row: 1 / span 2; margin: 0; width: 44px; height: 44px;
+  background: var(--zm-secondary); border-radius: 9px; align-self: start;
+}
+[data-plugin-panel] [class$="_hero"] > [class$="_identity"] [class$="_headingRow"] { margin: 0; }
+[data-plugin-panel] [class$="_hero"] > [class$="_identity"] h3 { font: 600 18px/24px var(--dsw-font-family); letter-spacing: -.02em; }
+[data-plugin-panel] [class$="_hero"] > [class$="_identity"] > [class$="_description"] {
+  grid-column: 2; margin: 0; font: 13px/20px var(--dsw-font-family); color: var(--zm-muted);
+}
+[data-plugin-panel] [class$="_hero"] > [class$="_identity"] > [class$="_actions"] {
+  grid-column: 2; margin: 0; padding: 0; gap: 8px;
+}
+[data-plugin-panel] [class$="_hero"] > [class$="_identity"] > [class$="_actions"]:has(button) { margin-top: 10px; }
+[data-plugin-panel] [data-plugin-detail] [data-tabs] { margin-top: 22px; padding-bottom: 12px; border-color: var(--zm-rule); }
+[data-plugin-panel] :is([data-plugin-item-detail], [data-plugin-detail]) > [class$="_columns"] { margin-top: 20px; }
+[data-plugin-panel] [data-plugin-item-detail] > [class$="_columns"] { border-top: 1px solid var(--zm-rule); padding-top: 20px; }
+[data-plugin-detail] [class$="_components"]:has(> [data-plugin-rows]) { border: 0; padding-top: 0; margin-top: 12px; }
+[data-plugin-rows] [class$="_rowLine"] { gap: 12px; }
+[data-plugin-rows] [class$="_rowIcon"] { width: 32px; height: 32px; border-radius: 7px; }
+[data-plugin-rows] span[class$="_rowModule"] { color: var(--zm-muted); font: 12px/18px var(--dsw-font-family); }
+[data-plugin-panel] [data-plugin-rows] code { font: 12px/18px var(--zm-code); color: var(--zm-caption); }
+[data-plugin-panel] [data-plugin-config] :is(input[class$="_input"], button[class$="_select"]) {
+  background: var(--zm-secondary); color: var(--zm-ink); border: 1px solid var(--zm-rule); border-radius: 7px;
+}
+[data-plugin-panel] [data-plugin-config] :is(input[class$="_input"], button[class$="_select"]):focus-visible {
+  outline: 2px solid var(--zm-action); outline-offset: 1px;
+}
+@container (min-width: 620px) {
+  [data-plugin-panel] [data-plugin-detail] > [data-has-preview="true"] {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 42%); gap: 24px;
+  }
+}
+
+/* Portal dialogs sit outside the plugin panel. Scope these rules to
+   the package and index forms, leaving validation and trust warnings intact. */
+[role="dialog"]:is([class$="_installDialog"], :has(form[class$="_sourceForm"])) {
+  border-radius: 14px; background: var(--zm-surface);
+  box-shadow: 0 0 0 1px var(--zm-rule), 0 18px 60px #10111926;
+}
+[role="dialog"] :is([class$="_installField"], form[class$="_sourceForm"]) input[type="text"]:not([aria-invalid="true"]) {
+  background: var(--zm-secondary); color: var(--zm-ink); border-color: var(--zm-rule); border-radius: 7px;
+}
+[role="dialog"] :is([class$="_installField"], form[class$="_sourceForm"]) input[type="text"]:not([aria-invalid="true"]):focus {
+  border-color: var(--zm-action); box-shadow: 0 0 0 2px var(--zm-tint);
+}
+@media (pointer: coarse) {
+  [data-plugin-panel] :is([data-discover-toolbar], [data-market-entry], [data-market-version]) button:not([class$="_cardOpen"]),
+  [data-plugin-tab="discover"] [role="group"] button[aria-pressed] { min-height: 36px; }
+  [data-discover-toolbar] input { font-size: 16px; }
+}

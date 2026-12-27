@@ -30,9 +30,27 @@ function useRelayModelRefresh(refreshCatalog, chinese) {
   return { ...status, refresh };
 }
 
+// Keep the native back action and its focus restoration. A desktop already
+// prepared with the refresh hook still needs this independent navigation row.
+function patchModelNavigation(source, required) {
+  if (!source.includes('"data-model-menu":') || source.includes('"data-zmzai-model-back":')) return source;
+  const anchor = 'children:[pane.kind===`root`&&(0,react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment,';
+  if (source.split(anchor).length !== 2 || !source.includes('const back=from=>{paneFocus.current=from;setPane(ROOT_PANE)}')) {
+    if (required) throw Error('模型选择器返回接口发生变化');
+    return source;
+  }
+  const back = 'currentChoice!==void 0&&(pane.kind===`model`||pane.kind===`effort`)&&'
+    + '(0,react_jsx_runtime.jsxs)(`button`,{type:`button`,role:pane.kind===`effort`?`menuitem`:void 0,'
+    + '"data-zmzai-model-back":pane.kind,"aria-label":relayRefreshZh?`返回模型设置`:`Back to model settings`,'
+    + '"aria-keyshortcuts":`Escape`,onClick:()=>back(pane),children:['
+    + 't(pane.kind===`model`?`menu.model`:`menu.effort`),'
+    + '(0,react_jsx_runtime.jsx)(`kbd`,{"aria-hidden":true,children:`Esc`})]}),';
+  return source.replace(anchor, () => anchor.replace('children:[', 'children:[' + back));
+}
+
 function patchModelRefreshMenu(source, required) {
   const marker = '/* zmzai-code:relay-model-refresh */';
-  if (source.includes(marker)) return source;
+  if (source.includes(marker)) return patchModelNavigation(source, required);
   // 0.4 adds the team projection. Match just the two known signatures so the
   // refresh action preserves the picker's own hooks and their order.
   const signatures = ['', 'useProjection,'].map(extra =>
@@ -57,7 +75,7 @@ function patchModelRefreshMenu(source, required) {
     + 'relayRefresh.busy?(relayRefreshZh?`正在刷新…`:`Refreshing…`):(relayRefreshZh?`刷新模型列表`:`Refresh model list`)}),'
     + 'relayRefresh.message&&(0,react_jsx_runtime.jsx)(`div`,{role:relayRefresh.failed?`alert`:`status`,'
     + 'className:ModelSelect_module_css_default.status,children:relayRefresh.message})]}),';
-  return source
+  return patchModelNavigation(source, required)
     .replace(signature, () => hook + signature.replace('directory,load', 'directory,refreshCatalog,load'))
     .replace(handler, handler + 'const relayRefreshZh=t(`menu.model`)===`模型`;const relayRefresh=useRelayModelRefresh(refreshCatalog,relayRefreshZh);')
     .replace(injection, 'return{available,directory:directory.store,refreshCatalog:async()=>{models.catalog.invalidate();return directory.load()},load:')

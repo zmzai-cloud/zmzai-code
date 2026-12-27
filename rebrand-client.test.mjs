@@ -8,7 +8,7 @@ test('只重写产品内置翻译，不改代码标识、模型名或用户内�
  const source="export const zh = { welcomeBody: 'DeepSeek Harness 目前处于预览阶段。', label: '请重启 DSH。', model: 'DeepSeek 模型', id: '@deepseek-ai/dsh-widget', path: '依次为 $DSH_HOME/.env。' };";
  const compiled='const locale={welcomeBody:`DeepSeek Harness 目前处于预览阶段。`,label:`请重启 DSH。`,model:`DeepSeek 模型`,id:`@deepseek-ai/dsh-widget`,path:`依次为 $DSH_HOME/.env。`};const userText=`请重启 DSH。`;' ;
  await writeFile(join(p,'src','client','locales.ts'),source);await writeFile(join(p,'lib','client.js'),compiled);const result=rebrandClientAssets(root,{requireMarkers:false});const output=await readFile(join(p,'lib','client.js'),'utf8');
- assert.ok(result.replacements>=3);assert.match(output,/ZMZAI Code 当前仍处于测试阶段/);assert.match(output,/请重启 ZMZAI Code/);assert.match(output,/@deepseek-ai\/dsh-widget/);assert.match(output,/DeepSeek 模型/);assert.match(output,/const userText=`请重启 DSH。`/);assert.doesNotMatch(output,/\$DSH_HOME/);
+ assert.ok(result.replacements>=3);assert.match(output,/执行前请核对工作区和权限/);assert.match(output,/请重启 ZMZAI Code/);assert.match(output,/@deepseek-ai\/dsh-widget/);assert.match(output,/DeepSeek 模型/);assert.match(output,/const userText=`请重启 DSH。`/);assert.doesNotMatch(output,/\$DSH_HOME/);
 });
 test('内置插件的本地化显示文案同步去品牌，保留包标识',async t=>{
  const root=await mkdtemp(join(tmpdir(),'lectern-brand-json-'));t.after(()=>rm(root,{recursive:true,force:true}));const p=join(root,'node_modules','@deepseek-ai','dsh-fixture');await mkdir(join(p,'locale'),{recursive:true});const file=join(p,'locale','zh.json');await writeFile(file,JSON.stringify({title:'DSH 插件',description:'随 DeepSeek Harness 提供',package:'@deepseek-ai/dsh-fixture',model:'DeepSeek V4'}));rebrandClientAssets(root,{requireMarkers:false});const v=JSON.parse(await readFile(file,'utf8'));assert.equal(v.title,'ZMZAI Code 插件');assert.equal(v.description,'随 ZMZAI Code 提供');assert.equal(v.package,'@deepseek-ai/dsh-fixture');assert.equal(v.model,'DeepSeek V4');
@@ -138,7 +138,7 @@ test('仅依据实际前台 Node 测试命令的完整终端汇总展示各项�
 test('构建时校验真实客户端的集成点，重复执行仍可解析，版本与应用一致', async () => {
   const { Script } = await import('node:vm');
   const pkg = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
-  for (const unit of ['chat', 'tool', 'model-selection', 'workspace', 'approval', 'conversation', 'settings-account', 'settings-models', 'settings-general']) {
+  for (const unit of ['brand-official', 'chat', 'tool', 'model-selection', 'workspace', 'approval', 'conversation', 'settings-account', 'settings-models', 'settings-general']) {
     const name = 'dsh-client-ui-' + unit;
     const src = await readFile(new URL('./node_modules/@deepseek-ai/' + name + '/lib/client.js', import.meta.url), 'utf8');
     const output = customizeWorkbench(name, src);
@@ -146,6 +146,14 @@ test('构建时校验真实客户端的集成点，重复执行仍可解析，�
     assert.equal(customizeWorkbench(name, output), output);
     assert.throws(() => customizeWorkbench(name, 'const upstreamChanged=true'), /接口发生变化|版本栏/);
     if (unit === 'settings-general') assert.ok(output.includes('t(`general.currentVersion`,{version:`' + pkg.version + '`})'));
+    if (unit === 'chat') {
+      assert.equal(output.split('"data-zm-waiting":pending').length, 2);
+      assert.ok(output.includes('useSessionStatus(s=>s.get(sessionId)?.pendingInteraction?.kind)'));
+    }
+    if (unit === 'settings-general') {
+      assert.equal(output.split('function useZMSettingsNav(').length, 2);
+      assert.ok(output.includes('zmNav((row,onSelect)=>'));
+    }
     if (unit === 'workspace') {
       assert.equal(output.split('zmzai-code:light-handoff').length,2);
       assert.ok(output.includes('轻量续接'));
@@ -156,6 +164,9 @@ test('构建时校验真实客户端的集成点，重复执行仍可解析，�
       assert.ok(output.includes('title,description,'));
     }
     if (unit === 'settings-models') {
+      assert.equal(output.split('function zmWelcome(').length, 2);
+      assert.equal(output.split('"data-zm-welcome":true').length, 2);
+      assert.ok(output.includes('onClick:onAcknowledge'));
       assert.ok(output.includes('isRelay=row.entry.provider===`zmzai-relay`'));
       assert.ok(!output.includes('id:`deepseek-official`'));
     }
@@ -165,7 +176,12 @@ test('构建时校验真实客户端的集成点，重复执行仍可解析，�
       assert.ok(!output.includes('id:`signin`'));
       assert.ok(output.includes('id:`signout`'));
     }
+    if (unit === 'brand-official') {
+      assert.ok(!output.includes('id:`pixel-whale`'));
+      assert.ok(output.includes('sidebar.brand.mark'));
+    }
     if (unit === 'conversation') {
+      assert.ok(output.includes('hero&&(props.variant===`embedded`||props.headline!==void 0)'));
       assert.ok(output.includes('running&&steeringAvailable&&!primaryStops'));
       // Idle sessions must not keep announcing an in_progress todo row:
       // the dock feeds the turn's running flag, and every helper folds

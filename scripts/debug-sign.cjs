@@ -14,7 +14,7 @@ async function afterPack(context) {
   const appRoot = join(bundle, 'Contents', 'Resources', 'app');
   const missing = auditPeerClosure(appRoot);
   if (missing.length) throw new Error(`安装包缺少 ${missing.length} 个必需 peer：${missing.slice(0, 12).map(x => `${x.owner} → ${x.peer}`).join('；')}`);
-  const branding = rebrandClientAssets(appRoot);
+  const branding = rebrandClientAssets(appRoot, { appVersion: context.packager.appInfo.version });
   console.log(`已整理 ${branding.replacements} 处内置界面文案`);
   signDebugApp(bundle);
 }
