@@ -60,6 +60,7 @@ Windows 构建会在便携目录根部写入 `zmzai-portable.json`。更新前�
 ## 故障处理
 
 - 发布前校验失败时不公开附件。若同标签已有草稿或发布记录，先诊断并使用新版本标签，不覆盖历史附件。官网失败只需重新运行 [Code website](https://github.com/zmzai-cloud/zmzai-code/actions/workflows/website.yml) 的 main 分支。发布任务使用默认令牌时显式触发官网工作流。
+- **跨 RC8 版本回退时**，先确认目标应用使用的 DSH 版本。旧版 0.3 无法直接使用升级后的工作区。需[独立恢复升级前的快照](dsh-migration-check.md#如何独立恢复旧版)，切勿让旧版直接打开 0.4 数据目录。
 - 发现正式版异常时，可在 GitHub 将上一个可用正式版设为 Latest，再重跑官网工作流。客户端安装前会重新读取清单并拒绝已撤回的缓存。已安装新版的用户可手动回滚，随后默认关闭自动更新。修复请使用更高版本号。
 - 更新先在同卷临时目录复核 ZIP、签名、应用标识和版本，再备份并替换。落位失败恢复原应用。若新版本已安装但无法启动，用 Finder 打开 `~/Library/Application Support/zmzai-code-desktop/updates/rollback.noindex/`，将 previous.zip 解压到临时目录，检查应用签名，退出应用后备份并手动换回，或通过 GitHub 下载已验证版本。诊断日志在同一用户数据目录的 logs/update-install.log。
 - 新增平台时需同时增加独立构建与实机验收、受信签名与安装策略、清单平台条目和官网入口。Windows x64 便携版未做 Authenticode 签名，校验 SHA-256 后完整解压，在独立目录运行 ZMZAI Code.exe。点击确认后才下载并更新，退出后需重新登录。

@@ -10,7 +10,13 @@ const pkg = require('../package.json');
 async function main() {
   const stage = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'zmzai-win-'));
   try {
-    for (const file of ['package-lock.json', ...pkg.build.files.filter(f => !f.includes('*'))]) {
+    const archives = new Set(Object.values({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies })
+      .filter(spec => spec.startsWith('file:')).map(spec => spec.slice(5)));
+    for (const file of archives) {
+      if (!file.endsWith('.tgz') || path.isAbsolute(file) || file.split(/[\\/]/).includes('..'))
+        throw Error(`不支持的本地依赖路径：${file}`);
+    }
+    for (const file of ['package-lock.json', ...archives, ...pkg.build.files.filter(f => !f.includes('*'))]) {
       if (file.endsWith('.swift')) continue;
       const dest = path.join(stage, file);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -21,6 +27,7 @@ async function main() {
     });
     execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--os=win32', '--cpu=x64',
       '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: stage, stdio: 'inherit' });
+    for (const file of archives) fs.unlinkSync(path.join(stage, file));
     const config = { ...pkg.build, electronVersion: pkg.devDependencies.electron,
       // Type declarations are not needed at runtime.
       files: [...pkg.build.files, '!node_modules/**/*.d.ts', '!node_modules/**/*.d.mts',

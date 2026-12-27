@@ -33,13 +33,18 @@ function useRelayModelRefresh(refreshCatalog, chinese) {
 function patchModelRefreshMenu(source, required) {
   const marker = '/* zmzai-code:relay-model-refresh */';
   if (source.includes(marker)) return source;
-  const signature = 'function ModelSelect({locked,available,directory,load,select,resolveText,t,renderSlot,useMobile,useDocumentPortal})';
+  // 0.4 adds the team projection. Match just the two known signatures so the
+  // refresh action preserves the picker's own hooks and their order.
+  const signatures = ['', 'useProjection,'].map(extra =>
+    'function ModelSelect({locked,available,directory,load,select,resolveText,t,renderSlot,' + extra + 'useMobile,useDocumentPortal})'
+  ).filter(value => source.includes(value));
+  const [signature] = signatures;
   const handler = 'const{pending}=state;const busy=pending!==null;';
   const injection = 'return{available,directory:directory.store,load:';
   const keyboard = 'if(!open)return;if(pane.kind===`detail`&&event.key===`Tab`)';
   const menu = 'pane.kind===`effort`&&(0,react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment,';
   const anchors = [signature, handler, injection, keyboard, menu];
-  if (!anchors.every(anchor => source.split(anchor).length === 2)) {
+  if (signatures.length !== 1 || !anchors.every(anchor => source.split(anchor).length === 2)) {
     if (required) throw Error('模型选择器刷新接口发生变化');
     return source;
   }

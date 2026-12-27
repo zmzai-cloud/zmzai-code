@@ -6,6 +6,29 @@ import { join, isAbsolute } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 
+// DSH 0.4's auto picker owns both the Host backend and the four browser
+// directory flows. It has no force-browse option. Keep both faces installed
+// and change only the boot-time choice for an explicitly browser-only launch.
+if (process.env.ZMZAI_BROWSER_PICKER === '1') {
+  delete process.env.ZMZAI_BROWSER_PICKER;
+  const picker = import.meta.resolve('@deepseek-ai/dsh-host-directory-picker-auto');
+  let patched = false;
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      const loaded = nextLoad(url, context);
+      if (url !== picker) return loaded;
+      const source = loaded.source.toString();
+      const choose = /const backend = resolveDirectoryPickerBackend\(\{[^{}]+\}\);(?=\s*const advertisement = \{ kind: backend \};)/g;
+      if (source.match(choose)?.length !== 1) throw Error('工作台目录选择接口已变更，无法启用浏览器选择器');
+      patched = true;
+      return { ...loaded, source: source.replace(choose, 'const backend = "browse";') };
+    },
+  });
+  try { await import(picker); }
+  finally { hooks.deregister(); }
+  if (!patched) throw Error('工作台未载入浏览器目录选择器');
+}
+
 // The CLI normally reads and writes every scope through DSH_HOME. Redirect
 // just its editable home patch. Session history and workspace paths stay put.
 const modelHome = process.env.ZMZAI_MODEL_HOME;
@@ -43,7 +66,10 @@ WorkspaceRegistry.prototype[Service.init] = async function () {
   const current = this.get(this.requireState().defaultWorkspaceId);
   // Older builds registered a Documents folder that can block indefinitely on macOS.
   // Never change a session's cwd or probe/rename the old directory.
-  if (current?.path !== legacy || target === legacy) return;
+  if (!current || target === legacy) return;
+  // DSH 0.4 stores the primary directory on the default environment.
+  const directory = current.path ?? (current.defaultEnvironmentId && this.environments?.mainDirectory(current.defaultEnvironmentId));
+  if (directory !== legacy) return;
   await mkdir(target, { recursive: true, mode: 0o700 });
   const replacement = await this.create(target, '默认工作区');
   await this.setState({ ...this.requireState(), defaultWorkspaceId: replacement.id });

@@ -28,7 +28,15 @@ if (process.isMainFrame && location.hostname === '127.0.0.1') {
   contextBridge.exposeInMainWorld('zmzaiArtifactShare', {
     create: (name, bytes) => ipcRenderer.invoke('code:share-artifact', name, bytes),
   });
-  const actions = new Set(['load','account','activity','billing','diagnostics','copyReport','copyHistory','pair','checkUpdates','autoUpdate','install','rollback','logout','winUpdate','guide','feedback']);
+  contextBridge.exposeInMainWorld('zmzaiTaskAlerts', {
+    report: (kind, id) => ipcRenderer.send('code:task-alert', kind, id),
+    onOpen: fn => {
+      const listener = (_event, id) => fn(id);
+      ipcRenderer.on('code:open-task', listener);
+      return () => ipcRenderer.removeListener('code:open-task', listener);
+    },
+  });
+  const actions = new Set(['load','account','activity','billing','diagnostics','copyReport','copyHistory','pair','checkUpdates','autoUpdate','install','rollback','logout','winUpdate','guide','feedback','taskAlerts']);
   contextBridge.exposeInMainWorld('zmzaiSettings', {
     send: (action, value) => { if (actions.has(action)) ipcRenderer.send('code:settings', action, value); },
     subscribe: fn => { const listener = (_event, kind, value) => fn(kind, value); ipcRenderer.on('code:settings-data', listener); return () => ipcRenderer.removeListener('code:settings-data', listener); },

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp,rm,readFile } from 'node:fs/promises';
+import { mkdtemp,rm,readFile,writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
@@ -79,11 +79,51 @@ async function openWorkbench(t, {gateway,catalog}){
   // 元素出现不等于能输入：慢机器上编辑器要晚一点才设上 contenteditable
   await p.waitForFunction(()=>{const all=document.querySelectorAll('[data-composer-input=true]');return all[all.length-1]?.isContentEditable===true;},null,{timeout:20000});
   await p.waitForTimeout(1200);
-  return {page:p, async send(text){
+  return {page:p, homeDir, async send(text){
     await ed.click();await ed.fill(text);await ed.press('End');await ed.press('Space');
     await p.getByRole('button',{name:'发送消息'}).first().click();
   }};
 }
+
+test('失败测试只生成当前会话的复跑草稿，保留已有输入和原测试', { skip: !process.env.WEB_SMOKE, timeout: 60000 }, async t => {
+  // A nested Node test runner otherwise skips the fixture as recursive.
+  const runner = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  t.after(() => { if (runner !== undefined) process.env.NODE_TEST_CONTEXT = runner; });
+  const mock = await fixture(t, { name: 'bash', args: {
+    description: '复现一次失败', command: 'node --test example.test.mjs',
+  } });
+  const { page, send, homeDir } = await openWorkbench(t, mock);
+  page.setDefaultTimeout(12000);
+  await page.getByRole('button', { name: /标准模式/ }).first().click();
+  await page.getByText('专注修复', { exact: true }).first().click();
+  await page.getByRole('button', { name: /专注修复/ }).first().waitFor();
+  const file = join(homeDir, 'example.test.mjs');
+  const source = "import test from 'node:test';\ntest('ok', () => {});\ntest('broken', () => { throw Error('expected'); });";
+  await writeFile(file, source);
+  await send('只验证测试');
+  const receipt = page.locator('[data-zmzai-receipt="failed"]');
+  const retry = receipt.getByRole('button', { name: '填入复跑指令' });
+  await retry.waitFor();
+  for (const name of ['read', 'edit', 'apply_patch', 'bash']) assert.ok(mock.tools.includes(name), name);
+  for (const name of ['web_fetch', 'subagent', 'workflow']) assert.ok(!mock.tools.includes(name), name);
+  await receipt.locator('summary').click();
+  assert.match(await receipt.innerText(), /通过 1\/2 · 失败 1/);
+  const editor = page.locator('[data-composer-input]').last();
+  await editor.click();
+  await page.keyboard.insertText('已有草稿');
+  await retry.click();
+  await receipt.getByText(/已有草稿/).waitFor();
+  assert.equal(await editor.innerText(), '已有草稿');
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Backspace');
+  await retry.click();
+  await editor.filter({ hasText: 'node --test example.test.mjs' }).waitFor();
+  assert.match(await editor.innerText(), /只复跑/);
+  assert.match(await editor.innerText(), /broken/);
+  assert.equal(await page.locator('[data-chat-flow-kind="user"]').count(), 1);
+  assert.equal(await readFile(file, 'utf8'), source);
+});
 
 test('会话菜单支持列表和搜索中的右键、更多按钮及归档恢复',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
   const {page,send} = await openWorkbench(t, await fixture(t, null));
@@ -113,7 +153,7 @@ test('会话菜单支持列表和搜索中的右键、更多按钮及归档恢�
   await menu.waitFor({state:'hidden'});
 
   await button('搜索会话').click();
-  await page.getByPlaceholder('搜索会话名称').fill('TESTFINISHED');
+  await page.getByPlaceholder('搜索会话', { exact: true }).fill('TESTFINISHED');
   const result = page.getByRole('tree',{name:'搜索结果'}).getByRole('treeitem');
   await result.hover();
   await result.locator('[data-context-menu-trigger]').click();

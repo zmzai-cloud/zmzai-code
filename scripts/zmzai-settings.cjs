@@ -3,6 +3,7 @@ function zmSections() {
   return [
     ['usage', '账户与用量', 1, 'M20 21v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
     ['go', 'ZMZAI Go', 2, 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2 M10 18h4'],
+    ['alerts', '任务通知', 3, 'M5 10a7 7 0 1 1 14 0c0 4 1 5 2 7H3c1-2 2-3 2-7 M9 20a4 4 0 0 0 6 0'],
     ['diagnostics', '请求诊断', 100, 'M2 12h5l3-9 4 18 3-9h5'],
     ['updates', '版本更新', 101, 'M21 4v6h-6 M3 20v-6h6 M21 10a9 9 0 0 0-16-4 M3 14a9 9 0 0 0 16 4'],
     ['support', '帮助与反馈', 102, 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 2.83c-1 .4-1 1-1 2.17 M12 17h.01'],
@@ -69,7 +70,7 @@ function ZMZAISettings({ id, title }) {
       setConfirm(({ logout: 'logout', installUpdate: 'install', rollback: 'rollback' })[intent.target] || '');
     };
     root.current.parentElement.scrollTop = 0;
-    const load = { usage: 'account', go: 'pair', diagnostics: 'diagnostics', updates: 'load' }[id];
+    const load = { usage: 'account', go: 'pair', alerts: 'taskAlerts', diagnostics: 'diagnostics', updates: 'load' }[id];
     if (load) send(load);
     navigate();
     window.addEventListener('zm-settings-navigate', navigate);
@@ -90,6 +91,7 @@ function ZMZAISettings({ id, title }) {
   const ask = (id, label) => h('button', { type: 'button', onClick: () => setConfirm(id) }, label);
   const confirmation = confirm && h('div', { className: 'zm-settings-confirm', role: 'alert' },
     h('p', null, ({ logout: '退出后将清除本机登录状态，保留项目和会话。', install: '请先保存工作并结束后台任务，确认后重启更新。', rollback: '回滚后将退出并暂停自动更新，请先保存工作。', winUpdate: '确认后下载更新并重启，请先保存工作。' })[confirm]),
+    confirm === 'rollback' && h('p', null, '回滚只替换应用。RC7 及更早版本无法读取升级后的工作区。若要退回这些版本，请取消回滚，将升级前的快照还原到独立目录，再用旧版打开。'),
     h('div', { className: 'zm-settings-buttons' }, h('button', { type: 'button', onClick: () => setConfirm('') }, '取消'),
       h('button', { type: 'button', onClick: () => { send(confirm); setConfirm(''); } }, confirm === 'logout' ? '确认退出' : '确认')));
   return h('div', { ref: root, className: 'zm-settings', 'data-zmzai-settings': id },
@@ -109,6 +111,19 @@ function ZMZAISettings({ id, title }) {
         catch { notice = '复制失败，请手动输入配对码。'; }
         setData(old => ({ ...old, notice }));
       } }, '复制配对码')))),
+    id === 'alerts' && h(react.Fragment, null,
+      card(...[
+        ['approval', '待授权', '需要你确认操作时提醒。两秒内已处理的请求会自动跳过。'],
+        ['failed', '测试失败', '本轮结束时，仍有测试未通过。'],
+        ['delivered', '已交付', '有新的交付文件可查看。'],
+      ].map(([kind, label, detail]) => row(label, detail, h('button', {
+        type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': !!data.taskAlerts?.[kind],
+        disabled: !data.taskAlerts?.supported,
+        onClick: () => send('taskAlerts', { kind, enabled: !data.taskAlerts[kind] }),
+      })))),
+      h('p', { role: 'status' }, data.taskAlerts?.supported === false ? '当前系统不支持桌面通知。'
+        : '仅在 Code 窗口处于后台时提醒。请在系统设置中允许通知。通知隐藏项目名和会话内容，点按可回到原会话。'),
+      h('p', null, '如需手机提醒，请在 ZMZAI Go 的「我的」中开启任务通知。')),
     id === 'diagnostics' && card(
       row('最近一次 Relay 请求', '只显示诊断指标，不包含正文、图片或密钥。', button('刷新', 'diagnostics')),
       h('pre', { className: 'zm-settings-report' }, data.diagnostics?.report || data.diagnostics?.error || '正在加载诊断信息…'),

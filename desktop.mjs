@@ -8,6 +8,7 @@ import { buildZMZAITheme } from './zmzai-theme.mjs';
 import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
 import { pairingImage } from './electron/go-pairing.mjs';
+import { createTaskAlerts } from './electron/task-alerts.mjs';
 import { requestArtifactShare, validateArtifact } from './artifact-share.mjs';
 import { seedLiveshareRelay } from './liveshare-seed.mjs';
 
@@ -20,6 +21,18 @@ let window, loginWindow, backend, quitting = false, loggingOut = false, logoutRe
 const alternateHome = process.env.ZMZAI_DESKTOP_HOME;
 if (alternateHome && !isAbsolute(alternateHome)) throw Error('桌面数据目录必须是绝对路径');
 app.setPath('userData', alternateHome || join(app.getPath('appData'), 'zmzai-code-desktop'));
+
+const inWorkbench = () => !quitting && !loggingOut && !loginWindow && dshOrigin && window && !window.isDestroyed()
+  && new URL(window.webContents.getURL()).origin === dshOrigin;
+const taskAlerts = createTaskAlerts({
+  file: join(app.getPath('userData'), 'task-alerts.json'), Notification,
+  background: () => inWorkbench() && !window.isFocused(),
+  open(id) {
+    if (!inWorkbench()) return;
+    restoreWindow();
+    window.webContents.send('code:open-task', id);
+  },
+});
 
 async function stopBackend() {
   const child = backend;
@@ -113,6 +126,7 @@ function reauthenticate(url) {
 }
 
 function startBackend() {
+  taskAlerts.reset();
   activeStreams = 0; profile = null;
   settingsAccount = 0; settingsDiagnostics = 0; settingsPairing = false; lastSettingsReport = ''; lastSettingsHistory = '';
   policy.reset();
@@ -176,6 +190,7 @@ function startBackend() {
       }
     }
     else if (message?.type === 'session-expired' && !loggingOut) {
+      taskAlerts.reset();
       settingsAccount = 0;
       settingsData('account', { error: '登录已过期，请重新登录。' });
       reauthenticate(message.url);
@@ -220,6 +235,7 @@ async function logout() {
   } finally { confirming = false; }
   loginWindow?.close();
   loggingOut = true; logoutResult = undefined;
+  taskAlerts.reset();
   backend.send({ type: 'logout' });
 }
 
@@ -229,6 +245,9 @@ function createWindow() {
   // 首次导航由 login-ready 或 dsh-ready 触发，等待正式页面绘制后再显示。
   window.once('ready-to-show', () => window?.show());
   window.webContents.on('will-navigate', (event, url) => { if (!policy.allows(url)) event.preventDefault(); });
+  window.webContents.on('did-start-navigation', (_event, _url, sameDocument, mainFrame) => {
+    if (mainFrame && !sameDocument) taskAlerts.reset();
+  });
   window.webContents.on('dom-ready', () => {
     if (!dshOrigin || new URL(window.webContents.getURL()).origin !== dshOrigin) return;
     if (profile) window.webContents.send('code:profile',profile.name);
@@ -248,6 +267,11 @@ function createWindow() {
       } else window.hide();
     }
     else window.minimize();
+  });
+  ipcMain.on('code:task-alert', (event, kind, id) => {
+    if (!inWorkbench() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
+      || new URL(event.senderFrame.url).origin !== dshOrigin) return;
+    taskAlerts.report(kind, id);
   });
   ipcMain.on('code:account',(event,action)=>{
     if (!window || !dshOrigin || event.sender!==window.webContents ||
@@ -289,6 +313,10 @@ function createWindow() {
     if (!window || !dshOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || new URL(event.senderFrame.url).origin !== dshOrigin) return;
     try {
       if (action === 'load') settingsUpdate();
+      else if (action === 'taskAlerts') {
+        if (value) taskAlerts.set(value.kind, value.enabled);
+        settingsData('taskAlerts', taskAlerts.settings());
+      }
       else if (action === 'account' || action === 'diagnostics') {
         if (!backend?.connected) return settingsData(action, { error: '本地服务暂不可用。' });
         if (action === 'account') settingsAccount++;
@@ -385,6 +413,6 @@ else {
     await seedLiveshareRelay();
     createWindow();
   });
-  app.on('before-quit', event => { event.preventDefault(); quitting = true; void shutdown(); });
+  app.on('before-quit', event => { event.preventDefault(); quitting = true; taskAlerts.reset(); void shutdown(); });
   app.on('window-all-closed', () => app.quit());
 }

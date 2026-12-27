@@ -1,6 +1,8 @@
+import { prepareWorkspaceMigration } from './workspace-migration.mjs';
 import { accountSettings, writeModelSettings } from './model-settings.mjs';
 import { relayTools } from './relay-mcp.mjs';
 import { relayModelChoices } from './relay-model-refresh.mjs';
+import { repairPreset } from './repair-preset.mjs';
 import { access, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -71,7 +73,7 @@ export async function prepareGo(gateway, homeDir, { bridgeDir = join(process.pla
     } catch (error) { log(`ZMZAI Go 暂不可用（${error.message}），电脑上的工作不受影响，手机暂时无法连接。`); }
     return {
       deviceId,
-      patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry', 'modelController'], config: { enabled: true } }] },
+      patch: { insert: [{ id: 'zmzai-go', name: '@zmzai/go-bridge', inject: ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry', 'modelController', 'zmzaiQueue'], config: { enabled: true } }] },
       env: {
         ZMZAI_GO_SERVER: serverUrl, ZMZAI_GO_DEVICE_ID: deviceId, ZMZAI_GO_DEVICE_NAME: process.env.ZMZAI_GO_DEVICE_NAME?.trim() || hostname(), ZMZAI_GO_HOME: homeDir, ZMZAI_CODE_VERSION: appVersion,
         ZMZAI_GO_TICKET_URL: `${gateway.url}/zmzai-go/ticket?deviceId=${encodeURIComponent(deviceId)}`,
@@ -88,6 +90,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   if (!models.some(m => m.id === model)) throw new Error('指定模型不可用');
   const effort = defaultEffort(models.find(m => m.id === model), reasoningEffort);
   await mkdir(homeDir, { recursive: true, mode: 0o700 });
+  await prepareWorkspaceMigration(homeDir);
   // 自定义渠道 provider：由 custom-providers.json 注册（账号设置迁移时传入）。
   // baseURL 指向本地网关代理 /custom/<name>，由网关完成纯文本模型的辅助识图
   // （MCP analyze_image → 该渠道 reader 模型）；鉴权用本地网关能力令牌。
@@ -133,9 +136,16 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     : '{}';
   const bundles = JSON.parse(profileManifest)?.dsh?.profile?.bundles;
   const profileHasLiveShare = Array.isArray(bundles) && bundles.includes(liveShareBundle);
+  const repair = await repairPreset().catch(() => {
+    console.warn('专注修复预设不可用，仍可使用标准模式。');
+    return null;
+  });
   const patch = [
     { id: 'agent-default-model', config: { provider: 'zmzai-relay', model, ...(effort ? { reasoningEffort: effort } : {}) } },
     { id: 'llm-pi-ai', config: { providers: { 'zmzai-relay': { displayName: 'ZMZAI Relay', ...relayLimits, retryPolicy: { mode: 'normal', maxRetries: 1 }, apiKeyEnv: 'ZMZAI_RELAY_API_KEY', api: 'openai-completions', baseURL: `${gateway.url}/relay`, models }, ...customProviders } } },
+    // DSH owns the warmup switch, incremental cursor, cooldown and shutdown.
+    // Start its timer earlier, batching short histories with a shorter time slice.
+    { id: 'session-search-sqlite', config: { warmupDelayMs: 1000, buildSessions: 8, buildSliceMs: 16 } },
     ...(relayTools(catalog).length ? [{ insert: [{
       id: 'zmzai-relay-mcp', inject: ['credentials'], name: '@deepseek-ai/dsh-mcp-client',
       config: { serverName: 'relay', transport: 'streamable-http', url: gateway.url+'/relay/mcp',
@@ -143,6 +153,9 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
         startupTimeoutMs: 5000, toolCallTimeoutMs: 60000, failOnStartupError: false },
     }] }] : []),
     { insert: [{ id: 'zmzai-relay-model-refresh', name: pathToFileURL(join(root, 'relay-model-refresh.mjs')).href }] },
+    { insert: [{ id: 'zmzai-task-projection', name: pathToFileURL(join(root, 'task-projection.mjs')).href, inject: ['sessionProjections'] }] },
+    { insert: [{ id: 'zmzai-task-queue', name: pathToFileURL(join(root, 'task-queue.mjs')).href, inject: ['connection', 'sessionController', 'workspaceRegistry', 'sessionProjections', 'typertGateway'] }] },
+    ...(repair ? [{ insert: [repair] }] : []),
     ...extraPatch,
     ...(liveShare && !profileHasLiveShare ? [{ insert: [{
       id: 'liveshare-share-host',
@@ -155,16 +168,11 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
       'ui-message-feedback', 'ui-settings-session-log', 'message-feedback', 'command-feedback',
       'session-log-deepseek', 'session-telemetry-otel', 'product-analytics', 'desktop-product-telemetry']
       .map(id => ({ id, disabled: true })),
-    ...(browserPicker ? [
-      { id: 'directory-picker', disabled: true },
-      { insert: [
-        { id: 'compare-directory-picker', name: '@deepseek-ai/dsh-host-directory-picker-browse' },
-        { id: 'compare-directory-picker-ui', name: '@deepseek-ai/dsh-client-ui-directory-picker-browse' },
-      ] },
-    ] : []),
   ];
   const selectedModel = await writeModelSettings(homeDir, settings, patch, { custom, explicitModel: modelId });
   const childEnv = { ...process.env };
+  if (browserPicker) childEnv.ZMZAI_BROWSER_PICKER = '1';
+  else delete childEnv.ZMZAI_BROWSER_PICKER;
   Object.assign(childEnv, go?.env);
   if (liveShare) childEnv.LIVESHARE_OWNER_STATE_FILE = join(homeDir, 'liveshare', 'owner-shares.json');
   delete childEnv.ZMZAI_CUSTOM_PROVIDERS;

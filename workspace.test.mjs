@@ -17,12 +17,18 @@ process.env.ZMZAI_GO_SERVER='http://127.0.0.1:9';
 
 test('轻量续接只在同一工作区的新会话预填草稿，原会话保留', {skip: !process.env.WEB_SMOKE, timeout: 60000}, async t => {
   const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'zmzai-handoff-')));
-  t.after(() => rm(homeDir, {recursive:true, force:true}));
-  const app = await startDsh({models:[{model:'fixture'}]}, {url:'http://127.0.0.1:1',capability:'fixture'},
+  // Close the session and stop its writer before removing the temporary history.
+  let app, browser;
+  t.after(async () => {
+    try { await browser?.close(); }
+    finally {
+      await terminateChild(app?.child);
+      await rm(homeDir, { recursive:true, force:true, maxRetries:3 });
+    }
+  });
+  app = await startDsh({models:[{model:'fixture'}]}, {url:'http://127.0.0.1:1',capability:'fixture'},
     {homeDir, workspace:join(homeDir,'project')});
-  t.after(() => terminateChild(app.child));
-  const browser = await chromium.launch({channel:'chrome'});
-  t.after(() => browser.close());
+  browser = await chromium.launch({channel:'chrome'});
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
   // Test the current build patch without rewriting installed dependencies.
@@ -81,6 +87,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
           subscribe: fn => { window.settingsListener = fn; return () => {}; },
           send: (action, value) => {
             window.settingsAction = action;
+            if (action === 'taskAlerts') window.settingsListener(action, { supported: true, failed: value?.kind === 'failed' && value.enabled });
             if (action === 'account') window.settingsListener('account', { name: '测试账号', email: 'demo@example.test', balance: '12.00', requests: 2 });
             if (action === 'load') window.settingsListener('update', { current: '1.1.6', windows: false, auto: true });
             if (action === 'diagnostics') window.settingsListener('diagnostics', { report: '测试诊断报告' });
@@ -95,7 +102,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
       if (checkStarters) {
         const editor = page.locator('[data-composer-input]').last();
         const buttons = page.locator('[data-zmzai-starters] button');
-        const drafts = ['请只读检查当前项目', '请审查当前未提交的改动', '请确定本项目适用的测试命令'];
+        const drafts = ['请只读检查当前项目', '请审查当前未提交的改动', '请确定本项目适用的测试命令', '请先复现一条失败测试'];
         for (const [i,expected] of drafts.entries()) {
           await buttons.nth(i).click({timeout:5000});
           await editor.filter({hasText:expected}).waitFor({timeout:3000});
@@ -117,7 +124,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
         await menu.click();
         const popup = page.getByRole('menu').filter({hasText:'测试账号'});
         await popup.waitFor({timeout:5000});
-        assert.deepEqual(await popup.getByRole('menuitem').allTextContents().then(items => items.map(s => s.startsWith('设置') ? '设置' : s)), ['账户与用量','ZMZAI Go','请求诊断','版本更新','设置','帮助与反馈','退出登录']);
+        assert.deepEqual(await popup.getByRole('menuitem').allTextContents().then(items => items.map(s => s.startsWith('设置') ? '设置' : s)), ['账户与用量','ZMZAI Go','任务通知','请求诊断','版本更新','设置','帮助与反馈','退出登录']);
         await page.keyboard.press('Escape');
         await page.setViewportSize({width:820,height:600});
         await menu.evaluate(el => { el.dataset.accountName = '测试账号 · 一个很长的昵称和很长的名称'; document.body.setAttribute('data-ds-dark-theme',''); });
@@ -131,6 +138,13 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
         await page.setViewportSize({width:1280,height:720});
         await openItem('账户与用量','账户与用量');
         await settings.getByText('¥12.00',{exact:true}).waitFor({timeout:5000});
+        await page.keyboard.press('Escape');
+        await openItem('任务通知','任务通知');
+        const failedAlert = settings.getByRole('switch', {name:'测试失败'});
+        assert.equal(await failedAlert.getAttribute('aria-checked'), 'false');
+        await failedAlert.click();
+        await settings.getByRole('switch', {name:'测试失败', checked:true}).waitFor({timeout:3000});
+        assert.equal(await settings.getByRole('switch', {checked:false}).count(), 2);
         await page.keyboard.press('Escape');
         await openItem('请求诊断','请求诊断');
         await settings.getByText('测试诊断报告').waitFor({timeout:5000});
@@ -154,6 +168,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
         await settings.getByRole('switch', {name:'自动更新'}).waitFor({timeout:5000});
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('zmzai-open-settings',{detail:'rollback'})));
         await settings.getByText('回滚后将退出并暂停自动更新，请先保存工作。').waitFor({timeout:3000});
+        await settings.getByRole('alert').getByText(/RC7 及更早版本无法读取升级后的工作区.*取消回滚.*快照还原到独立目录/).waitFor({timeout:3000});
         await settings.getByRole('button', {name:'取消', exact:true}).click();
         await settings.getByRole('button', {name:'检查更新'}).click();
         assert.equal(await page.evaluate(() => window.settingsAction), 'checkUpdates');
@@ -190,7 +205,7 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
         await page.locator('[data-zmzai-starters]').waitFor({state:'detached', timeout:2000});
         await page.getByRole('button', {name:'新建会话', exact:true}).first().click();
         await buttons.first().waitFor({timeout:5000});
-        assert.equal(await buttons.count(), 3);
+        assert.equal(await buttons.count(), drafts.length);
       }
       for (let i=0;i<50;i++) {
         if ((await read().catch(()=>null))?.global?.defaultWorkspaceId) break;
@@ -201,16 +216,21 @@ test('隔离工作台首次使用新目录，升级保留旧目录和会话，�
   }
   const first=await run(true);
   const id=first.global.defaultWorkspaceId, old=first.tables.workspaces[id];
-  assert.equal(old.path,workspace);
+  const directories = (state, key = id) => state.tables.environments[state.tables.workspaces[key].defaultEnvironmentId].resources;
+  const main = (state, key) => directories(state, key)[0].path;
+  assert.equal(main(first), workspace);
   const custom=join(base,'custom'); await mkdir(custom);
-  old.path=custom; await writeFile(file,JSON.stringify(first));
-  assert.equal((await run()).tables.workspaces[id].path,custom);
-  old.path=join(process.env.HOME,'Documents','deepseek-harness','default-workspace');
+  directories(first)[0].path = custom;
+  directories(first).push({ kind: 'dir', path: workspace });
+  await writeFile(file, JSON.stringify(first));
+  assert.deepEqual(directories(await run()), directories(first));
+  const legacy = join(process.env.HOME, 'Documents','deepseek-harness','default-workspace');
+  directories(first)[0].path = legacy;
   await writeFile(file,JSON.stringify(first));
   const upgraded=await run();
-  assert.equal(upgraded.tables.workspaces[id].path,old.path);
+  assert.deepEqual(directories(upgraded), directories(first));
   assert.deepEqual(upgraded.tables.workspaces[id].sessionIds,old.sessionIds);
-  assert.equal(upgraded.tables.workspaces[upgraded.global.defaultWorkspaceId].path,workspace);
+  assert.equal(main(upgraded, upgraded.global.defaultWorkspaceId),workspace);
   assert.equal((await run()).global.workspaceIds.length,2);
 });
 

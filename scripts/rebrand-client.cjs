@@ -6,6 +6,11 @@ const { zmSections, zmIcon, zmMenu, zmNavigate, registerZMSettings, ZMZAISetting
 const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 const { patchArtifactShareMenu } = require('./artifact-share-menu.cjs');
 const { patchModelRefreshMenu } = require('./model-refresh-menu.cjs');
+const { commandSummary } = require('@zmzai/go-bridge/lib/receipt.mjs');
+const { patchTaskReceipt } = require('./task-receipt.cjs');
+const { patchTaskCenter } = require('./task-center.cjs');
+const { patchSearchHost, patchHistoryJump } = require('./history-jump.cjs');
+const { patchNativeQueue } = require('./native-queue.cjs');
 const { lockLiveShare } = require('./liveshare-lockdown.cjs');
 
 function brandWebEntry(dist) {
@@ -36,6 +41,7 @@ function brandWebEntry(dist) {
 const appVersion = require('../package.json').version;
 const zhLabels = new Map(Object.entries({
   welcomeTitle: '欢迎使用 ZMZAI Code',
+  'project.field.foldersHint': '新会话从主目录开始。已有会话保留原工作目录，下一轮会使用更新后的目录列表。',
   'chat.deepDiving': '正在执行',
   'chat.deepDivingFor': '正在执行 · {duration}',
   'message.contextInjection': '载入上下文',
@@ -73,29 +79,6 @@ function effortName(id, label, chinese) {
   const names = { off: '关闭', none: '关闭', minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };
   const key = String(id).toLowerCase();
   return Object.hasOwn(names, key) ? names[key] : label;
-}
-
-function commandSummary(card, state) {
-  if (!card || card.running || card.background || card.signal || !Number.isInteger(card.exitCode)
-    || !['ok', 'error'].includes(state)) return null;
-  // Only summarize a single, direct Node test invocation with a complete
-  // reporter footer. Neither an assistant's claim nor exit 0 is a test count.
-  if (/^node[ \t]+--test(?:[ \t]+[\w./*=-]+)*$/.test(card.command?.trim())
-    && typeof card.output === 'string') {
-    const footer = card.output.slice(-2048).replace(/\x1b\[[\d;]*m/g, '').trim()
-      .match(/^[#ℹ] tests (\d+)\r?\n[#ℹ] suites \d+\r?\n[#ℹ] pass (\d+)\r?\n[#ℹ] fail (\d+)\r?\n[#ℹ] cancelled (\d+)\r?\n[#ℹ] skipped (\d+)\r?\n[#ℹ] todo (\d+)\r?\n[#ℹ] duration_ms [\d.]+(?![\s\S])/m);
-    if (footer) {
-      const [total, pass, fail, cancelled, skipped, todo] = footer.slice(1).map(Number);
-      if (total === pass + fail + cancelled + skipped + todo && Number.isSafeInteger(total)
-        && (card.exitCode === 0 ? fail + cancelled === 0 : fail + cancelled > 0)) {
-        if (!total) return '未发现测试';
-        return '通过 ' + pass + '/' + total + (fail ? ' · 失败 ' + fail : '')
-          + (skipped + todo ? ' · 跳过或待办 ' + (skipped + todo) : '') + (cancelled ? ' · 取消 ' + cancelled : '');
-      }
-    }
-  }
-  // The built-in failure badge already names non-zero exit codes.
-  return state === 'ok' && card.exitCode === 0 ? '退出码 0' : null;
 }
 
 // Injected into the workspace module, where React and the native menu hook live.
@@ -195,7 +178,19 @@ function customizeWorkbench(name, source, { required = true } = {}) {
     const anchor = 'const forkInjected=()=>({forkSession:';
     edit(anchor, `(${installLightHandoff})(ctx,uiWorkspace,notify,${handoffDraft});` + anchor);
   }
+  if (name === 'dsh-client-ui-workspace') output = patchTaskCenter(output, required);
+  if (name === 'dsh-client-ui-workspace' || name === 'dsh-client-ui-chat') output = patchHistoryJump(name, output, required);
+  if (name === 'dsh-client-ui-conversation') output = patchNativeQueue(output);
   if (name === 'dsh-client-ui-model-selection') output = patchModelRefreshMenu(output, required);
+  if (name === 'dsh-client-ui-tool') {
+    // Refresh the earlier inline summary too on an already prepared install.
+    if (source.includes(tag)) {
+      const previous = output.match(/\(function commandSummary\([\s\S]*?\n\}\)\(terminal\?\.card,state\)/);
+      if (previous) edit(previous[0], '(' + commandSummary + ')(terminal?.card,state)');
+      else if (required) throw Error('工作台测试摘要接口发生变化');
+    }
+    output = patchTaskReceipt(output, required, commandSummary);
+  }
   if (source.includes(tag)) return accountMenu(output);
   if (name === 'dsh-client-ui-workspace') {
     // Search results originally only exposed an unarchive button. Share the
@@ -333,6 +328,12 @@ function rebrandClientAssets(root, { requireMarkers = true } = {}) {
   const replacements = new Map();
   const activePackages = new Set();
   const packages = fs.readdirSync(scope).filter(name => name.startsWith('dsh-'));
+  if (requireMarkers || packages.includes('dsh-api-session-controller')) {
+    const host = path.join(scope, 'dsh-api-session-controller', 'lib', 'index.js');
+    const source = fs.readFileSync(host, 'utf8');
+    const updated = patchSearchHost(source);
+    if (source !== updated) fs.writeFileSync(host, updated);
+  }
   if (packages.includes('dsh-client-ui-file-actions')) activePackages.add('dsh-client-ui-file-actions');
   replacements.set('intro\u0000登录后即可使用 ZMZAI Relay 模型。也可以添加其他提供商，单独配置 API 密钥。', '登录后即可使用 ZMZAI Relay 模型。自定义提供商和 API 密钥按账号保存在本机，换设备需重新配置。');
   replacements.set('hero.headline\u0000让想法落地', '今天改点什么？');

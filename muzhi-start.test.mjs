@@ -1,9 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startDsh } from './muzhi-start.mjs';
+import { repairPreset } from './repair-preset.mjs';
+
+test('专注修复沿用项目和计划指令，限制单次读取并选择当前平台的终端', async () => {
+  for (const [platform, shell] of [['darwin', 'tool-bash'], ['win32', 'tool-pwsh']]) {
+    const { config } = await repairPreset(platform);
+    assert.equal(config.id, 'zmzai-repair');
+    const plugins = new Map(config.plugins.map(row => [row.id, row]));
+    assert.ok(plugins.has('agent-instructions') && plugins.has('compaction') && plugins.has('tool-ask-user'));
+    assert.match(plugins.get('planning').config[0].config.section, /exit_plan_mode/);
+    assert.equal(plugins.get('tool-fs').config.readLimit, 240);
+    assert.equal(plugins.get('tool-fs-search').config.grepMaxMatches, 40);
+    assert.deepEqual([...plugins.keys()].filter(id => /^tool-(?:bash|pwsh)$/.test(id)), [shell]);
+    assert.ok(!plugins.get(shell).disabled);
+    assert.ok(!plugins.has('delegation') && !plugins.has('tool-web') && !plugins.has('tool-schedule'));
+    assert.equal(JSON.stringify(config).includes('process.platform'), false);
+  }
+});
 
 test('DSH 启动配置映射模型并只传入临时令牌', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'blog-start-test-'));
@@ -17,6 +34,24 @@ test('DSH 启动配置映射模型并只传入临时令牌', async t => {
   t.after(() => result.child.kill('SIGTERM'));
   const patch = await readFile(join(dir, 'home/cordis.patch.yml'), 'utf8');
   const config = JSON.parse(patch);
+  const search = config.find(row => row.id === 'session-search-sqlite');
+  assert.ok(search?.config?.warmupDelayMs > 0 && search.config.warmupDelayMs < 5000,
+    '使用工作台已有的延迟索引，首批扫描应早于 DSH 默认的五秒');
+  assert.ok(search.config.buildSessions > 2 && search.config.buildSliceMs < 50,
+    '短会话批量构建，长会话更早让出执行时间');
+  assert.equal(search.config.warmup, undefined, '保留工作台原有的预热开关');
+  assert.equal(search.disabled, undefined, '不强行启用被关闭的搜索插件');
+  const tasks = config.flatMap(entry => entry.insert ?? []).filter(row => row.id === 'zmzai-task-projection');
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].name, new URL('./task-projection.mjs', import.meta.url).href);
+  assert.deepEqual(tasks[0].inject, ['sessionProjections']);
+  const queue = config.flatMap(entry => entry.insert ?? []).filter(row => row.id === 'zmzai-task-queue');
+  assert.deepEqual(queue, [{
+    id: 'zmzai-task-queue', name: new URL('./task-queue.mjs', import.meta.url).href,
+    inject: ['connection', 'sessionController', 'workspaceRegistry', 'sessionProjections', 'typertGateway'],
+  }]);
+  assert.equal(config.flatMap(entry => entry.insert ?? []).filter(row => row.config?.id === 'zmzai-repair').length, 1);
+  assert.ok(!config.some(entry => entry.id === 'agent-preset-registry'), '保留工作台原来的默认模式');
   assert.equal(config[0].config.provider, 'zmzai-relay');
   for (const id of ['llm-deepseek', 'llm-deepseek-account', 'deepseek-account', 'web-search-deepseek', 'web-deepseek-api']) {
     assert.equal(config.find(entry => entry.id === id)?.disabled, true, id);
@@ -50,7 +85,7 @@ test('ZMZAI Go：桥接插件链接进 profile，patch 行启用，子进程只�
   // 不指定桥接目录：走 prepareGo 的默认值，也就是生产用的已安装的包（npm ci 之后一定在）
   const go = await prepareGo(gateway, join(dir, 'home'), { serverUrl: 'https://go.example' });
   assert.equal(go.patch.insert[0].name, '@zmzai/go-bridge');
-  assert.deepEqual(go.patch.insert[0].inject, ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry', 'modelController']);
+  assert.deepEqual(go.patch.insert[0].inject, ['typertGateway', 'connection', 'sessionController', 'workspaceRegistry', 'modelController', 'zmzaiQueue']);
   assert.equal(go.env.ZMZAI_GO_TICKET, 'one-time-ticket');
   assert.equal(go.env.ZMZAI_GO_SERVER, 'https://go.example');
   assert.equal(go.env.ZMZAI_GO_TICKET_URL, `http://127.0.0.1:4321/zmzai-go/ticket?deviceId=${go.deviceId}`);
@@ -207,4 +242,20 @@ test('自定义渠道经本地网关代理，纯文本模型声明图片输入�
   assert.deepEqual(providers.yingdao.models[0].input, ['text', 'image']);
   assert.deepEqual(providers.yingdao.models[0].reasoningEfforts, { low: 'low', high: 'high' });
   assert.equal(patch.includes('sk-secret'), false);
+});
+
+test('旧工作区无法创建快照时不启动新版 DSH，也不改旧数据', async t => {
+  const homeDir = await mkdtemp(join(tmpdir(), 'upgrade-guard-'));
+  t.after(() => rm(homeDir, { recursive: true, force: true }));
+  await mkdir(join(homeDir, 'storages'));
+  const legacy = JSON.stringify({ unit: { name: 'workspace', version: 2 } });
+  const path = join(homeDir, 'storages', 'workspace.json');
+  await writeFile(path, legacy);
+  await writeFile(join(homeDir, 'migration-backups'), '保留原有文件');
+  await writeFile(fakeChild(homeDir), fakeChildSource(homeDir));
+  await assert.rejects(startDsh({ models: [{ model: 'demo' }] }, { url: 'http://127.0.0.1:1', capability: 'test' }, {
+    homeDir, dshPath: fakeChild(homeDir), onChild: child => t.after(() => child.kill()),
+  }), /升级保护/);
+  assert.equal(await readFile(path, 'utf8'), legacy);
+  await assert.rejects(access(join(homeDir, 'env.json')), { code: 'ENOENT' });
 });
