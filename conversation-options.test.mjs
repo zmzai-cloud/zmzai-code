@@ -7,6 +7,15 @@ import { apply, replyProjection, visualGuidance } from './conversation-options.m
 import { zmReplyController } from './scripts/suggested-reply.cjs';
 import { defaultReply } from './reply-model.mjs';
 
+test('视觉引导限定最终答复的开头与事实边界，给格式约束和内部任务让位', () => {
+  assert.match(visualGuidance, /第一行.*```mermaid/);
+  assert.match(visualGuidance, /不确定.*通用/);
+  assert.match(visualGuidance, /用户和项目.*优先/);
+  for (const task of ['工具参数','结构化输出','内部子任务','压缩摘要','推荐回复']) {
+    assert.ok(visualGuidance.includes(task), task);
+  }
+});
+
 test('对话偏好仅接受本机工作台请求，视觉引导独立于图表渲染，重启后仍生效', async t => {
   const home = await mkdtemp(join(tmpdir(), 'zm-options-'));
   const original = process.env.ZMZAI_MODEL_HOME;
@@ -41,6 +50,8 @@ test('对话偏好仅接受本机工作台请求，视觉引导独立于图表�
     for (const origin of ['subagent','side']) assert.equal(prompt(preset,origin),'');
   }
   assert.equal(prompt('internal'),'');
+  assert.equal(section.text({}),'');
+  assert.equal(section.text({agent:{}}),'');
   assert.equal((await send({guide:false,render:true,suggest:false})).status,200);
   await apply(ctx);
   assert.deepEqual(await (await send()).json(),{...defaults,guide:false,render:true,style:'board',suggest:false});
