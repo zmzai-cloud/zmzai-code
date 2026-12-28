@@ -105,18 +105,19 @@ def main():
             require((ROOT / path).is_file(), f'{name} 缺失本地资源 {value}')
             if target.fragment:
                 require(path in pages and target.fragment in pages[path].ids, f'{name} 锚点不存在 {value}')
-    en_path = ROOT / 'en/index.html'
-    require(en_path.is_file(), '缺少英文落地页 en/index.html')
-    if en_path.is_file():
-        en_text = en_path.read_text(encoding='utf-8')
-        for must in ('lang="en"', 'ZMZAI Code', 'rel="canonical"', 'aria-current="page"',
-                     f'/theme.css?v={rel["asset_rev"]}', f'/theme.js?v={rel["asset_rev"]}'):
-            require(must in en_text, f'en/index.html 缺少 {must}')
-        for unwanted in ('data-page-node-id', 'lectern', 'harness', 'deepseek', '.dmg'):
-            require(unwanted not in en_text.lower(), f'en/index.html 仍有旧内容 {unwanted}')
-        en_page = Links('en/index.html')
-        for ref in en_page.refs:
-            require(ref in en_page.ids, f'en/index.html 引用不存在的控件 {ref}')
+    for en_name in ('en/index.html', 'en/why.html', 'en/features.html', 'en/roadmap.html', 'en/download.html'):
+        en_path = ROOT / en_name
+        require(en_path.is_file(), f'缺少英文页面 {en_name}')
+        if en_path.is_file():
+            en_text = en_path.read_text(encoding='utf-8')
+            for must in ('lang="en"', 'ZMZAI Code', 'rel="canonical"', 'aria-current="page"',
+                         f'/theme.css?v={rel["asset_rev"]}', f'/theme.js?v={rel["asset_rev"]}'):
+                require(must in en_text, f'{en_name} 缺少 {must}')
+            for unwanted in ('data-page-node-id', 'lectern', 'harness', 'deepseek', '.dmg'):
+                require(unwanted not in en_text.lower(), f'{en_name} 仍有旧内容 {unwanted}')
+            en_page = Links(en_name)
+            for ref in en_page.refs:
+                require(ref in en_page.ids, f'{en_name} 引用不存在的控件 {ref}')
     home = pages['index.html']
     if version:
         require(re.fullmatch(r'[a-f0-9]{64}', rel['win_sha256']), '缺少 Windows 校验值')

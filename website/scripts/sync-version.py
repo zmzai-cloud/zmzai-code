@@ -98,23 +98,46 @@ def render():
             nav='\n'.join(nav), active_home=' aria-current="page"' if home else '',
             active_download=' aria-current="page"' if key == 'download' else '',
             body=template(f'{key}.html').substitute(**shared)) + '\n'
-    en_url = f'{site}/en/'
-    en_desc = ('Open a local repo, describe the task, review visual diffs, and run tests with ZMZAI Code — available for Apple Silicon Mac and Windows x64.'
-               if available else 'ZMZAI Code desktop AI coding workbench is coming soon for Apple Silicon Mac and Windows x64.')
-    en_schema = '<script type="application/ld+json">\n' + json.dumps({
-        '@context': 'https://schema.org', '@type': 'SoftwareApplication',
-        'name': 'ZMZAI Code', 'applicationCategory': 'DeveloperApplication',
-        'operatingSystem': ['macOS (Apple Silicon)', 'Windows x64'], 'url': en_url, 'description': en_desc,
-        'inLanguage': 'en', 'sameAs': [REPO],
-        **({'softwareVersion': version, 'datePublished': rel['release_date'],
-            'downloadUrl': [download, win_download]} if available else {}),
-    }, indent=2, ensure_ascii=False) + '\n</script>'
-    en_modified = f'<lastmod>{rel["release_date"]}</lastmod>' if available else ''
-    links.append(f'  <url><loc>{en_url}</loc>{en_modified}</url>')
-    yield 'en/index.html', template('layout-en.html').substitute(
-        **shared, title='ZMZAI Code · Desktop AI Coding Workbench', description=en_desc,
-        url=en_url, schema=en_schema, canonical=f'<link rel="canonical" href="{en_url}">',
-        body=template('en-index.html').substitute(**shared)) + '\n'
+    en_meta = {
+        'index': ('Desktop AI Coding Workbench', 'Open a local repo, describe the task, review visual diffs, and run tests with ZMZAI Code — available for Apple Silicon Mac and Windows x64.' if available else 'ZMZAI Code desktop AI coding workbench is coming soon for Apple Silicon Mac and Windows x64.'),
+        'why': ('Overview', 'Learn how ZMZAI Code reads local code, shows visual diffs, runs tests, and protects your data.'),
+        'features': ('Quick Start', 'Install ZMZAI Code, open a local workspace, review changes, and verify tests.'),
+        'roadmap': ('FAQ', 'Answers to common questions about platforms, privacy, models, and releases for ZMZAI Code.'),
+        'download': ('Download', 'Download ZMZAI Code for Apple Silicon Mac and Windows x64 and verify SHA-256 checksums.'),
+    }
+    en_layout = template('layout-en.html')
+    for key, (heading, en_desc) in en_meta.items():
+        home = key == 'index'
+        en_url = f'{site}/en/' if home else f'{site}/en/{key}.html'
+        zh_path = '/' if home else f'/{key}.html'
+        zh_url = f'{site}{zh_path}'
+        en_title = 'ZMZAI Code · ' + heading if home else f'{heading} · ZMZAI Code'
+        en_modified = f'<lastmod>{rel["release_date"]}</lastmod>' if available else ''
+        links.append(f'  <url><loc>{en_url}</loc>{en_modified}</url>')
+        en_nav = []
+        for item, (label, _) in en_meta.items():
+            if item in ('index', 'download'):
+                continue
+            active = ' aria-current="page"' if key == item else ''
+            en_nav.append(f'      <a href="/en/{item}.html"{active}>{label}</a>')
+        en_schema = ''
+        if home:
+            en_schema = '<script type="application/ld+json">\n' + json.dumps({
+                '@context': 'https://schema.org', '@type': 'SoftwareApplication',
+                'name': 'ZMZAI Code', 'applicationCategory': 'DeveloperApplication',
+                'operatingSystem': ['macOS (Apple Silicon)', 'Windows x64'], 'url': en_url, 'description': en_desc,
+                'inLanguage': 'en', 'sameAs': [REPO],
+                **({'softwareVersion': version, 'datePublished': rel['release_date'],
+                    'downloadUrl': [download, win_download]} if available else {}),
+            }, indent=2, ensure_ascii=False) + '\n</script>'
+        yield f'en/{key}.html', en_layout.substitute(
+            **shared, page=key, title=en_title, description=en_desc,
+            url=en_url, zh_url=zh_url, zh_path=zh_path, schema=en_schema,
+            canonical=f'<link rel="canonical" href="{en_url}">',
+            nav='\n'.join(en_nav),
+            active_home=' aria-current="page"' if home else '',
+            active_download=' aria-current="page"' if key == 'download' else '',
+            body=template(f'en-{key}.html').substitute(**shared)) + '\n'
     yield 'sitemap.xml', '\n'.join(['<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', *links, '</urlset>', ''])
     yield 'robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {site}/sitemap.xml\n'

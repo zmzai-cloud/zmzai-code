@@ -1,0 +1,24 @@
+<section class="wrap inner prose" id="download">
+<!-- available -->
+  <span class="kicker">ZMZAI Code · v${version}</span>
+  <h1>Download ZMZAI Code</h1>
+  <p class="lead">Choose the build for your platform and verify its SHA-256 checksum before launching.</p>
+  <div class="actions">
+    <a class="button primary" href="${download}">${download_icon}macOS arm64 (.zip · ${mb} MB)</a>
+    <a class="button secondary" href="${win_download}">Windows x64 (.zip · ${win_mb} MB)</a>
+  </div>
+  <h2>Checksums (SHA-256)</h2>
+  <pre><code>macOS arm64 (${filename}):
+${sha256}
+
+Windows x64 (${win_filename}):
+${win_sha256}</code></pre>
+  <p>Note: macOS builds are not yet notarized with an Apple Developer ID, so Gatekeeper may ask for confirmation on first launch.</p>
+  <a class="link" href="${tag}">Release notes for v${version} ↗</a>
+<!-- waiting -->
+  <span class="kicker">ZMZAI Code · macOS &amp; Windows</span>
+  <h1>Coming soon</h1>
+  <p class="lead">Apple Silicon Mac and Windows x64 installers with SHA-256 checksums will appear here after the next release.</p>
+  <a class="link" href="/en/why.html">Explore features →</a>
+<!-- end -->
+</section>
