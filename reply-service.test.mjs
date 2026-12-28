@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { checkChoice, defaultReply, generateReply, replyContext, replyModels, replyPayload, validSuggestion } from './reply-model.mjs';
+import { checkChoice, defaultReply, generateReply, readReplyStream, replyContext, replyModels, replyPayload, validSuggestion } from './reply-model.mjs';
 import { createReplyService } from './reply-service.mjs';
 
 function fixture(t) {
@@ -151,13 +151,96 @@ test('拒绝原因不含原始正文，工具调用和截断输出不能作为�
   assert.deepEqual(checkChoice(q,context),{text:q.message.content});
 });
 
-test('缩减默认 Relay 模型预算不改变自定义渠道和其他模型',()=>{
+test('仅已支持的 Relay Flash 型号请求流式输出和用量',()=>{
   const context={turns:[],limits:[]};
   const body=replyPayload({...defaultReply,effort:'minimal'},context);
   assert.equal(body.reasoning_effort,'minimal');
-  assert.equal(body.max_tokens,64);
-  assert.equal(replyPayload({...defaultReply,provider:'custom'},context).max_tokens,128);
-  assert.equal(replyPayload({...defaultReply,model:'other'},context).max_tokens,128);
+  assert.equal(body.max_tokens,128);
+  for(const model of [defaultReply.model,'deepseek-flash','kimi-k3.2-flash']) {
+    const request=replyPayload({...defaultReply,model},context);
+    assert.equal(request.stream,true);
+    assert.deepEqual(request.stream_options,{include_usage:true});
+  }
+  for(const route of [{...defaultReply,provider:'custom'},{...defaultReply,model:'other'}]) {
+    const request=replyPayload(route,context);
+    assert.equal(request.stream,false);
+    assert.equal(request.stream_options,undefined);
+  }
+});
+
+const frame=(delta,finish_reason=null)=>'data: '+JSON.stringify({choices:[{index:0,delta,finish_reason}]})+'\r\n\r\n';
+const done='data: [DONE]\r\n\r\n';
+test('SSE 能跨中文字符边界解析，跳过心跳和推理，读取结束标志前的用量',async()=>{
+  const usage={prompt_tokens:108,completion_tokens:16};
+  const raw=': ping\r\n\r\n'+frame({reasoning_content:'不要展示'})+frame({content:'断连'})+
+    frame({content:'怎么办？'},'stop')+'data: '+JSON.stringify({choices:[],usage})+'\r\n\r\n'+done;
+  const bytes=new TextEncoder().encode(raw);
+  const body=new ReadableStream({start(c){for(const b of bytes)c.enqueue(Uint8Array.of(b));c.close();}});
+  const marks=[];
+  const result=await readReplyStream(body,m=>marks.push(m));
+  assert.deepEqual(marks,['first','finish']);
+  assert.equal(result.choices[0].message.content,'断连怎么办？');
+  assert.deepEqual(result.usage,usage);
+});
+
+test('完整问句仍需正常结束，不采纳截断、混入工具和损坏的响应',async()=>{
+  const q=frame({content:'断连怎么办？'});
+  const stop=frame({},'stop');
+  for (const [raw,reason] of [
+    [q+done,'incomplete'],[q+stop,'incomplete'],[q+frame({},'length')+done,'incomplete'],
+    [q+frame({tool_calls:[{}]})+stop+done,'tool'],[q+frame({function_call:{}})+stop+done,'tool'],
+    [q+'data: invalid\n\n'+stop+done,'format'],[q+stop+q+done,'format'],
+    [q+'x'.repeat(262144),'oversize'],
+  ]) {
+    const result=await readReplyStream(new Response(raw).body);
+    assert.equal(result.reason,reason);
+    assert.equal(result.choices,undefined);
+  }
+});
+
+test('等待 DONE 才返回，HTTP 结算尾部不阻塞输入，结束后不误取消结算',async t=>{
+  const server=createServer();
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const route={...defaultReply,key:async()=>'fixture',endpoint:'http://127.0.0.1:'+server.address().port};
+  const controller=new AbortController();
+  const pending=once(server,'request');
+  let settled=false;
+  const result=generateReply(route,{turns:[],limits:[]},AbortSignal.any([controller.signal,AbortSignal.timeout(2000)]))
+    .finally(()=>{settled=true;});
+  const [req,res]=await pending;
+  req.resume();
+  res.writeHead(200,{'content-type':'text/event-stream'});
+  res.write(frame({content:'缺少什么证据？'},'stop'));
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(settled,false);
+  res.write(done);
+  assert.equal((await result).text,'缺少什么证据？');
+  controller.abort();
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(res.destroyed,false);
+  res.end();
+});
+
+test('收到首个完整问句后仍可取消，未结束的流不会补发或返回半成品',async t=>{
+  const server=createServer();
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const route={...defaultReply,key:async()=>'fixture',endpoint:'http://127.0.0.1:'+server.address().port};
+  const controller=new AbortController();
+  const pending=once(server,'request');
+  const result=generateReply(route,{turns:[],limits:[]},controller.signal);
+  const [req,res]=await pending;
+  req.resume();
+  const closed=once(res,'close',{signal:AbortSignal.timeout(2000)});
+  res.writeHead(200,{'content-type':'text/event-stream'});
+  res.write(frame({content:'要补哪些检查？'}));
+  await new Promise(resolve=>setTimeout(resolve,40));
+  controller.abort();
+  await assert.rejects(result,{name:'AbortError'});
+  await closed;
 });
 
 test('网络请求不携带工具，处理空返回及真实中止，禁止跳转和额外调用',async t=>{
@@ -179,7 +262,7 @@ test('网络请求不携带工具，处理空返回及真实中止，禁止跳�
   assert.equal(received.length,3);
   for(const body of received){
     assert.equal(body.tools,undefined);
-    assert.equal(body.max_tokens,64);
-    assert.equal(body.stream,false);
+    assert.equal(body.max_tokens,128);
+    assert.equal(body.stream,true);
   }
 });

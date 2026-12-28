@@ -23,9 +23,19 @@ const fixture = createServer(async (req, res) => {
   const payload = JSON.parse(raw);
   if (req.headers['x-zmzai-purpose']==='suggestion') {
     suggestions.push(payload);
-    res.writeHead(200,{'content-type':'application/json'});
-    res.end(JSON.stringify({choices:[{message:{content:'能具体说说第'+suggestions.length+'轮要核对的步骤吗？'},finish_reason:'stop'}],
-      usage:{prompt_tokens:100,completion_tokens:20}}));
+    const content='能具体说说第'+suggestions.length+'轮要核对的步骤吗？';
+    const usage={prompt_tokens:100,completion_tokens:20};
+    if (payload.stream) {
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      const send = (delta,finish_reason) => res.write('data: '+JSON.stringify({choices:[{index:0,delta,finish_reason}]})+'\n\n');
+      send({content:content.slice(0,3)},null);
+      await new Promise(resolve=>setTimeout(resolve,50));
+      send({content:content.slice(3)},'stop');
+      res.end('data: '+JSON.stringify({choices:[],usage})+'\n\ndata: [DONE]\n\n');
+    } else {
+      res.writeHead(200,{'content-type':'application/json'});
+      res.end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}],usage}));
+    }
     return;
   }
   requests.push(payload);
@@ -117,6 +127,9 @@ try {
   assert.equal(suggestions[0].model,'glm-5.3-flash');
   assert.equal(suggestions[0].reasoning_effort,'minimal');
   assert.equal(suggestions[0].tools,undefined);
+  assert.equal(suggestions[0].stream,true);
+  assert.equal(suggestions[0].stream_options.include_usage,true);
+  assert.equal(await hint.locator('span').textContent(),'能具体说说第1轮要核对的步骤吗？');
   assert.ok(suggestions[0].messages.at(-1).content.includes('几个项目一起排队'));
   assert.ok(!suggestions[0].messages.at(-1).content.includes('flowchart'));
   await shot('default');
