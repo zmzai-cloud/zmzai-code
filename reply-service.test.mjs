@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { defaultReply, generateReply, replyContext, replyModels, validSuggestion } from './reply-model.mjs';
+import { checkChoice, defaultReply, generateReply, replyContext, replyModels, replyPayload, validSuggestion } from './reply-model.mjs';
 import { createReplyService } from './reply-service.mjs';
 
 function fixture(t) {
@@ -123,6 +123,43 @@ test('最近两轮只取必要文本，更早的限制保留，切换提供商�
   assert.equal(validSuggestion('回调何时生效？能举例吗？',context),'回调何时生效？');
 });
 
+test('只读问题可追问失败和条件，拒绝夹带的操作、授权及残句',()=>{
+  const context={blocked:true,turns:[{user:'什么是队列？'}]};
+  for(const s of ['执行失败后如何恢复？','发布前缺哪些证据？','写入失败为何提示成功？','付款回调如何去重？']) {
+    assert.equal(validSuggestion(s,context),s);
+  }
+  for(const s of ['帮我发布后再检查？','发布前能否直接提交代码？','写入失败后改成重试？','能执行测试吗？',
+    '比较问取舍：两种方案的开销有多大？','排查问原因：为什么没有记录？',
+    '能不能删除记录？','删除记录吗？','我同意授权？','下一步？','什么是队列？','先把补丁合并','回调如何处理','API key 是什么？']) {
+    assert.equal(validSuggestion(s,context),'',s);
+  }
+  for(const s of ['确认执行？','发送邮件吗？','覆盖配置吗？','提交修改吗？']) {
+    assert.equal(validSuggestion(s,{turns:[]}), '', s);
+  }
+});
+
+test('拒绝原因不含原始正文，工具调用和截断输出不能作为建议',()=>{
+  const context={turns:[],blocked:true};
+  const choice=content=>({message:{content},finish_reason:'stop'});
+  for(const [s,reason] of [['','empty'],['SKIP','skip'],['建议：继续？','format'],['密码是多少？','sensitive'],
+    ['请立即上线？','action'],['要修改配置吗？','restricted'],['继续？','repeat']]) {
+    assert.deepEqual(checkChoice(choice(s),context),{reason});
+  }
+  const q=choice('还有哪些边界？');
+  assert.deepEqual(checkChoice({...q,finish_reason:'length'},context),{reason:'incomplete'});
+  assert.deepEqual(checkChoice({message:{...q.message,function_call:{}}},context),{reason:'tool'});
+  assert.deepEqual(checkChoice(q,context),{text:q.message.content});
+});
+
+test('缩减默认 Relay 模型预算不改变自定义渠道和其他模型',()=>{
+  const context={turns:[],limits:[]};
+  const body=replyPayload({...defaultReply,effort:'minimal'},context);
+  assert.equal(body.reasoning_effort,'minimal');
+  assert.equal(body.max_tokens,64);
+  assert.equal(replyPayload({...defaultReply,provider:'custom'},context).max_tokens,128);
+  assert.equal(replyPayload({...defaultReply,model:'other'},context).max_tokens,128);
+});
+
 test('网络请求不携带工具，处理空返回及真实中止，禁止跳转和额外调用',async t=>{
   const received=[];
   const server=createServer(async(req,res)=>{
@@ -142,7 +179,7 @@ test('网络请求不携带工具，处理空返回及真实中止，禁止跳�
   assert.equal(received.length,3);
   for(const body of received){
     assert.equal(body.tools,undefined);
-    assert.equal(body.max_tokens,128);
+    assert.equal(body.max_tokens,64);
     assert.equal(body.stream,false);
   }
 });

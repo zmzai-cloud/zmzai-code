@@ -40,8 +40,8 @@ try {
     const start=performance.now();
     let result;
     try {
-      const {text,status,usage,requestId}=await generateReply(route,context,AbortSignal.timeout(3000));
-      result={text,status,input:usage?.prompt_tokens,output:usage?.completion_tokens,requestId};
+      const {text,status,reason,usage,requestId}=await generateReply(route,context,AbortSignal.timeout(3000));
+      result={text,status,reason,input:usage?.prompt_tokens,output:usage?.completion_tokens,requestId};
     } catch(e){result={status:e.name};}
     const ms=Math.round(performance.now()-start);
     await record({id,model,ms,...result});
