@@ -25,6 +25,9 @@ node scripts/verify-long-session.mjs --turns 56 --rounds 3
 node scripts/verify-long-session.mjs
 node scripts/verify-long-session.mjs --turns 96
 node scripts/verify-long-session.mjs --turns 128 --rounds 3
+node scripts/verify-long-session.mjs --turns 200 --rounds 20 --mixed
+node scripts/verify-long-session.mjs --turns 50 --rounds 2 --graphs
+node scripts/verify-long-session.mjs --turns 30 --rounds 50 --desktop
 
 check="$PWD/scripts/verify-long-session.mjs"
 (cd /path/to/other-code-checkout && node "$check" --turns 96)
@@ -32,7 +35,15 @@ check="$PWD/scripts/verify-long-session.mjs"
 
 脚本使用一个无头 Chrome、一个页面和本机回环地址上的 SSE 模型。每轮从工作台输入并发送，DSH 负责存储历史。模型返回固定的中文说明、16 行表格、代码块、列表及唯一轮次标记。关闭 Go 和模型生成标题，使用临时用户目录、工作区及 DSH 数据目录，退出时清理。无需线上账号、付费模型和现有会话。
 
-默认 `--turns 48`、`--rounds 3`，允许 2 至 128 轮和 1 至 10 次往返。页面交互默认超时 15 秒，整次运行上限为 3 分钟，超过 96 轮时放宽至 6 分钟。正常结束时标准输出为 JSON。超时、页面未捕获异常、请求次数偏离轮数加二，或续发时缺少历史回复标记、顺序不对都会报错。
+默认 `--turns 48`、`--rounds 3`，允许 2 至 200 轮和 1 至 50 次往返。页面交互默认超时 15 秒，整次运行上限为 6 分钟，超过 96 轮时放宽至 14 分钟。正常结束时标准输出为 JSON。超时、页面未捕获异常、请求次数偏离轮数加二及工具追加请求数，或续发时缺少历史回复标记、顺序不对都会报错。
+
+## 1.3.0 RC5 混合会话与桌面对照
+
+- `--mixed` 在首轮加入文本附件，第 3 轮调用真实 read 工具读取临时项目文件，每 4 轮插入一张图表。重启后再向草稿添加附件，切到另一会话并切回，确认草稿和附件归属后移除。未发送附件的这项检查只覆盖会话切换。
+- `--graphs` 每轮插入一张图表。使用上面的 50 轮样本检查进入视口、重复滚动、放大、主题变化、切走后释放图片地址和搜索首轮原文。
+- `--desktop` 使用已安装的 Electron、待测代码的桌面入口和预加载脚本。临时副本中的启动器只通知桌面端打开测试 DSH 地址。使用独立配置目录，不走登录、更新或打包流程。测试会打开并关闭两个窗口，在有 `ps` 的系统执行。与图表专项分开运行。
+- `startupMs` 从启动 DSH 到工作台可编辑。每轮往返各记录一次切到短会话、切回长会话和输入至页面绘制的耗时。取同一脚本和参数，依次在基线与当前目录运行。桌面端启动包含新窗口和首次引导操作。
+- `peaks` 每 300 毫秒通过 `ps` 采样 RSS，`browser` 对应 Electron 应用进程或 Chrome 进程的合计值，`dsh` 为单独的 DSH 进程。共享内存可能重复计算，短峰可能漏采。每 10 次往返及结束时的 `curve` 包含主动回收后的页面堆、DOM 元素数与 DSH RSS。详见 [RC5 验收](evaluation-1.3.0-rc.5.md)。
 
 ## RC9 增补检查
 

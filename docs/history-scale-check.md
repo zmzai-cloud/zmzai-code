@@ -8,7 +8,7 @@ flowchart LR
     D -->|索引仍在构建| D
     D -->|索引完整| E[复查与核对中间和末批正文]
     E --> F[分别搜索普通与归档会话]
-    F --> G[按标题逐页核对全部 ID 和项目]
+    F --> G[按标题和正文逐页核对全部 ID 和项目]
 ```
 
 ## 复跑
@@ -20,6 +20,7 @@ node --test history-scale.test.mjs long-session.test.mjs
 node scripts/verify-history-scale.mjs --sessions 240
 node scripts/verify-history-scale.mjs --sessions 240 --compare-warmup
 node scripts/verify-history-scale.mjs --sessions 1000
+node scripts/verify-history-scale.mjs --sessions 1000 --web
 node scripts/verify-history-scale.mjs --root "/path/to/ZMZAI Code.app/Contents/Resources/app"
 ```
 
@@ -28,6 +29,7 @@ node scripts/verify-history-scale.mjs --root "/path/to/ZMZAI Code.app/Contents/R
 - 首查和复查都使用第 1 条回答里的回执号。再搜中间批次问题里的流水号和末批回答里的回执号，分别检查命中的会话 ID、字段、标题和原文片段。
 - 检查不存在的关键词没有命中。归档会话的流水号在默认筛选下隐藏，在只看归档时只命中第 2 条。
 - 同名标题分别按默认和包含归档两种筛选逐页查完。检查全部 ID，拒绝重复或停滞。最后读取会话列表，核对每个 ID 对应的项目目录，确认会话没有活动的 Agent。每条只允许一次初始模型请求，搜索不能新增模型调用。
+- 另用共同的回答片段「已核对本批次订单」包含归档逐页查完，核对全部 ID 和回答字段。`--web` 使用 Chrome，在索引完成后输入 24 个分布在不同批次的回执号，避开已归档项。从开始填写搜索词计到匹配行可见、中心点可接收点击，再用 Playwright 试点击核实。按升序第 23 个值记录 P95。最后连续换词检查无匹配状态。结果见 [RC5 验收](evaluation-1.3.0-rc.5.md)。
 - `firstHitMs` 从发起查询计到收到首个结果，`totalMs` 计到索引报告完整且结果全部返回。每当索引尚在构建，脚本等待 50 ms 后重查当前窗口，`retries` 记录次数。只有完整窗口会进入 `pages` 统计。索引不可用、无法完成或单条查询超过 60 秒即失败。
 
 ## RC11 首次索引对照

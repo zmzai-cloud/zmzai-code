@@ -43,9 +43,12 @@ ZMZAI_DSH_HOME="$restore" "/path/to/RC7/ZMZAI Code.app/Contents/MacOS/ZMZAI Code
 
 ```sh
 node scripts/verify-dsh-migration.mjs /path/to/code-old /path/to/code-next
+node scripts/verify-dsh-migration.mjs /path/to/code-1.2.4 .
 ```
 
 脚本为每种场景创建临时用户目录、DSH 数据目录和项目文件，退出时清理。模型由本机回环服务模拟，工作区、会话、历史和 `read` 工具由两个版本的 DSH 实际执行。脚本主动禁用 Go，启动日志里的 `migration-go-disabled` 提示符合预期。任一断言失败都会以非零状态退出。
+
+使用 1.2.4 等 DSH 0.4 版本作起点时，先在旧版建立多目录、收藏和归档，再用待测版打开、取消归档、续聊并核对模型和同名文件归属。确认未创建旧格式迁移快照。DSH 0.3 起点另测旧默认目录与自选目录，升级至 0.4 后再检查多目录与收藏。两条路径的差异见 [RC5 验收](evaluation-1.3.0-rc.5.md)。
 
 ## 2026-12-27 实测
 
