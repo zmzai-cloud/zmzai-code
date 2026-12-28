@@ -30,7 +30,7 @@ test('对话偏好仅接受本机工作台请求，视觉引导独立于图表�
   }));
   const prompt = (preset,origin) => section.text({agent:{session:{preset,header:{origin}}}});
   await apply(ctx);
-  const defaults={guide:true,render:true,style:'default',suggest:true,replyModel:defaultReply,models:[],revision:0,unavailable:true};
+  const defaults={guide:true,render:true,style:'default',suggest:true,replyModel:null,models:[],revision:0,unavailable:false};
   assert.deepEqual(await (await send()).json(),defaults);
   assert.equal((await send({replyModel:{provider:'fake',model:'not-live'}})).status,400);
   assert.equal((await send({suggest:false},'https://outside.invalid')).status,403);
@@ -54,10 +54,42 @@ test('对话偏好仅接受本机工作台请求，视觉引导独立于图表�
   t.after(()=>rm(second,{recursive:true,force:true}));
   process.env.ZMZAI_MODEL_HOME=second;
   await apply(ctx);
-  assert.deepEqual((await (await send()).json()).replyModel,defaultReply);
+  assert.deepEqual((await (await send()).json()).replyModel,null);
   process.env.ZMZAI_MODEL_HOME=first;
   await apply(ctx);
   assert.deepEqual((await (await send()).json()).replyModel,choice);
+  const approved={...choice,crossProvider:true};
+  assert.equal((await send({replyModel:approved})).status,200);
+  await apply(ctx);
+  assert.deepEqual((await (await send()).json()).replyModel,approved);
+  assert.equal((await send({replyModel:choice})).status,200);
+  assert.deepEqual((await (await send()).json()).replyModel,choice);
+  const before=(await (await send()).json()).revision;
+  const auto=await (await send({replyModel:null})).json();
+  assert.equal(auto.revision,before+1);
+  assert.equal(auto.replyModel,null);
+  await apply(ctx);
+  assert.equal((await (await send()).json()).replyModel,null);
+  const legacy={guide:false,render:true,style:'board',suggest:false};
+  for(const [saved,expected] of [[defaultReply,null],[choice,choice]]){
+    await writeFile(join(home,'conversation-options.json'),JSON.stringify({...legacy,replyModel:saved}));
+    await apply(ctx);
+    const restored=await (await send()).json();
+    assert.deepEqual(restored.replyModel,expected);
+    assert.equal(restored.suggest,false);
+  }
+  const previousGateway=process.env.ZMZAI_RELAY_GATEWAY_URL;
+  process.env.ZMZAI_RELAY_GATEWAY_URL=origin;
+  t.after(()=>{
+    if (previousGateway===undefined) delete process.env.ZMZAI_RELAY_GATEWAY_URL;
+    else process.env.ZMZAI_RELAY_GATEWAY_URL=previousGateway;
+  });
+  ctx.settings.describe=()=>[{ns:'llm-pi-ai',value:{providers:{
+    'zmzai-relay':{api:'openai-completions',baseURL:origin+'/relay',models:[{id:'glm-5.3-flash'}]},
+  }}}];
+  assert.equal((await send({replyModel:defaultReply})).status,200);
+  await apply(ctx);
+  assert.deepEqual((await (await send()).json()).replyModel,defaultReply);
   ctx.settings.describe=()=>[];
   for (const preset of ['standard','zmzai-repair']) assert.equal(prompt(preset),'');
   await writeFile(join(home,'conversation-options.json'),JSON.stringify({guide:false,render:true,style:'board',suggest:false}));

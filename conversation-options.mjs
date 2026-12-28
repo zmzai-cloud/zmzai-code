@@ -48,14 +48,26 @@ const options = z.strictObject({
   render: z.boolean(),
   style: z.enum(['default', 'board']),
   suggest: z.boolean(),
-  replyModel: z.strictObject({provider:z.string().min(1).max(160),model:z.string().min(1).max(256)}),
+  replyModel: z.strictObject({
+    provider:z.string().min(1).max(160), model:z.string().min(1).max(256),
+    crossProvider:z.literal(true).optional(),
+  }).nullable(),
 });
+
+// RC7 also persisted its default on unrelated changes such as switching diagram style.
+// Version the file, not the settings API, so an explicit Relay Flash choice survives restart.
+const storedOptions = options.extend({version:z.literal(2).optional()});
 
 export async function apply(ctx) {
   await ctx.sessionProjections.register(replyProjection);
   const file = join(process.env.ZMZAI_MODEL_HOME || process.env.DSH_HOME, 'conversation-options.json');
-  let prefs = { guide: true, render: true, style: 'default', suggest: true, replyModel:defaultReply };
-  try { prefs = options.parse({replyModel:defaultReply,...JSON.parse(await readFile(file, 'utf8'))}); }
+  let prefs = { guide: true, render: true, style: 'default', suggest: true, replyModel:null };
+  try {
+    const {version,...saved}=storedOptions.parse({replyModel:null,...JSON.parse(await readFile(file, 'utf8'))});
+    if (!version && saved.replyModel?.provider===defaultReply.provider && saved.replyModel.model===defaultReply.model)
+      saved.replyModel=null;
+    prefs=saved;
+  }
   catch (error) {
     if (error.code !== 'ENOENT') {
       prefs.suggest = false;
@@ -105,10 +117,10 @@ export async function apply(ctx) {
         const next = { ...prefs, ...update.data };
         if (update.data.replyModel && !replies.snapshot().models.some(m =>
           m.provider===next.replyModel.provider && m.model===next.replyModel.model)) return new Response(null,{status:400});
-        await writeFile(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
+        await writeFile(file + '.tmp', JSON.stringify({version:2,...next}), { mode: 0o600 });
         await rename(file + '.tmp', file);
         const changed = next.guide !== prefs.guide;
-        if (next.suggest!==prefs.suggest || update.data.replyModel) replies.reset();
+        if (next.suggest!==prefs.suggest || 'replyModel' in update.data) replies.reset();
         prefs = next;
         if (changed) ctx.emit('system-prompt/change');
         return Response.json(replies.snapshot());

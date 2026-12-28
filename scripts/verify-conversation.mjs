@@ -195,7 +195,8 @@ try {
   await search.press('Enter');
   const picker=settings.getByLabel('推荐回复模型',{exact:true});
   await picker.scrollIntoViewIfNeeded();
-  assert.match(await picker.inputValue(),/glm-5\.3-flash/);
+  assert.equal(await picker.inputValue(),'auto');
+  assert.match(await picker.locator('option:checked').innerText(),/自动.*glm-5\.3-flash/);
   await shot('reply-settings');
   await settings.getByRole('switch',{name:'优先使用视觉化表达'}).click();
   await page.waitForFunction(()=>!window.zmConversation.read().guide);
@@ -283,7 +284,7 @@ try {
   await page.getByText('设置',{exact:true}).click();
   await settings.locator('[data-zm-section=zm-conversation]').click();
   await picker.selectOption({label:'glm-5.3 · ZMZAI Relay'});
-  await page.waitForFunction(()=>window.zmConversation.read().replyModel.model==='glm-5.3');
+  await page.waitForFunction(()=>window.zmConversation.read().replyModel?.model==='glm-5.3');
   await page.keyboard.press('Escape');
   await settings.waitFor({state:'hidden'});
   assert.ok((await editor.innerText()).includes('步骤'));
@@ -354,7 +355,25 @@ try {
   await shot('usage');
   await page.keyboard.press('Escape');
   await settings.waitFor({state:'hidden'});
-  console.log('keyboard, dismissal, disabled, mixed markdown OK');
+  await page.getByRole('button',{name:'工作台菜单'}).click();
+  await page.getByText('设置',{exact:true}).click();
+  await settings.locator('[data-zm-section=zm-conversation]').click();
+  const grant=settings.getByRole('button',{name:'确认允许跨渠道'});
+  await grant.click();
+  await page.waitForFunction(()=>window.zmConversation.read().replyModel?.crossProvider===true);
+  await shot('cross-provider');
+  await settings.getByRole('button',{name:'撤销跨渠道授权'}).click();
+  await page.waitForFunction(()=>!window.zmConversation.read().replyModel?.crossProvider);
+  await grant.click();
+  await page.waitForFunction(()=>window.zmConversation.read().replyModel?.crossProvider===true);
+  await picker.selectOption({label:'glm-5.3-flash · ZMZAI Relay'});
+  await page.waitForFunction(()=>window.zmConversation.read().replyModel?.model==='glm-5.3-flash');
+  assert.ok(!await page.evaluate(()=>window.zmConversation.read().replyModel.crossProvider));
+  await picker.selectOption('auto');
+  await page.waitForFunction(()=>window.zmConversation.read().replyModel===null);
+  await page.keyboard.press('Escape');
+  await settings.waitFor({state:'hidden'});
+  console.log('keyboard, dismissal, disabled, mixed markdown and cross-provider consent OK');
   if (process.env.ZMZAI_GRAPH_PERF) {
     await page.evaluate(()=>window.zmConversation.request({style:'default',suggest:false}));
     await page.waitForTimeout(500);

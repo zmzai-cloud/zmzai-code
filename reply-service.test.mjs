@@ -43,6 +43,70 @@ function fixture(t) {
 const ticket = {sessionId:'main',turn:1,version:0};
 const signal = new AbortController().signal;
 
+test('自动推荐按本轮回答渠道先找 Flash，缺少时只用该轮主模型',async t=>{
+  const {ctx,prefs,add,providers}=fixture(t);
+  prefs.replyModel=null;
+  providers.yd2={...providers.other,models:[{id:'main'},{id:'glm-5.3-flash'}]};
+  const svc=createReplyService(ctx,()=>prefs,async(route,context,signal,start)=>{
+    start();
+    return {text:'如何检查命中率？'};
+  });
+  t.after(svc.reset);
+  add(svc,1,'yd2');
+  assert.equal(await svc.suggest(ticket,signal),'如何检查命中率？');
+  providers.yd2.models=[{id:'main'}];
+  add(svc,2,'yd2');
+  assert.equal(await svc.suggest({...ticket,turn:2},signal),'如何检查命中率？');
+  add(svc,3,'zmzai-relay');
+  assert.equal(await svc.suggest({...ticket,turn:3},signal),'如何检查命中率？');
+  add(svc,4,'other');
+  assert.equal(await svc.suggest({...ticket,turn:4},signal),'');
+  assert.deepEqual(svc.usage().filter(r=>r.kind==='suggestion').map(r=>[r.provider,r.model,r.requests]),
+    [['yd2','glm-5.3-flash',1],['yd2','main',1],['zmzai-relay','glm-5.3-flash',1]]);
+});
+
+test('手选渠道仅在确认后接收本渠道最近文本，撤销后不再转发',async t=>{
+  const {ctx,prefs,add}=fixture(t);
+  const seen=[];
+  const svc=createReplyService(ctx,()=>prefs,async(route,context,signal,start)=>{
+    start();
+    seen.push([route.provider,route.model,context.turns.map(x=>x.user)]);
+    return {text:'怎样核对回执？'};
+  });
+  t.after(svc.reset);
+  add(svc,1,'other','不同来源的旧内容');
+  add(svc,2,'custom','第一问');
+  assert.equal(await svc.suggest({...ticket,turn:2},signal),'');
+  prefs.replyModel={...defaultReply,crossProvider:true};
+  svc.reset();
+  add(svc,3,'custom','第二问');
+  assert.equal(await svc.suggest({...ticket,turn:3,version:1},signal),'怎样核对回执？');
+  prefs.replyModel=defaultReply;
+  svc.reset();
+  add(svc,4,'custom','第三问');
+  assert.equal(await svc.suggest({...ticket,turn:4,version:2},signal),'');
+  assert.deepEqual(seen,[['zmzai-relay','glm-5.3-flash',['第一问','第二问']]]);
+});
+
+test('手动指定同渠道模型优先，失效后不私自换到 Flash 或主模型',async t=>{
+  const {ctx,prefs,add,providers}=fixture(t);
+  prefs.replyModel={provider:'custom',model:'pinned'};
+  providers.custom.models.push({id:'main'},{id:'pinned'});
+  const svc=createReplyService(ctx,()=>prefs,async(route,context,signal,start)=>{
+    start();
+    return {text:'如何复现失效？'};
+  });
+  t.after(svc.reset);
+  add(svc,1,'custom');
+  assert.equal(await svc.suggest(ticket,signal),'如何复现失效？');
+  providers.custom.models.pop();
+  add(svc,2,'custom');
+  assert.equal(await svc.suggest({...ticket,turn:2},signal),'');
+  assert.equal(svc.snapshot().unavailable,true);
+  assert.deepEqual(svc.usage().filter(r=>r.kind==='suggestion').map(r=>[r.provider,r.model,r.requests]),
+    [['custom','pinned',1]]);
+});
+
 test('切换同名模型不串渠道，主会话与推荐分开计量，同轮只消耗一次',async t=>{
   const {ctx,prefs,add,session}=fixture(t);
   let calls=0;

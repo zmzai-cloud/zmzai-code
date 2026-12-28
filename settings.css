@@ -220,5 +220,8 @@ body[data-ds-dark-theme] .zm-style-options path:first-child { fill:#21344d; stro
 .zm-suggestion-picker select { width:100%; min-width:0; padding:8px; border-radius:7px; border:1px solid var(--zm-rule); color:var(--zm-ink); background:var(--zm-surface); font:inherit; }
 .zm-suggestion-picker small,.zm-reply-usage small { font-size:12px; color:var(--zm-muted); }
 .zm-suggestion-picker [role=status] { color:var(--zm-ink); }
+.zm-reply-consent { display:grid; gap:6px; justify-items:start; padding:10px 12px; border:1px solid var(--zm-rule); border-radius:8px; overflow-wrap:anywhere; }
+.zm-reply-consent button { color:var(--zm-action); font:inherit; font-size:13px; padding:3px 0; cursor:pointer; }
+.zm-reply-consent button:disabled { opacity:.55; cursor:default; }
 .zm-reply-usage > div { display:grid; grid-template-columns:auto 1fr auto; gap:4px 12px; padding:10px 0; border-bottom:1px solid var(--zm-rule); overflow-wrap:anywhere; }
 .zm-reply-usage small { grid-column:1/-1; font-variant-numeric:tabular-nums; user-select:text; }

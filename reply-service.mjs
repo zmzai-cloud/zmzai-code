@@ -1,4 +1,4 @@
-import { generateReply, replyContext, replyModels } from './reply-model.mjs';
+import { defaultReply, generateReply, replyContext, replyModels } from './reply-model.mjs';
 
 const same = (a,b) => a.provider===b?.provider && a.model===b?.model;
 const count = n => Number.isSafeInteger(n) && n>=0;
@@ -47,6 +47,9 @@ export function createReplyService(ctx, read, generate=generateReply) {
     const item = current.get(id);
     if (type==='assistant/message' && data.message?.source?.model) {
       if (!item || item.end) return;
+      // The completed answer owns the route, even if the model picker has moved on.
+      const {provider,model} = data.message.source;
+      item.source = {provider,model};
       const row = measure('main',data.message.source);
       row.requests++;
       const u = data.usage;
@@ -64,16 +67,25 @@ export function createReplyService(ctx, read, generate=generateReply) {
   function snapshot() {
     const models = replyModels(ctx).map(({provider,model,label})=>({provider,model,label}));
     const selected = read().replyModel;
-    return { ...read(), models, revision, unavailable: unavailable || !models.some(m=>same(m,selected)) };
+    return { ...read(), models, revision, unavailable: unavailable || !!selected && !models.some(m=>same(m,selected)) };
   }
   async function suggest({sessionId,turn,version},signal) {
     const item = current.get(sessionId);
     if (!item?.end || item.turn!==turn || item.used || version!==revision || !read().suggest ||
         performance.now()>=item.deadline) return '';
     item.used = true;
-    const route = replyModels(ctx).find(m=>same(m,read().replyModel));
-    if (!route) { forget(sessionId); return ''; }
-    const context = replyContext(item.session,item.end,route.provider);
+    const routes = replyModels(ctx);
+    const selected = read().replyModel;
+    const route = selected ? routes.find(m=>same(m,selected))
+      : routes.find(m=>m.provider===item.source?.provider && m.model===defaultReply.model)
+        ?? routes.find(m=>same(m,item.source));
+    const source = item.source?.provider;
+    if (!source || !route || (source!==route.provider && !selected?.crossProvider)) {
+      forget(sessionId);
+      return '';
+    }
+    // Even with consent, never pull earlier turns from a different source channel.
+    const context = replyContext(item.session,item.end,source);
     if (!context) { forget(sessionId); return ''; }
     let row, requestNumber;
     try {

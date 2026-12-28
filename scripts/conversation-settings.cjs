@@ -7,8 +7,11 @@ function ZMConversationSettings() {
   react.useEffect(() => { store.request().catch(()=>setError('模型列表读取失败，请重新打开设置。')); }, [store]);
   const key = m => JSON.stringify([m?.provider,m?.model]);
   const models = prefs.models ?? [];
-  const selected = key(prefs.replyModel);
-  const missing = !models.some(m=>key(m)===selected);
+  const selected = prefs.replyModel ? key(prefs.replyModel) : 'auto';
+  const choice = models.find(m=>key(m)===selected);
+  const missing = !!prefs.replyModel && !choice;
+  const allowed = prefs.replyModel?.crossProvider===true;
+  const target = choice && (choice.label===choice.provider ? choice.label : choice.label+' ('+choice.provider+')');
   async function update(patch) {
     setSaving(true);
     try { await store.request(patch); setError(''); }
@@ -40,15 +43,25 @@ function ZMConversationSettings() {
       toggle('suggest', '推荐下一条回复', '回答结束后在空输入框中显示一句建议。按 Tab 或点击采纳，编辑后手动发送。'),
       h('div',{className:'zm-suggestion-picker'},
         h('label',{htmlFor:'zm-reply-model'},'推荐回复模型'),
-        h('select',{id:'zm-reply-model',value:selected,disabled:saving || !models.length,
+        h('select',{id:'zm-reply-model',value:selected,disabled:saving,
           onChange:e=>{
+            if (e.target.value==='auto') return update({replyModel:null});
             const choice=models.find(m=>key(m)===e.target.value);
             if (choice) update({replyModel:{provider:choice.provider,model:choice.model}});
           }},
+          h('option',{value:'auto'},'自动 · 当前渠道优先使用 glm-5.3-flash'),
           missing && h('option',{value:selected,disabled:true},prefs.replyModel?.model+' · '+prefs.replyModel?.provider+'（不可用）'),
           ...models.map(m=>h('option',{key:key(m),value:key(m)},m.model+' · '+m.label))),
         prefs.unavailable && h('small',{role:'status'},'当前推荐模型不可用，请重新选择或在模型设置中刷新列表。'),
-        h('small',null,'仅在主模型与推荐模型的提供商相同时生效。只发送最近两轮文本和相关限制，不附带文件或工具日志。'),
+        !prefs.replyModel && h('small',null,'当前渠道没有 glm-5.3-flash 时，使用本轮回答的模型。'),
+        choice && h('div',{className:'zm-reply-consent'},
+          h('small',{id:'zm-reply-destination'},allowed
+            ? '已允许将其他渠道会话的最近两轮必要文本和相关限制发送给 '+target+'。'
+            : '当前仅限同渠道。确认后，本账号其他渠道的会话也会将最近两轮必要文本和相关限制发送给 '+target+'。'),
+          h('button',{type:'button',disabled:saving,'aria-describedby':'zm-reply-destination',
+            onClick:()=>update({replyModel:{provider:choice.provider,model:choice.model,...(!allowed && {crossProvider:true})}})},
+            allowed?'撤销跨渠道授权':'确认允许跨渠道')),
+        h('small',null,'推荐只使用最近两轮必要文本和相关限制，不附带文件或工具日志。'),
         h('small',null,'每轮最多额外调用一次，未采纳也可能计费。关闭上方开关可停止调用。')))
       : prefs.failed ? h('button', { onClick: () => update() }, '重新读取对话偏好') : '正在读取…',
     error && h('p', { role: 'alert' }, error));
