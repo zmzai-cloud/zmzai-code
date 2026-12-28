@@ -401,3 +401,33 @@ test('推荐超时、取消和并发旧请求不会覆盖较新的结果',async 
   await fourth;
   assert.equal(svc.diagnostic().code,'cancelled');
 });
+
+test('恢复无需模型目录或凭据，新轮次、关闭推荐、过期请求均不能取到旧建议',async t=>{
+  const {ctx,prefs,add}=fixture(t);
+  let row, calls=0;
+  const cache={
+    save:(id,turn,time,text)=>{row={id,turn,time,text};},
+    remove:id=>{if(row?.id===id)row=null;},
+    restore:(id,turn,time)=>row?.id===id&&row.turn===turn&&row.time===time?row.text:'',
+  };
+  const generate=async()=>{calls++;return {text:'如何复验？'};};
+  const svc=createReplyService(ctx,()=>prefs,generate,cache);
+  t.after(svc.reset);
+  add(svc,1).time=100;
+  assert.equal(await svc.suggest(ticket,signal),'如何复验？');
+  const reopened=createReplyService({},()=>prefs,generate,cache);
+  t.after(reopened.reset);
+  const req={...ticket,endedAt:100};
+  assert.equal(reopened.restore(req),'如何复验？');
+  assert.equal(reopened.restore({...req,version:1}),'');
+  assert.equal(reopened.restore({...req,endedAt:99}),'');
+  prefs.suggest=false;
+  assert.equal(reopened.restore(req),'');
+  prefs.suggest=true;
+  assert.deepEqual(reopened.usage(),[]);
+  assert.equal(reopened.diagnostic(),null);
+  assert.equal(await reopened.suggest(req,signal),'');
+  add(reopened,2);
+  assert.equal(reopened.restore(req),'');
+  assert.equal(calls,1);
+});

@@ -10,7 +10,7 @@
     const res = await fetch('/api/zmzai.conversation', {
       method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-zmzai-conversation': '1' },
-      body: JSON.stringify(body), signal,
+      body: JSON.stringify(body), signal, keepalive:body.action==='dismiss',
     });
     if (!res.ok) throw Error('对话偏好不可用');
     return res.json();
@@ -110,6 +110,12 @@
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     read: () => prefs, request, diagram, suggest, usage:()=>call({action:'usage'}),
     diagnostic:()=>call({action:'diagnostic'}),
+    async restore(sessionId,turn,endedAt,signal) {
+      const version=prefs.revision;
+      const result=await call({action:'restore',sessionId,turn,endedAt,version},signal);
+      return !signal.aborted && version===prefs.revision ? result.text : '';
+    },
+    dismiss:(sessionId,turn,endedAt)=>call({action:'dismiss',sessionId,turn,endedAt}).catch(()=>{}),
   };
   request().catch(() => publish({ ...prefs, failed: true }));
 })();

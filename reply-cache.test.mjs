@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { openReplyCache } from './reply-cache.mjs';
+
+test('按账号和会话持久化，只匹配最新轮次与结束时间，旧的忽略事件不会清除新推荐',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'reply-cache-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const file=join(root,'a.json');
+  const store=await openReplyCache(file);
+  await store.save('one',1,100,'怎么验证第一次？');
+  await Promise.all([store.save('two',1,110,'上限是多少？'),store.save('one',2,120,'怎么验证第二次？')]);
+  await store.dismiss('one',1,100);
+  const reopened=await openReplyCache(file);
+  assert.equal(reopened.restore('one',1,100),'');
+  assert.equal(reopened.restore('one',2,121),'');
+  assert.equal(reopened.restore('one',2,120),'怎么验证第二次？');
+  assert.equal(reopened.restore('two',1,110),'上限是多少？');
+  assert.equal((await openReplyCache(join(root,'b.json'))).restore('one',2,120),'');
+  assert.doesNotMatch(await readFile(file,'utf8'),/第一次/);
+  if(process.platform!=='win32')assert.equal((await stat(file)).mode&0o077,0);
+  await reopened.dismiss('one',2,120);
+  assert.equal((await openReplyCache(file)).restore('one',2,120),'');
+  await reopened.clear();
+  assert.equal((await openReplyCache(file)).restore('two',1,110),'');
+  await writeFile(file,'{broken');
+  assert.equal((await openReplyCache(file)).restore('one',2,120),'');
+});

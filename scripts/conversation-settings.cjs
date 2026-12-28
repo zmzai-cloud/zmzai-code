@@ -62,7 +62,8 @@ function ZMConversationSettings() {
             onClick:()=>update({replyModel:{provider:choice.provider,model:choice.model,...(!allowed && {crossProvider:true})}})},
             allowed?'撤销跨渠道授权':'确认允许跨渠道')),
         h('small',null,'推荐只使用最近两轮必要文本和相关限制，不附带文件或工具日志。'),
-        h('small',null,'每轮最多额外调用一次，未采纳也可能计费。关闭上方开关可停止调用。')))
+        h('small',null,'每轮最多额外调用一次，未采纳也可能计费。'),
+        h('small',null,'每个会话的最新建议保存在本机。切回或重启后直接恢复，不重复调用。关闭推荐会清除当前账号的建议。')))
       : prefs.failed ? h('button', { onClick: () => update() }, '重新读取对话偏好') : '正在读取…',
     error && h('p', { role: 'alert' }, error));
 }

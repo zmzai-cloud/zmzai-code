@@ -1,16 +1,24 @@
-// Called only by the active input bar. A restored terminal snapshot never arms a turn.
-function zmReplyController(generate, display) {
-  let armed, active, last;
+// Only a running turn can arm generation. An already answered turn may
+// read its own cache, never fall back to another model request.
+function zmReplyController(generate, display, restore, discard) {
+  let armed, active, last, tried;
   function cancel() {
     armed = undefined;
     if (!active) return;
-    active.abort();
+    active.ticket.abort();
     active = undefined;
     display(null);
   }
-  function update({ scope, turn, phase, live, busy, allowed }) {
+  function dismiss() {
+    if (active) discard?.(active.turn,active.endedAt);
+    cancel();
+  }
+  function update({ scope, turn, endedAt, phase, live, busy, allowed }) {
     const key = JSON.stringify([scope, turn]);
-    if (key !== last || !live) cancel();
+    if (key !== last || !live) {
+      cancel();
+      tried = undefined;
+    }
     last = key;
     if (!live) return;
     if (phase === 'running') {
@@ -22,14 +30,18 @@ function zmReplyController(generate, display) {
       if (active) cancel();
       return;
     }
-    if (armed !== key) return;
+    const fresh = armed === key;
+    if (!fresh && (!restore || !endedAt || tried===endedAt)) return;
     armed = undefined;
-    const ticket = active = new AbortController();
-    generate(turn,ticket.signal).then(text => {
-      if (active === ticket && text) display({ key, text });
-    }).catch(() => { if (active === ticket) cancel(); });
+    tried = endedAt;
+    const ticket = new AbortController();
+    active = {ticket,turn,endedAt};
+    const result = fresh ? generate(turn,ticket.signal) : restore(turn,endedAt,ticket.signal);
+    result.then(text => {
+      if (active?.ticket === ticket && text) display({ key, text });
+    }).catch(() => { if (active?.ticket === ticket) cancel(); });
   }
-  return { update, cancel };
+  return { update, cancel, dismiss };
 }
 
 // Embedded in the host's React module. Use the editor's own paste transaction for undo.
@@ -40,14 +52,20 @@ function useZMSuggestion({ useSession, useProjection, useSessions, useSessionSta
   const pending = useSessionStatus(s => !!s.get(sessionId)?.pendingInteraction);
   const external = useSessions(s => !!s.byId[sessionId]?.origin);
   const model = useProjection('modelSelection');
-  const attempted = useSession(s => s.promptAttempted && !s.lastAgentError);
+  const attempted = useSession(s => s.promptAttempted);
+  const failed = useSession(s => !!s.lastAgentError);
   const store = window.zmConversation;
   const prefs = react.useSyncExternalStore(store.subscribe, store.read);
   const [hint, display] = react.useState(null);
   const control = react.useMemo(() => zmReplyController(
-    (turn,signal)=>store.suggest(sessionId,turn,signal), display), [editor, sessionId, store]);
+    (turn,signal)=>store.suggest(sessionId,turn,signal), display,
+    (turn,endedAt,signal)=>store.restore(sessionId,turn,endedAt,signal),
+    (turn,endedAt)=>store.dismiss(sessionId,turn,endedAt)), [editor, sessionId, store]);
   const scope = JSON.stringify([sessionId, model?.next?.provider, model?.next?.model, prefs.revision]);
-  const live = !!(editor && historyOpen && attempted && !external && prefs.ready && prefs.suggest);
+  // After restart DSH can serve the completed projection from a snapshot
+  // without opening a live agent. Only an open, running turn may arm generation.
+  const answered = task?.phase==='answered' && task.endedAt;
+  const live = !!(editor && (historyOpen && attempted || answered) && !failed && !external && prefs.ready && prefs.suggest);
   const busy = running || submissionPending;
   const allowed = eligible && !queued && !pending && !plan;
   const root = () => editor?.getRootElement();
@@ -56,18 +74,18 @@ function useZMSuggestion({ useSession, useProjection, useSessions, useSessionSta
     return el?.isContentEditable && !el.textContent && !editor.isComposing() && !el.hasAttribute('data-composer-composing');
   }
   react.useLayoutEffect(() => {
-    control.update({ scope, turn: task?.turn, phase: task?.phase, live, busy, allowed: allowed && blank() });
+    control.update({ scope, turn: task?.turn, endedAt: task?.endedAt, phase: task?.phase, live, busy, allowed: allowed && blank() });
   }, [control, scope, task, live, busy, allowed]);
   react.useLayoutEffect(() => {
-    const cancel = control.cancel;
+    const {cancel,dismiss} = control;
     const el = root();
     const events = ['compositionstart', 'beforeinput', 'paste', 'drop'];
-    for (const type of events) el?.addEventListener(type, cancel, true);
+    for (const type of events) el?.addEventListener(type, dismiss, true);
     window.addEventListener('pagehide', cancel);
     window.addEventListener('offline', cancel);
     return () => {
       cancel();
-      for (const type of events) el?.removeEventListener(type, cancel, true);
+      for (const type of events) el?.removeEventListener(type, dismiss, true);
       window.removeEventListener('pagehide', cancel);
       window.removeEventListener('offline', cancel);
     };
@@ -75,7 +93,7 @@ function useZMSuggestion({ useSession, useProjection, useSessions, useSessionSta
   const visible = live && !busy && allowed && hint?.key === JSON.stringify([scope, task?.turn]);
   function adopt() {
     if (!visible || !blank()) return;
-    control.cancel();
+    control.dismiss();
     const el = root(), data = new DataTransfer();
     data.setData('text/plain', hint.text);
     el.focus();
@@ -90,7 +108,7 @@ function useZMSuggestion({ useSession, useProjection, useSessions, useSessionSta
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.key === 'Tab') adopt();
-      if (e.key === 'Escape') control.cancel();
+      if (e.key === 'Escape') control.dismiss();
     }
     el?.addEventListener('keydown', key, true);
     return () => el?.removeEventListener('keydown', key, true);

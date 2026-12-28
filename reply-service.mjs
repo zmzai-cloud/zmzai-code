@@ -3,7 +3,7 @@ import { defaultReply, generateReply, replyContext, replyModels } from './reply-
 const same = (a,b) => a.provider===b?.provider && a.model===b?.model;
 const count = n => Number.isSafeInteger(n) && n>=0;
 
-export function createReplyService(ctx, read, generate=generateReply) {
+export function createReplyService(ctx, read, generate=generateReply, cache) {
   const current = new Map(), usage = new Map();
   let revision = 0, unavailable = false, latest = null;
   function measure(kind,route) {
@@ -41,6 +41,7 @@ export function createReplyService(ctx, read, generate=generateReply) {
     const id = session.id;
     if (type==='turn/start') {
       forget(id);
+      cache?.remove(id);
       if (current.size>=128) forget(current.keys().next().value);
       current.set(id,{turn:data.turn,enabled:read().suggest,abort:new AbortController()});
       return;
@@ -69,6 +70,10 @@ export function createReplyService(ctx, read, generate=generateReply) {
     const models = replyModels(ctx).map(({provider,model,label})=>({provider,model,label}));
     const selected = read().replyModel;
     return { ...read(), models, revision, unavailable: unavailable || !!selected && !models.some(m=>same(m,selected)) };
+  }
+  function restore({sessionId,turn,endedAt,version}) {
+    if (!read().suggest || version!==revision) return '';
+    return cache?.restore(sessionId,turn,endedAt) ?? '';
   }
   async function suggest({sessionId,turn,version},signal) {
     const item = current.get(sessionId);
@@ -119,6 +124,14 @@ export function createReplyService(ctx, read, generate=generateReply) {
       if (report===latest) unavailable = ['http-401','http-403','http-404','http-400'].includes(result.status);
       // Only local validator codes and numeric HTTP status codes may enter diagnostics.
       const failure = /^http-\d{3}$/.test(result.status) ? result.status : result.reason ?? 'empty';
+      if (result.text && cache) {
+        await cache.save(sessionId,turn,item.end.time,result.text);
+        const cancelled=interrupted();
+        if (cancelled) {
+          await cache.dismiss(sessionId,turn,item.end.time);
+          return finish(cancelled);
+        }
+      }
       finish(result.text ? 'ok' : failure);
       return result.text;
     } catch (error) {
@@ -130,5 +143,5 @@ export function createReplyService(ctx, read, generate=generateReply) {
   function cancel({sessionId,turn}) {
     if (current.get(sessionId)?.turn===turn) forget(sessionId);
   }
-  return { observe, reset, snapshot, suggest, cancel, diagnostic:()=>latest, usage:()=>Array.from(usage.values()) };
+  return { observe, reset, snapshot, restore, suggest, cancel, diagnostic:()=>latest, usage:()=>Array.from(usage.values()) };
 }

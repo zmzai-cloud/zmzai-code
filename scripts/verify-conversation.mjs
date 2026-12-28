@@ -54,11 +54,12 @@ try {
   await mkdir(workspace);
   await writeFile(join(workspace,'example.txt'),'local fixture');
   await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
-  const app = await startDsh({ models: [{ model, maxInputTokens: 100000 },
+  const start = () => startDsh({ models: [{ model, maxInputTokens: 100000 },
       {model:'glm-5.3-flash',allowedReasoningEfforts:['minimal','low']},{model:'glm-5.3'}] },
     { url: 'http://127.0.0.1:' + fixture.address().port, capability: 'fixture' },
     { workspace, homeDir: join(base, 'dsh'), tempDir: base, goBridgeDir: join(base, 'none'),
       onChild: c => { child = c; }, extraPatch: [{ id: 'session-title-llm', disabled: true }] });
+  const app = await start();
   browser = await chromium.launch({ channel: 'chrome', args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
   const page = await browser.newPage({ viewport: {width: 1280,height: 800}, permissions:['clipboard-read','clipboard-write'] });
   page.setDefaultTimeout(10000);
@@ -110,6 +111,22 @@ try {
     await page.keyboard.insertText(text);
     await editor.press('Enter');
   };
+  if (process.argv.includes('--restore')) {
+    await verifyRestore(page,start,send,editor);
+  } else await verifyExisting(page,send,editor);
+  assert.deepEqual(errors, []);
+} catch (error) {
+  console.error('fixture turns',requests.length,'suggestions',suggestions.length,error.stack);
+  throw error;
+} finally {
+  await browser?.close();
+  if (child) await terminateChild(child);
+  fixture.close();
+  fixture.closeAllConnections();
+  await rm(base, {recursive:true,force:true,maxRetries:3});
+}
+
+async function verifyExisting(page,send,editor) {
   await send('几个项目一起排队，如果中间有个任务失败了，后面的还会继续跑吗？');
   const graph = page.locator('.zm-graph').first();
   await page.locator('.zm-chat-code pre').filter({hasText:'flowchart'}).waitFor();
@@ -405,14 +422,84 @@ try {
     console.log('visible times',JSON.stringify(results));
     for (const [kind,times] of Object.entries(results)) assert.ok(times.sort((a,b)=>a-b)[18] <= (kind==='simple'?300:1000));
   }
-  assert.deepEqual(errors, []);
-} catch (error) {
-  console.error('fixture turns',requests.length,'suggestions',suggestions.length,error.stack);
-  throw error;
-} finally {
-  await browser?.close();
-  if (child) await terminateChild(child);
-  fixture.close();
-  fixture.closeAllConnections();
-  await rm(base, {recursive:true,force:true,maxRetries:3});
+}
+
+async function verifyRestore(page,start,send,editor) {
+  reply='项目之间的名额互相独立。';
+  const selected='[data-row-key^="session:"][aria-selected="true"]';
+  const active=()=>page.locator(selected).getAttribute('data-row-key');
+  const hint=page.locator('.zm-next-reply span');
+  const switchTo=async key=>{
+    await page.locator('[data-row-key="'+key+'"]').click();
+    await page.waitForFunction(([sel,id])=>document.querySelector(sel)?.dataset.rowKey===id,[selected,key]);
+    await page.getByText(reply,{exact:true}).last().waitFor();
+  };
+  const getHint=async()=>{
+    await hint.waitFor();
+    assert.equal(await editor.textContent(),'');
+    return hint.innerText();
+  };
+  const restart=async key=>{
+    await page.goto('about:blank');
+    await terminateChild(child);
+    const next=await start();
+    await page.goto(next.url);
+    await page.waitForFunction(()=>window.zmConversation?.read().ready);
+    await switchTo(key);
+  };
+  const noHint=async()=>{
+    await page.waitForTimeout(500);
+    assert.equal(await hint.count(),0);
+  };
+  await send('收藏名额怎么分配？');
+  const one=await getHint(), a=await active();
+  await page.getByRole('button',{name:'新建会话',exact:true}).first().click();
+  await page.waitForFunction(([sel,id])=>document.querySelector(sel)?.dataset.rowKey!==id&&
+    document.querySelector('[data-composer-input]')?.isContentEditable&&!document.querySelector('.zm-next-reply'),[selected,a]);
+  await send('不同项目能共享名额吗？');
+  const two=await getHint(), b=await active();
+  assert.notEqual(a,b);
+  assert.notEqual(one,two);
+  await switchTo(a);
+  assert.equal(await getHint(),one);
+  console.log('switch restored the exact hint',requests.length,suggestions.length);
+  await restart(a);
+  assert.equal(await getHint(),one);
+  assert.deepEqual(await page.evaluate(()=>window.zmConversation.usage()),[]);
+  if(process.env.ZMZAI_PREVIEW_SHOTS) await page.screenshot({path:join(process.env.ZMZAI_PREVIEW_SHOTS,'restored.png')});
+  await editor.press('Escape');
+  await hint.waitFor({state:'hidden'});
+  await switchTo(b);
+  assert.equal(await getHint(),two);
+  await editor.press('Tab');
+  assert.equal(await editor.innerText(),two);
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Backspace');
+  await restart(a);
+  await noHint();
+  await switchTo(b);
+  await noHint();
+  assert.equal(suggestions.length,2);
+  console.log('restart, Esc and Tab OK');
+  await send('哪些情况会释放名额？');
+  await getHint();
+  await editor.focus();
+  await page.keyboard.insertText('我自己的草稿');
+  await hint.waitFor({state:'hidden'});
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Backspace');
+  await switchTo(a);
+  await switchTo(b);
+  await noHint();
+  await send('名额用完了怎么办？');
+  await getHint();
+  await page.evaluate(()=>window.zmConversation.request({suggest:false}));
+  await hint.waitFor({state:'hidden'});
+  await page.evaluate(()=>window.zmConversation.request({suggest:true}));
+  await restart(b);
+  await noHint();
+  assert.deepEqual(await page.evaluate(()=>window.zmConversation.usage()),[]);
+  assert.equal(requests.length,4);
+  assert.equal(suggestions.length,4);
+  console.log('input, disable and restart OK, 4 main calls, 4 recommendations, no repeated calls');
 }

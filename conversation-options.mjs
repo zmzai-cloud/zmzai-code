@@ -1,6 +1,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { openReplyCache } from './reply-cache.mjs';
 import { createReplyService } from './reply-service.mjs';
 import { defaultReply } from './reply-model.mjs';
 
@@ -11,11 +12,11 @@ export const inject = ['connection', 'systemPrompt', 'agentPresets', 'sessionPro
 // Neither the checkpoint nor the browser projection needs to contain the answer text.
 const replyState = z.strictObject({
   turn: z.int().nonnegative(), phase: z.enum(['running', 'answered', 'skip']),
-  human: z.boolean(), finalText: z.boolean(),
+  human: z.boolean(), finalText: z.boolean(), endedAt:z.int().optional(),
 }).nullable();
 export const replyProjection = {
   key: 'zmzaiReply', stateVersion: 1, stateSchema: replyState, init: () => null,
-  apply(state, { type, data }) {
+  apply(state, { type, data, time }) {
     if (type === 'turn/start') return { turn: data.turn, phase: 'running', human: false, finalText: false };
     if (state?.phase !== 'running') return state;
     if (type === 'user/message' && data.source?.kind === 'user') return { ...state, human: true };
@@ -28,7 +29,7 @@ export const replyProjection = {
     }
     if (type === 'turn/end') {
       const ok = (data.reason?.kind ?? data.reason) === 'completed' && state.finalText && state.human;
-      return { ...state, phase: ok ? 'answered' : 'skip' };
+      return { ...state, endedAt:time, phase: ok ? 'answered' : 'skip' };
     }
     return state;
   },
@@ -60,7 +61,8 @@ const storedOptions = options.extend({version:z.literal(2).optional()});
 
 export async function apply(ctx) {
   await ctx.sessionProjections.register(replyProjection);
-  const file = join(process.env.ZMZAI_MODEL_HOME || process.env.DSH_HOME, 'conversation-options.json');
+  const home = process.env.ZMZAI_MODEL_HOME || process.env.DSH_HOME;
+  const file = join(home, 'conversation-options.json');
   let prefs = { guide: true, render: true, style: 'default', suggest: true, replyModel:null };
   try {
     const {version,...saved}=storedOptions.parse({replyModel:null,...JSON.parse(await readFile(file, 'utf8'))});
@@ -74,9 +76,11 @@ export async function apply(ctx) {
       console.warn('[zmzai] 对话偏好读取失败，已暂停推荐。');
     }
   }
-  const replies = createReplyService(ctx,()=>prefs);
+  const cache = await openReplyCache(join(home,'reply-cache.json'));
+  if (!prefs.suggest) await cache.clear();
+  const replies = createReplyService(ctx,()=>prefs,undefined,cache);
   ctx.on('session/event',replies.observe);
-  ctx.effect(()=>replies.reset,'zmzai: abort pending suggestions');
+  ctx.effect(()=>async()=>{ replies.reset(); await cache.flush(); },'zmzai: abort pending suggestions');
   ctx.systemPrompt.section({
     name: 'zmzai:visual-guidance',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX') - 1,
@@ -102,6 +106,14 @@ export async function apply(ctx) {
       if (body?.action === 'read') return Response.json(replies.snapshot());
       if (body?.action === 'diagnostic') return Response.json(replies.diagnostic(),{headers:{'cache-control':'no-store'}});
       if (body?.action === 'usage') return Response.json(replies.usage());
+      if (body?.action === 'restore') {
+        const text = replies.restore(body);
+        return Response.json({text},{headers:{'cache-control':'no-store'}});
+      }
+      if (body?.action === 'dismiss') {
+        await cache.dismiss(body.sessionId,body.turn,body.endedAt);
+        return Response.json({});
+      }
       if (body?.action === 'cancel') {
         replies.cancel(body);
         return Response.json({});
@@ -121,8 +133,12 @@ export async function apply(ctx) {
         await writeFile(file + '.tmp', JSON.stringify({version:2,...next}), { mode: 0o600 });
         await rename(file + '.tmp', file);
         const changed = next.guide !== prefs.guide;
-        if (next.suggest!==prefs.suggest || 'replyModel' in update.data) replies.reset();
+        const invalidate = next.suggest!==prefs.suggest || 'replyModel' in update.data;
         prefs = next;
+        if (invalidate) {
+          replies.reset();
+          await cache.clear();
+        }
         if (changed) ctx.emit('system-prompt/change');
         return Response.json(replies.snapshot());
       } catch { return new Response(null, { status: 503 }); }

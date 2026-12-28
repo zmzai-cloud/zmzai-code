@@ -142,3 +142,35 @@ test('本轮只请求一次，模拟切换账号、模型、会话、重连及�
     assert.equal(shown.at(-1),undefined);
   }
 });
+
+test('恢复只读缓存，切换会话取消旧读取，忽略后不会在同一轮复活',async()=>{
+  const pending=[],shown=[],dismissed=[];
+  let calls=0;
+  const control=zmReplyController(async()=>{calls++;return '新建议？'},v=>shown.push(v?.text),
+    (turn,endedAt)=>new Promise(resolve=>pending.push({turn,endedAt,resolve})),
+    (turn,endedAt)=>dismissed.push([turn,endedAt]));
+  const answer={scope:'A',turn:1,endedAt:111,phase:'answered',live:true,busy:false,allowed:true};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  control.update({...answer,allowed:false});
+  assert.equal(pending.length,0);
+  control.update(answer);
+  control.update(answer);
+  assert.equal(pending.length,1);
+  control.update({...answer,scope:'B',endedAt:222});
+  pending[0].resolve('不属于 B？');
+  pending[1].resolve('本轮缓存？');
+  await tick();
+  assert.deepEqual(shown.filter(Boolean),['本轮缓存？']);
+  control.dismiss();
+  control.update({...answer,scope:'B',endedAt:222});
+  assert.deepEqual(dismissed,[[1,222]]);
+  assert.equal(pending.length,2);
+  assert.equal(calls,0);
+  control.update({...answer,turn:2,phase:'running',busy:true});
+  control.update({...answer,turn:2,endedAt:333});
+  await tick();
+  assert.equal(shown.at(-1),'新建议？');
+  control.cancel();
+  assert.equal(calls,1);
+  assert.deepEqual(dismissed,[[1,222]]);
+});
