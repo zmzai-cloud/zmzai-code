@@ -115,6 +115,19 @@ try {
   await page.locator('.zm-chat-code pre').filter({hasText:'flowchart'}).waitFor();
   assert.equal(await graph.count(),0);
   await graph.waitFor();
+  const lines = await page.evaluate(async () => {
+    const labels = [];
+    for (const style of ['default', 'board']) {
+      const result = await window.zmConversation.diagram(
+        'flowchart LR\n 卡点["第一行<br/>第二行<br>第三行<br />第四行"] --> 结果', {style});
+      if (result.error) return '换行被拒绝';
+      const svg = new DOMParser().parseFromString(result.svg, 'image/svg+xml');
+      labels.push([...svg.querySelectorAll('text > tspan')].map(t => t.textContent).filter(Boolean));
+    }
+    return labels;
+  });
+  const expected = ['第一行','第二行','第三行','第四行','结果'];
+  assert.deepEqual(lines, [expected,expected], '中文节点的无属性换行应保留为独立文本行');
   console.log('guidance', JSON.stringify(requests[0]).includes('视觉表达偏好'), await page.evaluate(()=>window.zmConversation.read()));
   await graph.locator('img').first().waitFor();
   assert.ok(JSON.stringify(requests[0]).includes('视觉表达偏好'));
@@ -225,7 +238,8 @@ try {
       mindmap:'mindmap\n  root\n    子项', gantt:'gantt\n dateFormat YYYY-MM-DD\n Demo :2026-01-01, 2d',
       pie:'pie\n "成功" : 3\n "失败" : 1',
     })) stats[kind] = await Promise.all(['default','board'].map(async style=> !!(await diagram(code,{style})).svg));
-    for (const code of ['flowchart LR\n A["<script>alert(1)</script>"]','graph LR\n click A "https://example.invalid"','graph LR\nA -->']) {
+    for (const code of ['flowchart LR\n A["<script>alert(1)</script>"]','graph LR\n click A "https://example.invalid"','graph LR\nA -->',
+      'graph LR\n A["甲<br onclick=x>乙"]', 'graph LR\n A["甲<br/><img src=x>乙"]', 'graph LR\n A["甲<bravo>乙"]']) {
       if (!(await diagram(code,{})).error) throw Error('unsafe or invalid diagram accepted');
     }
     return stats;

@@ -12,7 +12,9 @@ window.addEventListener('message', async event => {
   try {
     if (typeof code !== 'string' || code.length > 24000 ||
         !/^(?:flowchart|graph|sequenceDiagram|stateDiagram-v2|erDiagram|classDiagram|mindmap|gantt|pie)\b/i.test(code.trimStart().replace(/^(?:%%[^\n]*\n\s*)+/, '')) ||
-        /%%\s*\{|^\s*(?:---|click\s|link\s|links\s|cssClass\s)|(?:javascript|data|https?|file):|url\s*\(|@import|<\s*\/?\s*[a-z]/im.test(code)) {
+        /%%\s*\{|^\s*(?:---|click\s|link\s|links\s|cssClass\s)|(?:javascript|data|https?|file):|url\s*\(|@import/im.test(code) ||
+        // Mermaid turns bare line breaks into SVG text lines with htmlLabels off.
+        /<(?!br[ \t]*\/?>)\s*\/?\s*[a-z]/i.test(code)) {
       throw Error('Unsupported diagram');
     }
     mermaid.initialize({
