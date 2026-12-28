@@ -13,6 +13,8 @@ flowchart LR
     D --> G[按模型单独记用量]
 ```
 
+最新结果见[第三轮流式推荐与三个 Flash 模型对比](evaluation-1.3.0-rc.4-stream.md)。下文保留前两轮非流式评测。
+
 ## 第二轮复测 · 2026-12-28
 
 ```mermaid
