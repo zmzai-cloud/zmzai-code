@@ -83,6 +83,27 @@ test('截取输出保留报告计数，管道退出码、未知命令及空报�
   }
 });
 
+test('回合停止、失败或工具记录不完整时优先提示核对，纯文字中断也可见', async () => {
+  const { registerTaskReceipt } = await import('./scripts/task-receipt.cjs');
+  let events, render, timing;
+  const ctx = { uiConversation: { events: { register(value) { events = value; } } },
+    slots: { inject: (_, install) => install(), register: (_, component) => { render = component; } } };
+  const install = Function('react', 'CONVERSATION_NS', 'return (' + registerTaskReceipt + ')')({ createElement: (...args) => args }, 'test');
+  install(ctx, () => ({ ...timing }));
+  function result(kind, toolCalls = 1, toolMs = 10) {
+    timing = { toolCalls, toolMs, retries: 0 };
+    const state = { data: { turn: 4, reason: { kind } } };
+    return events.buildLocationData({ state, matches: [], start: true }, 'turn').value;
+  }
+  assert.equal(result('completed').review, undefined);
+  assert.match(result('completed', 1, null).review, /记录不完整/);
+  assert.match(result('failed').review, /未完成/);
+  const stopped = result('aborted', 0);
+  const [, attrs, message] = render({ turn: { data: new Map([['zmzai-timing', stopped]]) }, t: () => '运行中' });
+  assert.equal(attrs['data-zmzai-receipt'], 'review');
+  assert.match(message, /已停止，需核对/);
+});
+
 test('旧工作台重复构建时同步替换行内汇总和回执，不重复注册', async () => {
   const name = 'dsh-client-ui-tool';
   const source = await readFile(new URL('./node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js', import.meta.url), 'utf8');

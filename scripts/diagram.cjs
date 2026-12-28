@@ -14,24 +14,27 @@ function ZMDiagram(props) {
   const copy = _deepseek_ai_dsh_client_ui_primitives_client.useClipboardCopy(code);
   react.useEffect(() => {
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(e => e.isIntersecting)) { setVisible(true); observer.disconnect(); }
+      setVisible(entries[entries.length-1].isIntersecting);
     }, { rootMargin: '240px' });
     observer.observe(node.current);
     return () => observer.disconnect();
   }, []);
   react.useEffect(() => {
-    if (!visible || !prefs.render || !prefs.ready) {
+    if (!prefs.render || !prefs.ready) {
       setResult(null);
       return;
     }
-    let live = true;
-    store.diagram(code, prefs).then(data => {
-      if (!live) return;
+    // Leave the existing preview in place to preserve scroll geometry. Hidden
+    // diagrams catch up with the theme only when they re-enter the viewport.
+    if (!visible || source || result?.code===code && result.board===board && result.dark===prefs.dark) return;
+    const controller = new AbortController();
+    store.diagram(code, prefs, controller.signal).then(data => {
+      if (controller.signal.aborted || !data) return;
       const url = data.error ? null : URL.createObjectURL(new Blob([data.svg], { type: 'image/svg+xml' }));
-      setResult({ width: data.width, height: data.height, error: data.error, code, url });
+      setResult({ width: data.width, height: data.height, error: data.error, code, board, dark:prefs.dark, url });
     });
-    return () => { live = false; };
-  }, [visible, code, prefs.render, prefs.ready, board, prefs.dark, attempt]);
+    return () => controller.abort();
+  }, [visible, source, code, prefs.render, prefs.ready, board, prefs.dark, attempt]);
   // Keep the previous image alive until React has swapped the DOM over to the next one.
   react.useEffect(() => () => {
     if (result?.url) URL.revokeObjectURL(result.url);

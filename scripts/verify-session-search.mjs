@@ -68,6 +68,7 @@ async function verify() {
   const { chromium } = await import('playwright');
   const { values } = parseArgs({ options: { root: { type: 'string' }, shots: { type: 'string' }, 'native-only': { type: 'boolean' }, turns: { type: 'string' } } });
   const turns = values['native-only'] ? 1 : Number(values.turns ?? 28);
+  const empty = values['native-only'] ? /^(无匹配会话|未找到匹配的会话)$/ : '未找到匹配的会话';
   assert.ok(Number.isInteger(turns) && turns >= 1 && turns <= 96);
   const cwd = process.cwd();
   const shots = values.shots && resolve(values.shots);
@@ -216,7 +217,7 @@ async function verify() {
         console.log('✓ 标题命中正常打开第', turns, '轮，待定位的第 1 轮尚未加载。');
       }
       await input.fill('不会出现在这两条历史中的句子');
-      await page.getByText('无匹配会话', { exact: true }).waitFor();
+      await page.getByText(empty, { exact: true }).waitFor();
       assert.equal(await rows.count(), 0);
       await input.fill('支付回调重试');
       await openResult('支付回调重试', 1);
@@ -280,7 +281,7 @@ async function verify() {
         const match = rows.filter({ hasText: '门店自提' });
         await match.click({ button: 'right' });
         await page.getByRole('menu').getByText('归档会话', { exact: true }).click();
-        await page.getByText('无匹配会话', { exact: true }).waitFor();
+        await page.getByText(empty, { exact: true }).waitFor();
         assert.equal(await rows.count(), 0);
         await button('清除搜索').click();
         await button('视图选项').click();

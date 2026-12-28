@@ -85,6 +85,29 @@ test('连续执行时不跨过授权、异常和失败，停止后继续不会�
   assert.match((await list()).reason, /失败/);
 });
 
+test('调整剩余任务、删除无关待办和重启都保留未复验的暂停原因', async t => {
+  const { add, doIt, sent, finish, list, service, open } = await setup(t);
+  await add('a','修改后未验证');
+  await add('b','检查另一个项目');
+  await add('a','稍后处理');
+  await doIt('resume');
+  await until(()=>sent.length===1);
+  await finish(sent[0],'completed','review');
+  const paused=await list();
+  assert.ok(paused.paused);
+  assert.match(paused.reason,/待核对/);
+  assert.equal((await doIt('pause')).reason, paused.reason);
+  const itemId=paused.items[1].id;
+  await doIt('move',{itemId,direction:'up'});
+  await doIt('remove',{itemId});
+  await service.dispose();
+  const state=await (await open()).execute({action:'list'});
+  assert.equal(state.reason,paused.reason);
+  assert.ok(state.paused);
+  assert.deepEqual(state.items,[paused.items[0]]);
+  assert.equal(sent.length,1);
+});
+
 test('重复版本只能变更一次，拒绝未知、归档、子会话和越界操作', async t => {
   const { service, list, registry, add, doIt, sent } = await setup(t);
   const command = { action: 'add', text: '仅一次', sessionId: 'a', revision: (await list()).revision };
@@ -125,6 +148,26 @@ test('电脑重启不自动重试在途任务，也不会丢失待办；不可�
   await writeFile(file, 'invalid');
   await assert.rejects(open());
   assert.equal(await readFile(file, 'utf8'), 'invalid');
+});
+
+test('派发尚未返回就退出时，落盘记录要求核对且保留后续任务', async t => {
+  const { controller, sent, open, add, doIt } = await setup(t);
+  const pending = Promise.withResolvers();
+  controller.prompt = request => { sent.push(request); return pending.promise; };
+  await add('a', '可能已开始');
+  await add('b', '继续等待');
+  await doIt('resume');
+  try {
+    await until(() => sent.length === 1);
+    const recovered = await open();
+    const snapshot = await recovered.execute({ action: 'list' });
+    assert.equal(snapshot.paused, true);
+    assert.equal(snapshot.items[0].id, sent[0].requestId);
+    assert.equal(snapshot.items[0].needsReview, true);
+    assert.equal(snapshot.items[1].text, '继续等待');
+    await assert.rejects(recovered.execute({ action: 'resume', revision: snapshot.revision }), /核对/);
+    assert.equal(sent.length, 1);
+  } finally { pending.resolve({ accepted: true }); }
 });
 
 test('本机 HTTP 接口仅接受同源 JSON POST，拒绝外站和未知参数', async t => {

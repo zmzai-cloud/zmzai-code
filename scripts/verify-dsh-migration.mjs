@@ -168,16 +168,26 @@ async function exerciseDirectories({ controller, workspaceController: ui, regist
     await replace([first]);
     await prompt(oldId, '移除-1', 6);
     const order = await replace([first, extra]);
+    await registry.pinSession(newId);
     await ui.archiveSession({ sessionId: oldId });
     assert.deepEqual(await check([first, extra], [oldId]), order);
     return { ...multi, newId, environmentId, order };
   }
   assert.equal(environmentId, multi.environmentId);
+  assert.deepEqual([...registry.pinnedSessionIds], [newId], '重开后应保留收藏');
   assert.deepEqual(await check([first, extra], [oldId]), multi.order);
   await ui.unarchiveSession({ sessionId: oldId });
   assert.deepEqual(await check([first, extra]), multi.order);
   assert.deepEqual(await history(oldId), expanded);
   assert.deepEqual(await history(newId), ['新建-3', '已读-3']);
+  for (const { sessionId, cwd } of multi.others) {
+    const index = paths.indexOf(cwd);
+    const expected = ['问候-' + index, '回复-' + index];
+    if (index > 0) expected.push('续聊-' + index, '已读-' + index);
+    assert.deepEqual(await history(sessionId), expected);
+    const row = (await controller.list({}, signal())).items.find(s => s.sessionId === sessionId);
+    assert.equal(row?.cwd, cwd);
+  }
   await prompt(oldId, '重开-1', 7);
   await prompt(newId, '重开-3', 2);
   assert.deepEqual(await history(oldId), [...expanded, '重开-1', '已读-1']);
@@ -193,7 +203,8 @@ async function reply(req, res, first, extra) {
   let body = '';
   req.setEncoding('utf8');
   for await (const chunk of req) body += chunk;
-  const { messages } = JSON.parse(body);
+  const { messages, model:selected } = JSON.parse(body);
+  assert.equal(selected,model,'迁移后应继续使用原模型');
   const users = messages.filter(m => m.role === 'user').map(m => JSON.stringify(m.content));
   const label = /(问候|续聊|同组|跨读|换序|新建|移除|重开)-(\d)/;
   const turn = messages.findLastIndex(m => m.role === 'user' && label.test(JSON.stringify(m.content)));
@@ -233,7 +244,7 @@ async function reply(req, res, first, extra) {
   res.end('data: [DONE]\n\n');
 }
 
-async function verify(base, gateway, old, next, legacy, extra) {
+async function verify(base, gateway, old, next, legacy, extra, direct) {
   const initial = legacy ? join(base, 'Documents', 'deepseek-harness', 'default-workspace') : join(base, '自选目录');
   const target = join(base, 'ZMZAI Code', 'default-workspace');
   const paths = [initial, join(base, '甲', 'orders'), join(base, '乙', 'orders')];
@@ -248,7 +259,10 @@ async function verify(base, gateway, old, next, legacy, extra) {
   process.chdir(base);
   async function launch(phase, multi, data = homeDir) {
     const seed = phase === 'seed' || phase === 'rollback';
-    const { startDsh, terminateChild } = await import(pathToFileURL(join(seed ? old : next, 'muzhi-start.mjs')));
+    // Build the full multi-directory, archived and pinned state on 1.2.4,
+    // then exercise it on the candidate without a format conversion.
+    const useOld = direct ? phase!=='restore' : seed;
+    const { startDsh, terminateChild } = await import(pathToFileURL(join(useOld ? old : next, 'muzhi-start.mjs')));
     const ready = join(base, phase + '.ready'), result = join(base, phase + '.json');
     let child;
     try {
@@ -294,17 +308,30 @@ async function verify(base, gateway, old, next, legacy, extra) {
     if (seed) { original = workspaces; initialSessions = sessions; }
     if (phase === 'upgrade') migrated = workspaces;
     if (phase === 'restart') assert.deepEqual(workspaces, migrated);
-    const label = { seed: '旧版创建', upgrade: '升级续聊', restart: '新版重启并按旧回答找回' }[phase];
+    const label = { seed: '旧版创建', upgrade: direct ? '旧版续聊' : '升级续聊',
+      restart: direct ? '旧版重启并找回原问答' : '新版重启并按旧回答找回' }[phase];
     console.log(legacy ? '历史默认目录' : '自选目录', label, workspaces.length, '个工作区', sessions.length, '个会话');
   }
   if (!legacy) {
     const workspace = original.find(w => w.path === paths[1]);
     await mkdir(extra, { recursive: true });
     await writeFile(join(extra, 'owner.txt'), 'OWNER-3');
-    const added = await launch('expand', { workspaceId: workspace.id, oldId: workspace.sessionIds[0], extra });
+    const others = initialSessions.filter(row => row.cwd !== paths[1]);
+    const added = await launch('expand', { workspaceId: workspace.id, oldId: workspace.sessionIds[0], extra, others });
     console.log('多目录工作区，新增、换序、移除和恢复目录，新旧会话目录独立，旧会话已归档。');
+    const file = join(homeDir, 'cordis.patch.yml');
+    const config = await json(file);
+    const providers = rows => rows.find(row => row.id === 'llm-pi-ai').config.providers;
+    const custom = { api: 'openai-completions', apiKeyEnv: 'DEMO_API_KEY', baseURL: gateway.url+'/demo', models: [{id:'offline-demo'}] };
+    providers(config).demo = custom;
+    await writeFile(file, JSON.stringify(config));
     await launch('restore', added);
+    assert.deepEqual(providers(await json(file)).demo, custom, '自定义渠道丢失');
     console.log('多目录重启后环境和会话顺序不变，恢复归档后新旧会话均读到各自的同名文件。');
+  }
+  if (direct) {
+    assert.equal(await exists(join(homeDir,'migration-backups')),false);
+    return;
   }
   // Never downgrade the upgraded files in place. Start the original binary
   // against a verified copy and ask its controller for the exact old turns.
@@ -333,7 +360,8 @@ if (import.meta.main || process.argv[1] === import.meta.filename) {
   assert.equal(args.length, 2, '使用方法 node scripts/verify-dsh-migration.mjs <旧版 Code 目录> <新版 Code 目录>');
   const [old, next] = await Promise.all(args.map(path => realpath(path)));
   const versions = await Promise.all([old, next].map(root => json(join(root, 'node_modules/@deepseek-ai/dsh/package.json'))));
-  assert.equal(versions[0].version, '0.3.0-rc.2');
+  const direct=versions[0].version.startsWith('0.4.');
+  if (!direct) assert.equal(versions[0].version, '0.3.0-rc.2');
   assert.match(versions[1].version, /^0\.4\./);
   console.log(versions[0].version, '→', versions[1].version);
   const cwd = process.cwd();
@@ -350,8 +378,9 @@ if (import.meta.main || process.argv[1] === import.meta.filename) {
   try {
     await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
     const gateway = { url: 'http://127.0.0.1:' + server.address().port, capability: 'migration-demo' };
-    for (const legacy of [true, false]) await verify(join(temp, legacy ? 'legacy' : 'custom'), gateway, old, next, legacy, extra);
-    console.log('迁移验证通过，保留 6 条旧会话，验证 4 次跨版本续聊及同一工作区内两个目录的新旧会话。');
+    for (const legacy of direct?[false]:[true,false]) await verify(join(temp, legacy ? 'legacy' : 'custom'), gateway, old, next, legacy, extra, direct);
+    console.log(direct?'直接升级验证通过，保留原收藏、归档、多目录环境和模型，未触发旧版迁移。':
+      '迁移验证通过，保留 6 条旧会话，验证 4 次跨版本续聊及同一工作区内两个目录的新旧会话。');
   } finally {
     server.closeAllConnections();
     server.close();

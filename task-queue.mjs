@@ -141,7 +141,7 @@ export async function createTaskQueue({ file, controller, registry }) {
         items.push({ id: randomUUID(), sessionId: cmd.sessionId, text: cmd.text.trim() });
         return commit({ items });
       case 'pause':
-        return pause(check ? review : '');
+        return pause(check ? review : state.reason);
       case 'resume':
         if (check) invalid(review);
         if (!items.length && !state.active) invalid('请先添加待办。');
@@ -151,13 +151,13 @@ export async function createTaskQueue({ file, controller, registry }) {
         if (!items[i] || !items[to]) reject();
         if (items[i].needsReview || items[to].needsReview) invalid(review);
         [items[i], items[to]] = [items[to], items[i]];
-        return commit({ items, reason: check ? review : '' });
+        return commit({ items, reason: check ? review : state.reason });
       }
       case 'remove':
         if (i < 0) reject();
         items.splice(i, 1);
         return commit({ items, paused: state.paused || (!items.length && !state.active),
-          reason: items.some(r => r.needsReview) ? review : '' });
+          reason: items.some(r => r.needsReview) ? review : check || !items.length ? '' : state.reason });
     }
   }
 

@@ -20,6 +20,9 @@ function registerTaskReceipt(ctx, timingForTurn, evidenceForTurn, summarize, tit
     buildLocationData({ state, matches, start }, scope) {
       if (scope !== 'turn' || !state || !start) return null;
       const value = timingForTurn(matches.map(item => item.event));
+      const reason = state.data.reason?.kind ?? state.data.reason;
+      if (reason !== 'completed') value.review = reason==='aborted' ? '本轮已停止，需核对' : '本轮未完成，需核对';
+      else if (value.toolCalls && value.toolMs===null) value.review = '工具记录不完整，需核对';
       return { kind: 'turn', key: 'zmzai-timing', turn: state.data.turn, value };
     },
   });
@@ -32,7 +35,10 @@ function registerTaskReceipt(ctx, timingForTurn, evidenceForTurn, summarize, tit
   // file and session subscriptions for every message in a long conversation.
   function Receipt(props) {
     const timing = props.turn.data.get('zmzai-timing');
-    if (!timing || (!timing.toolCalls && !timing.retries) || props.t('row.running') !== '运行中') return null;
+    if (!timing || (!timing.review && !timing.toolCalls && !timing.retries) || props.t('row.running') !== '运行中') return null;
+    if (timing.review && !timing.toolCalls && !timing.retries) {
+      return react.createElement('section',{'data-zmzai-receipt':'review','aria-label':'本轮验收'},timing.review);
+    }
     return react.createElement(ToolReceipt, { ...props, timing });
   }
 
@@ -82,7 +88,7 @@ function registerTaskReceipt(ctx, timingForTurn, evidenceForTurn, summarize, tit
     if (!edited && !tests.length && !timing.toolCalls && !timing.retries) return null;
     const pending = tests.filter(test => test.stale || test.filtered);
 
-    const title = titleFor(evidence);
+    const title = timing.review || titleFor(evidence);
     const metrics = [
       ['首个 Token', timing.firstTokenMs], ['模型累计', timing.modelMs], ['工具累计', timing.toolMs],
     ].filter(([, ms]) => ms !== null).map(([label, ms]) => label + ' ' + duration(ms));
@@ -93,12 +99,14 @@ function registerTaskReceipt(ctx, timingForTurn, evidenceForTurn, summarize, tit
       else if (result === 'preserved') setFeedback('输入框已有草稿，请先处理草稿。');
       else setFeedback('当前会话无法填写草稿，请稍后重试。');
     }
-    return h('section', { 'data-zmzai-receipt': status, 'data-timing': JSON.stringify(timing), 'aria-label': '本轮验收' },
+    return h('section', { 'data-zmzai-receipt': timing.review?'review':status, 'data-timing': JSON.stringify(timing), 'aria-label': '本轮验收' },
       h('details', { onToggle: e => setExpanded(e.currentTarget.open) },
         h('summary', null, h('strong', null, title),
           files.size > 0 && h('small', { className: 'zm-receipt-count', title: '按文件工具的成功记录统计，展开查看各文件所在目录' }, '文件工具记录 · ' + files.size + ' 个文件'),
           timing.durationMs !== null && h('span', null, '本轮 ' + duration(timing.durationMs))),
         h('div', { className: 'zm-receipt-body' },
+          timing.review && h('span',null,'已写入的改动可能仍在。请先核对文件和终端结果，再决定是否重做。'),
+          timing.toolCalls>0 && h('small',null,'这里只列出文件工具记录，终端产生的其他改动请查看项目差异。'),
           evidence.uncertain && h('span', null, '部分命令无法解析，请展开本轮步骤核对终端输出。'),
           files.size > 0 && expanded && h(Files, { sessionId, cwd, files, openFile }),
           tests.map(test => h('div', { key: test.key, className: 'zm-receipt-check' },

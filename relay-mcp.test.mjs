@@ -14,6 +14,7 @@ process.env.ZMZAI_GO_SERVER='http://127.0.0.1:9';
 
 async function fixture(t, toolCall, reply = 'TESTFINISHED'){
   const paid=[],tools=[],messages=[];
+  const held = Promise.withResolvers();
   const server=createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');
     if(req.headers.cookie!=='muzhi_session=fixture')return res.writeHead(401).end();
@@ -36,6 +37,12 @@ async function fixture(t, toolCall, reply = 'TESTFINISHED'){
       {role:'assistant',content:reply};
     if(!body.stream)return res.end(JSON.stringify({choices:[{index:0,message:delta,finish_reason:'stop'}]}));
     res.writeHead(200,{'content-type':'text/event-stream'});
+    // Hold the post-tool stream open until the user stops this turn.
+    if (final && reply === null) {
+      res.flushHeaders();
+      held.resolve();
+      return;
+    }
     for(const [d,f] of [[delta,null],[{},call?'tool_calls':'stop']]){
       res.write('data: '+JSON.stringify({id:'req',object:'chat.completion.chunk',created:123,model:body.model,
         choices:[{index:0,delta:d,finish_reason:f}]})+'\n\n');
@@ -47,7 +54,7 @@ async function fixture(t, toolCall, reply = 'TESTFINISHED'){
   const gateway=await createBlogGateway({blogUrl,relayUrl:blogUrl,allowLoopbackHttp:true,sessionStore:{get:async()=>'muzhi_session=fixture'}});
   t.after(async()=>{await gateway.close();server.closeAllConnections();server.close();});
   const {catalog}=await gateway.restore();
-  return {gateway,catalog,paid,tools,messages};
+  return {gateway,catalog,paid,tools,messages,held:held.promise};
 }
 
 test('Relay MCP 只开放允许的工具，拒绝无凭据请求和未授权工具',async t=>{
@@ -155,6 +162,27 @@ test('文件变更卡可从键盘打开，切换 Diff 视图保留增删内容',
       getComputedStyle(el.querySelector('[class$="_' + kind + '"]')).backgroundColor));
     assert.notEqual(colors[0], colors[1]);
   }
+});
+
+test('写入文件后停止，重开时保留修改和需核对的回执', { skip: !process.env.WEB_SMOKE, timeout: 60000 }, async t => {
+  const input = ['*** Begin Patch', '*** Update File: example.ts', '@@', '-const limit = 1',
+    '+const limit = 2', '*** End Patch'].join('\n');
+  const mock = await fixture(t, { name: 'apply_patch', args: { input } }, null);
+  const { page, homeDir, send } = await openWorkbench(t, mock);
+  page.setDefaultTimeout(12000);
+  const file = join(homeDir, 'example.ts');
+  await writeFile(file, 'const limit = 1\n');
+  await send('修改分页大小，然后等待');
+  await mock.held;
+  assert.equal(await readFile(file, 'utf8'), 'const limit = 2\n');
+  await page.getByRole('button', { name: '停止生成' }).first().click();
+  const receipt = page.locator('[data-zmzai-receipt="review"]');
+  await receipt.getByText('本轮已停止，需核对').waitFor();
+  await page.reload();
+  await receipt.getByText('本轮已停止，需核对').click();
+  await receipt.getByText(/已写入的改动可能仍在/).waitFor();
+  assert.equal(await readFile(file, 'utf8'), 'const limit = 2\n');
+  assert.equal(await page.locator('[data-zmzai-receipt="verified"]').count(), 0);
 });
 
 test('失败测试只生成当前会话的复跑草稿，保留已有输入和原测试', { skip: !process.env.WEB_SMOKE, timeout: 60000 }, async t => {

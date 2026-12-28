@@ -126,6 +126,7 @@ async function measure({ sessionController: sessions }, { ids, paths }) {
   await check('archived', question(archivedIndex), [ids[archivedIndex]], 'prompt', 'only');
   await check('titles', title, ids.filter((_, i) => i !== archivedIndex), 'title');
   await check('all', title, ids, 'title', 'include');
+  await check('allBodies', '已核对本批次订单', ids, 'response', 'include');
   assert.ok(samples.all.pages.length > 1, '同名结果不足以触发分页');
 
   const start = performance.now();
@@ -154,9 +155,41 @@ export function apply(ctx, config) {
     .then(publish, error => publish({ error: error.stack }));
 }
 
+async function verifySearchUI(url,count) {
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({channel:'chrome',args:['--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  try {
+    const page=await browser.newPage();
+    await page.goto(url);
+    const button=name=>page.getByRole('button',{name,exact:true}).first();
+    await button('继续').click();
+    await button('搜索会话').click();
+    const input=page.getByPlaceholder('搜索会话',{exact:true});
+    const rows=page.getByRole('tree',{name:'搜索结果'}).getByRole('treeitem');
+    const times=[];
+    for(let i=0;i<24;i++) {
+      const term=answer(i===0 ? 0 : 2+Math.floor((i-1)*(count-3)/22));
+      const start=performance.now();
+      await input.fill(term);
+      await page.waitForFunction(term=>[...document.querySelectorAll('[role="treeitem"]')].some(el=>{
+        if(!el.textContent.includes(term) || el.closest('[inert],[aria-disabled="true"]')) return false;
+        const rect=el.getBoundingClientRect();
+        return rect.width>0 && rect.height>0 && el.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+      }),term,{timeout:5000});
+      times.push(elapsed(start));
+      await rows.filter({hasText:term}).click({trial:true,timeout:3000});
+    }
+    await input.fill(answer(0));
+    await input.fill('没有匹配的本地记录');
+    await page.getByText('未找到匹配的会话',{exact:true}).waitFor();
+    assert.equal(await rows.count(),0);
+    return {times,p95:times.slice().sort((a,b)=>a-b)[Math.ceil(times.length*.95)-1]};
+  } finally {await browser.close();}
+}
+
 async function verify() {
   const { values } = parseArgs({ options: {
-    root: { type: 'string' }, sessions: { type: 'string', default: '240' }, 'compare-warmup': { type: 'boolean' },
+    root: { type: 'string' }, sessions: { type: 'string', default: '240' }, 'compare-warmup': { type: 'boolean' }, web:{type:'boolean'},
   } });
   const compare = values['compare-warmup'];
   const count = Number(values.sessions);
@@ -222,7 +255,7 @@ async function verify() {
       let child;
       try {
         const started = performance.now();
-        await launcher.startDsh({ models: [{ model }] }, gateway, {
+        const app=await launcher.startDsh({ models: [{ model }] }, gateway, {
           homeDir, workspace: paths[0], tempDir: base, goBridgeDir: join(base, 'scale-go-disabled'),
           onChild: c => { child = c; },
           extraPatch: [
@@ -244,6 +277,7 @@ async function verify() {
         }, 300_000));
         if (value.error) throw Error(value.error);
         if (!ids) return value;
+        if(values.web && phase==='search') value.web=await verifySearchUI(app.url,count);
         return { startupMs, idleMs, openedBeforeQuery, ...value };
       } finally {
         if (child) await launcher.terminateChild(child);

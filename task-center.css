@@ -196,3 +196,5 @@
   .zm-tq-form { grid-template-columns: minmax(0,1fr); }
   .zm-tq-submit { flex-direction: row; justify-content: space-between; }
 }
+.zm-history-status { display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:12px;line-height:1.5;color:var(--zm-caption); }
+.zm-history-status button { flex:none;color:var(--zm-action);background:transparent;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:3px; }

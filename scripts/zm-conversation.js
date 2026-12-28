@@ -65,21 +65,44 @@
       frame.contentWindow.postMessage(job, '*', [port2]);
     });
   }
-  function diagram(code, options) {
+  let cachedChars = 0;
+  const jobs = new Map();
+  function diagram(code, options, signal) {
     if (code.length > 24000) return Promise.resolve({ error: true });
     const job = { code, board: options.style === 'board', dark: options.dark };
     const key = JSON.stringify(job);
-    if (cache.has(key)) return cache.get(key);
-    const result = pending.then(() => render(job)).catch(() => {
+    if (cache.has(key)) {
+      const value = cache.get(key);
+      cache.delete(key);
+      cache.set(key,value);
+      return Promise.resolve(value);
+    }
+    const existing = jobs.get(key);
+    if (existing) {
+      existing.clients.add(signal);
+      return existing.result;
+    }
+    const clients = new Set([signal]);
+    const result = pending.then(() => {
+      if ([...clients].every(client => client?.aborted)) return null;
+      return render(job);
+    }).catch(() => {
       frame?.remove();
       frame = null;
       return { error: true };
     });
     pending = result.then(value => {
-      if (value.error || value.svg.length > 500000) cache.delete(key);
+      jobs.delete(key);
+      if (!value || value.error || value.svg.length > 500000) return;
+      cache.set(key,value);
+      cachedChars += key.length + value.svg.length;
+      while (cache.size>64 || cachedChars>4000000) {
+        const oldest=cache.keys().next().value;
+        cachedChars -= oldest.length + cache.get(oldest).svg.length;
+        cache.delete(oldest);
+      }
     });
-    cache.set(key, result);
-    if (cache.size > 32) cache.delete(cache.keys().next().value);
+    jobs.set(key,{clients,result});
     return result;
   }
   window.zmConversation = {

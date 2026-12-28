@@ -12,6 +12,7 @@ const { patchModelRefreshMenu } = require('./model-refresh-menu.cjs');
 const { commandSummary } = require('@zmzai/go-bridge/lib/receipt.mjs');
 const { patchTaskReceipt } = require('./task-receipt.cjs');
 const { patchTaskCenter } = require('./task-center.cjs');
+const { patchHistoryFeedback } = require('./history-feedback.cjs');
 const { patchSearchHost, patchHistoryJump } = require('./history-jump.cjs');
 const { patchNativeQueue } = require('./native-queue.cjs');
 const { patchSuggestedReply } = require('./suggested-reply.cjs');
@@ -217,6 +218,7 @@ function customizeWorkbench(name, source, { required = true, appVersion = source
     edit(anchor, `(${installLightHandoff})(ctx,uiWorkspace,notify,${handoffDraft});` + anchor);
   }
   if (name === 'dsh-client-ui-workspace') output = patchTaskCenter(output, required);
+  if (name === 'dsh-client-ui-workspace') output = patchHistoryFeedback(output, required);
   if (name === 'dsh-client-ui-workspace' || name === 'dsh-client-ui-chat') output = patchHistoryJump(name, output, required);
   if (name === 'dsh-client-ui-brand-official' && !output.includes('/* zmzai-code:plain-frame */')) {
     // Unregister the animated canvas at build time. The host still renders the
