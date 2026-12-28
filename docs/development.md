@@ -14,11 +14,14 @@
 npm ci
 npm test
 npm run test:web
+npm run test:conversation
 npm start
 npm run desktop
 npm run build:mac -- --publish never
 node scripts/packaged-smoke.cjs
 ```
+
+图表与推荐回复专项验证使用临时工作区、本地 SSE 和 Chrome。设置 `ZMZAI_PREVIEW_SHOTS` 保存界面截图，`ZMZAI_GRAPH_PERF=1` 追加普通与复杂图各 20 次测量。复验 Mac 预览包内的 DSH 与客户端资源时，将 `ZMZAI_TEST_APP_ROOT` 指向应用内的 `Contents/Resources/app`，运行 `node scripts/verify-conversation.mjs`。该检查不启动正式账号或真实模型。
 
 Web 和桌面开发入口会预处理已安装的客户端资源。运行 `npm ci` 可恢复依赖。应用使用独立的数据目录，开发和测试可以通过 `ZMZAI_DSH_HOME`、`ZMZAI_DESKTOP_HOME`、`ZMZAI_WORKSPACE` 指定隔离目录。设置 `ZMZAI_SESSION_EPHEMERAL=1` 可跳过钥匙串读写。不要把带本机令牌的网址复制到公开记录。
 
