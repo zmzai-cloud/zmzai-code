@@ -48,10 +48,16 @@ def render():
     win_download = f'{REPO}/releases/download/zmzai-code-v{version}/{win_filename}'
     layout = template('layout.html')
     shared = dict(**rel, header_action=ICON+'下载' if available else '即将上线',
-                  footer_action='下载调试版' if available else '即将上线', repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
+                  header_action_en=ICON+'Download' if available else 'Coming soon',
+                  footer_action='下载调试版' if available else '即将上线',
+                  footer_action_en='Download' if available else 'Coming soon',
+                  repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
                   filename=filename, download=download, win_download=win_download, win_filename=win_filename,
                   win_mb=f'{rel["win_size"] / 1e6:.1f}' if available else '', download_icon=ICON,
                   bytes=f'{rel["size"]:,}', mb=f'{rel["size"] / 1e6:.1f}')
+    if not available:
+        shared.setdefault('sha256', '')
+        shared.setdefault('win_sha256', '')
     shared['release_note'] = escape(rel['release_note'])
     shared['artifact'] = template('artifact.html').substitute(**shared)
     links = []
@@ -92,6 +98,23 @@ def render():
             nav='\n'.join(nav), active_home=' aria-current="page"' if home else '',
             active_download=' aria-current="page"' if key == 'download' else '',
             body=template(f'{key}.html').substitute(**shared)) + '\n'
+    en_url = f'{site}/en/'
+    en_desc = ('Open a local repo, describe the task, review visual diffs, and run tests with ZMZAI Code — available for Apple Silicon Mac and Windows x64.'
+               if available else 'ZMZAI Code desktop AI coding workbench is coming soon for Apple Silicon Mac and Windows x64.')
+    en_schema = '<script type="application/ld+json">\n' + json.dumps({
+        '@context': 'https://schema.org', '@type': 'SoftwareApplication',
+        'name': 'ZMZAI Code', 'applicationCategory': 'DeveloperApplication',
+        'operatingSystem': ['macOS (Apple Silicon)', 'Windows x64'], 'url': en_url, 'description': en_desc,
+        'inLanguage': 'en', 'sameAs': [REPO],
+        **({'softwareVersion': version, 'datePublished': rel['release_date'],
+            'downloadUrl': [download, win_download]} if available else {}),
+    }, indent=2, ensure_ascii=False) + '\n</script>'
+    en_modified = f'<lastmod>{rel["release_date"]}</lastmod>' if available else ''
+    links.append(f'  <url><loc>{en_url}</loc>{en_modified}</url>')
+    yield 'en/index.html', template('layout-en.html').substitute(
+        **shared, title='ZMZAI Code · Desktop AI Coding Workbench', description=en_desc,
+        url=en_url, schema=en_schema, canonical=f'<link rel="canonical" href="{en_url}">',
+        body=template('en-index.html').substitute(**shared)) + '\n'
     yield 'sitemap.xml', '\n'.join(['<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', *links, '</urlset>', ''])
     yield 'robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {site}/sitemap.xml\n'
@@ -132,6 +155,7 @@ def main():
         changed = True
         print('需要更新' if check else '更新', filename)
         if not check:
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(result, encoding='utf-8')
     return int(check and changed)
 
