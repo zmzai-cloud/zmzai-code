@@ -1,0 +1,302 @@
+// Real DSH, Chrome and local SSE fixture. Never uses a configured remote model.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+const { startDsh, terminateChild } = await import(process.env.ZMZAI_TEST_APP_ROOT
+  ? pathToFileURL(resolve(process.env.ZMZAI_TEST_APP_ROOT, 'muzhi-start.mjs')).href : '../muzhi-start.mjs');
+
+const base = await mkdtemp(join(tmpdir(), 'zm-conversation-'));
+const workspace = join(base, 'project');
+const model = 'conversation-fixture', requests = [];
+const fence = '```', flow = 'flowchart LR\n A[任务结束] --> B[核对结果]\n B -->|正常完成| C[自动继续]\n B -->|失败或中断| D[暂停队列]\n C --> E[执行下一项]\n D -->|确认后继续| E';
+const block = code => [fence + 'mermaid', code, fence].join('\n');
+let reply = block(flow) + '\n\n队列会暂停，剩下的任务会保留。先回原会话检查失败原因，确认后再继续。';
+const fixture = createServer(async (req, res) => {
+  if (req.url !== '/relay/chat/completions' || req.headers.authorization !== 'Bearer fixture') return res.writeHead(404).end();
+  let raw = '';
+  for await (const buf of req) raw += buf;
+  requests.push(JSON.parse(raw));
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  const stream = requests.length===1;
+  const content = stream ? [reply.slice(0,42), reply.slice(42)] : [reply];
+  for (const [delta, finish_reason] of [...content.map(text=>[{ role: 'assistant', content: text },null]), [{}, 'stop']]) {
+    res.write('data: ' + JSON.stringify({ model, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+    if (stream && delta.content===content[0]) await new Promise(resolve=>setTimeout(resolve,850));
+  }
+  res.end('data: [DONE]\n\n');
+});
+let child, browser;
+try {
+  await mkdir(workspace);
+  await writeFile(join(workspace,'example.txt'),'local fixture');
+  await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
+  const app = await startDsh({ models: [{ model, maxInputTokens: 100000 }] },
+    { url: 'http://127.0.0.1:' + fixture.address().port, capability: 'fixture' },
+    { workspace, homeDir: join(base, 'dsh'), tempDir: base, goBridgeDir: join(base, 'none'),
+      onChild: c => { child = c; }, extraPatch: [{ id: 'session-title-llm', disabled: true }] });
+  browser = await chromium.launch({ channel: 'chrome', args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+  const page = await browser.newPage({ viewport: {width: 1280,height: 800}, permissions:['clipboard-read','clipboard-write'] });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
+  page.on('response', r => { if (r.status()>=400) console.log('HTTP', r.status(), new URL(r.url()).pathname); });
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0,180)); });
+  await page.addInitScript(() => {
+    window.renderTimes = [];
+    const starts = new WeakMap(), measured = new WeakSet();
+    new MutationObserver(() => {
+      for (const graph of document.querySelectorAll('.zm-graph:not([data-source=true])')) {
+        if (!measured.has(graph) && !starts.has(graph)) starts.set(graph,performance.now());
+      }
+    }).observe(document,{subtree:true,childList:true});
+    document.addEventListener('load',event=>{
+      const el = event.target;
+      const box = el.closest?.('.zm-graph-open')?.closest('.zm-graph');
+      if (!box || !starts.has(box)) return;
+      const start = starts.get(box);
+      starts.delete(box);
+      measured.add(box);
+      requestAnimationFrame(()=>window.renderTimes.push(Math.round(performance.now()-start)));
+    },true);
+    // Inspect the actual ClipboardItem without changing the user's clipboard.
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async writeText(text) { window.copied = text; },
+      async write([item]) {
+        if (item.types.includes('image/png')) {
+          const image = await createImageBitmap(await item.getType('image/png'));
+          window.pngSize = [image.width, image.height];
+          image.close();
+        } else window.copied = await (await item.getType('text/plain')).text();
+      },
+    } });
+  });
+  await page.goto(app.url);
+  await page.getByRole('button',{name:'继续',exact:true}).first().click();
+  const editor = page.locator('[data-composer-input]').last();
+  await page.waitForFunction(() => document.querySelector('[data-composer-input]')?.isContentEditable);
+  const send = async text => {
+    await editor.click();
+    await page.keyboard.insertText(text);
+    await editor.press('Enter');
+  };
+  await send('几个项目一起排队，如果中间有个任务失败了，后面的还会继续跑吗？');
+  const graph = page.locator('.zm-graph').first();
+  await page.locator('.zm-chat-code pre').filter({hasText:'flowchart'}).waitFor();
+  assert.equal(await graph.count(),0);
+  await graph.waitFor();
+  console.log('guidance', JSON.stringify(requests[0]).includes('视觉表达偏好'), await page.evaluate(()=>window.zmConversation.read()));
+  await graph.locator('img').first().waitFor();
+  assert.ok(JSON.stringify(requests[0]).includes('视觉表达偏好'));
+  const shot = async name => {
+    if (process.env.ZMZAI_PREVIEW_SHOTS) await page.screenshot({path:join(process.env.ZMZAI_PREVIEW_SHOTS, name+'.png')});
+  };
+  const hint = page.locator('.zm-next-reply');
+  await hint.waitFor();
+  await shot('default');
+  console.log('first graph ms',await page.evaluate(()=>window.renderTimes[0]));
+  await page.getByRole('button',{name:'复制',exact:true}).last().click();
+  await page.waitForFunction(original=>window.copied===original, reply);
+  const showDark = async name => {
+    const previous = await graph.locator('img').first().getAttribute('src');
+    await page.emulateMedia({colorScheme:'dark'});
+    await page.waitForFunction(prev=>document.querySelector('.zm-graph img')?.src!==prev,previous);
+    await shot(name+'-dark');
+    await page.emulateMedia({colorScheme:'light'});
+    await page.waitForFunction(()=>!window.zmConversation.read().dark);
+  };
+  await showDark('default');
+  await graph.hover();
+  await graph.getByText('复制图片', {exact:true}).click();
+  await page.waitForFunction(()=> window.pngSize?.every(n => n > 100));
+  await graph.getByText('复制源码', {exact:true}).click();
+  await page.waitForFunction(code=>window.copied===code, flow);
+  await graph.getByText('放大', {exact:true}).click();
+  await graph.getByRole('dialog').waitFor();
+  await graph.getByLabel('放大一级').click();
+  await graph.getByText('125%').waitFor();
+  await graph.locator('.zm-graph-pan').hover();
+  await page.mouse.wheel(0,-60);
+  await graph.getByText('135%').waitFor();
+  await page.mouse.down();
+  await page.mouse.move(450,250,{steps:6});
+  await page.mouse.up();
+  assert.ok(await graph.locator('.zm-graph-pan').evaluate(el=>el.scrollLeft>0));
+  await graph.getByLabel('适应窗口').click();
+  await graph.getByText('100%').waitFor();
+  await graph.locator('.zm-graph-pan').dblclick({position:{x:10,y:10}});
+  await graph.getByRole('dialog').waitFor({state:'hidden'});
+  await graph.locator('.zm-graph-open').click();
+  await page.keyboard.press('Escape');
+  await graph.getByRole('dialog').waitFor({state:'hidden'});
+  await graph.getByText('源码', {exact:true}).click();
+  await graph.locator('pre').first().waitFor();
+  await graph.getByText('图表', {exact:true}).click();
+  await page.getByRole('button',{name:'工作台菜单'}).click();
+  await page.getByText('设置',{exact:true}).click();
+  const settings = page.getByRole('dialog',{name:'设置'});
+  await settings.locator('[data-zm-section=zm-conversation]').click();
+  await settings.getByRole('switch',{name:'优先使用视觉化表达'}).click();
+  await page.waitForFunction(()=>!window.zmConversation.read().guide);
+  await shot('settings');
+  const before = await graph.locator('img').first().getAttribute('src');
+  const start = Date.now();
+  await settings.getByRole('button',{name:'手绘白板'}).click();
+  await page.waitForFunction(previous=>{
+    const img = document.querySelector('.zm-graph[data-board=true] img');
+    return img?.complete && img.naturalWidth && img.src!==previous;
+  }, before);
+  console.log('style swap ms', Date.now()-start, 'png', await page.evaluate(()=>window.pngSize));
+  await page.keyboard.press('Escape');
+  await settings.waitFor({state:'hidden'});
+  const matrix = await page.evaluate(async () => {
+    const {diagram} = window.zmConversation;
+    const stats = {};
+    for (const style of ['default','board']) {
+      for (const type of ['flowchart','graph','sequenceDiagram','stateDiagram-v2']) {
+        const times = [];
+        for (let i=0; i<10; i++) {
+          const steps = Array.from({length:i+1},(_,n)=>n);
+          const code = type==='sequenceDiagram' ? type+'\n'+steps.map(n=>'用户->>服务'+n+': 请求 '+n+'\n服务'+n+'-->>用户: 返回结果').join('\n')
+            : type==='stateDiagram-v2' ? type+'\n [*] --> S0\n'+steps.map(n=>'S'+n+' --> S'+(n+1)+' : 下一步').join('\n')+'\n S'+(i+1)+' --> [*]'
+            : type+(i%2?' LR':' TD')+'\n'+steps.map(n=>'A'+n+'[步骤 '+n+'] -->|已完成| A'+(n+1)+'\n A'+n+' -->|失败| C[检查]').join('\n');
+          const start = performance.now();
+          const result = await diagram(code,{style,dark:i%2===1});
+          if (result.error) throw Error('render '+style+' '+type+' '+i);
+          const img = new Image();
+          img.src = URL.createObjectURL(new Blob([result.svg],{type:'image/svg+xml'}));
+          await img.decode();
+          URL.revokeObjectURL(img.src);
+          times.push(Math.round(performance.now()-start));
+        }
+        stats[style+' '+type]=times;
+      }
+    }
+    for (const [kind,code] of Object.entries({
+      er:'erDiagram\n ORDER ||--|{ ITEM : contains', class:'classDiagram\n A <|-- B',
+      mindmap:'mindmap\n  root\n    子项', gantt:'gantt\n dateFormat YYYY-MM-DD\n Demo :2026-01-01, 2d',
+      pie:'pie\n "成功" : 3\n "失败" : 1',
+    })) stats[kind] = await Promise.all(['default','board'].map(async style=> !!(await diagram(code,{style})).svg));
+    for (const code of ['flowchart LR\n A["<script>alert(1)</script>"]','graph LR\n click A "https://example.invalid"','graph LR\nA -->']) {
+      if (!(await diagram(code,{})).error) throw Error('unsafe or invalid diagram accepted');
+    }
+    return stats;
+  });
+  console.log(JSON.stringify(matrix));
+  await shot('board');
+  await showDark('board');
+  await page.setViewportSize({width:780,height:770});
+  await page.waitForTimeout(400);
+  await shot('narrow');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.setViewportSize({width:1280,height:800});
+  await editor.press('Enter');
+  await hint.waitFor();
+  const suggestion = await hint.locator('span').innerText();
+  await editor.press('Tab');
+  await hint.waitFor({state:'hidden'});
+  assert.equal(await editor.innerText(),suggestion);
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.waitForFunction(()=>!document.querySelector('[data-composer-input]').textContent);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await page.waitForFunction(text=>document.querySelector('[data-composer-input]').textContent===text,suggestion);
+  await page.keyboard.insertText('请简短说明。');
+  assert.equal(await editor.innerText(),suggestion+'请简短说明。');
+  assert.equal(requests.length,1);
+  reply = [block('graph LR\n A --> B'), '|结果|数量|\n|---|---|\n|完成|1|', block('flowchart LR\n A -->'),
+    fence+'js\nconst a = 1;\n'+fence, fence+'mermaid\ngraph LR\n A --> Unclosed'].join('\n\n');
+  await editor.press('Enter');
+  await hint.waitFor();
+  assert.equal(requests.length,2);
+  const second = JSON.stringify(requests[1]);
+  assert.ok(second.lastIndexOf('先前的视觉表达偏好不再适用') > second.lastIndexOf('优先用 flowchart'));
+  await page.getByText('重新渲染',{exact:true}).last().click();
+  await page.getByText('重新渲染',{exact:true}).last().waitFor();
+  await page.locator('.zm-chat-code pre').filter({hasText:'Unclosed'}).waitFor();
+  assert.ok(await page.locator('table').count());
+  await hint.click();
+  await hint.waitFor({state:'hidden'});
+  assert.ok((await editor.innerText()).includes('步骤'));
+  reply = '本轮已完成。';
+  await editor.press('Enter');
+  await hint.waitFor();
+  await editor.press('Escape');
+  await hint.waitFor({state:'hidden'});
+  await send('输入测试');
+  await hint.waitFor();
+  await editor.dispatchEvent('compositionstart');
+  await hint.waitFor({state:'hidden'});
+  await editor.dispatchEvent('compositionend');
+  await page.keyboard.insertText('中');
+  assert.equal(await editor.innerText(),'中');
+  await page.evaluate(()=>window.zmConversation.request({render:false,suggest:false}));
+  await page.waitForFunction(()=>!document.querySelector('.zm-graph img'));
+  assert.equal(await editor.innerText(),'中');
+  await editor.press('Enter');
+  await page.waitForFunction(()=>document.body.innerText.split('本轮已完成。').length>=4);
+  await page.waitForTimeout(600);
+  assert.equal(await hint.count(),0);
+  assert.equal(requests.length,5);
+  await page.evaluate(()=>window.zmConversation.request({render:true,suggest:true}));
+  await graph.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector('.zm-graph[data-board=true] img')?.naturalWidth);
+  const selected = await page.locator('[data-row-key^="session:"][aria-selected="true"]').getAttribute('data-row-key');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>window.zmConversation?.read().ready);
+  await page.locator('[data-row-key="'+selected+'"]').click();
+  await graph.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector('.zm-graph[data-board=true] img')?.naturalWidth);
+  await page.waitForTimeout(500);
+  assert.equal(await hint.count(),0);
+  assert.equal(requests.length,5);
+  for (const prefix of ['/mo','@example']) {
+    await send(prefix[0]==='/'?'测试命令输入优先级':'测试文件引用优先级');
+    await hint.waitFor();
+    await editor.focus();
+    await page.keyboard.type(prefix);
+    await hint.waitFor({state:'hidden'});
+    const menu = page.locator('[data-trigger-menu]');
+    await menu.waitFor();
+    await editor.press('Escape');
+    await menu.waitFor({state:'hidden'});
+    assert.equal(await editor.innerText(),prefix);
+    await editor.press('ControlOrMeta+a');
+    await editor.press('Backspace');
+    await page.waitForTimeout(400);
+    assert.equal(await hint.count(),0);
+  }
+  assert.equal(requests.length,7);
+  console.log('keyboard, dismissal, disabled, mixed markdown OK');
+  if (process.env.ZMZAI_GRAPH_PERF) {
+    await page.evaluate(()=>window.zmConversation.request({style:'default',suggest:false}));
+    await page.waitForTimeout(500);
+    const results = { simple:[], complex:[] };
+    for (let i=0;i<20;i++) {
+      for (const [kind,times] of Object.entries(results)) {
+        const code = kind==='simple' ? flow : 'flowchart TD\n'+Array.from({length:28},(_,j)=>
+          '节点'+j+' -->|通过| 节点'+(j+1)+'\n节点'+j+' -->|失败| 检查'+Math.floor(j/4)).join('\n');
+        reply = block(code+'\n%% sample '+i);
+        const count = await page.evaluate(()=>window.renderTimes.length);
+        await send('测量 '+kind+' '+i);
+        await page.waitForFunction(n=>window.renderTimes.length>n,count);
+        times.push(await page.evaluate(()=>window.renderTimes.at(-1)));
+      }
+    }
+    console.log('visible times',JSON.stringify(results));
+    for (const [kind,times] of Object.entries(results)) assert.ok(times.sort((a,b)=>a-b)[18] <= (kind==='simple'?300:1000));
+  }
+  assert.deepEqual(errors, []);
+} catch (error) {
+  console.error('fixture turns',requests.length,error.stack);
+  throw error;
+} finally {
+  await browser?.close();
+  if (child) await terminateChild(child);
+  fixture.close();
+  fixture.closeAllConnections();
+  await rm(base, {recursive:true,force:true,maxRetries:3});
+}

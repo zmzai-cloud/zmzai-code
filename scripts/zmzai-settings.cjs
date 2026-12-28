@@ -52,6 +52,7 @@ function useZMSettingsNav(rows, onSelect) {
     models: '提供商 密钥 api relay 推理',
     'zm-usage': '账号 余额 充值 费用 退出 登录 mcp',
     'zm-go': '手机 扫码 配对',
+    'zm-conversation': '对话 图表 mermaid 手绘 白板 视觉 推荐 回复',
     'zm-alerts': '提醒 授权 交付 失败',
     'zm-diagnostics': '诊断 报告 延迟',
     'zm-updates': '升级 回滚',
@@ -85,6 +86,11 @@ function useZMSettingsNav(rows, onSelect) {
 }
 
 function registerZMSettings(ctx) {
+  ctx.slots.inject('settings.section', () => ctx.slots.register(
+    { name: 'settings.section', id: 'zm-conversation', order: 4, label: () => '对话' }, ZMConversationSettings));
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register(
+    { name: 'settings.section.icon', id: 'zm-conversation' },
+    () => zmIcon('M5 3h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 2-2M8 9h8M8 13h5')));
   if (!window.zmzaiSettings) return;
   for (const [id, title, order, path] of zmSections()) {
     const key = 'zm-' + id;

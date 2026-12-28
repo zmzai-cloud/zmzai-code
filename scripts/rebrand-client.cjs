@@ -7,22 +7,37 @@ const { buildZMZAITheme } = require('../zmzai-theme.mjs');
 const { patchArtifactShareMenu } = require('./artifact-share-menu.cjs');
 const { zmWelcome } = require('./welcome.cjs');
 const { patchChatCode, patchFenceRenderer, patchCodeFont } = require('./chat-code.cjs');
+const { ZMConversationSettings } = require('./conversation-settings.cjs');
 const { patchModelRefreshMenu } = require('./model-refresh-menu.cjs');
 const { commandSummary } = require('@zmzai/go-bridge/lib/receipt.mjs');
 const { patchTaskReceipt } = require('./task-receipt.cjs');
 const { patchTaskCenter } = require('./task-center.cjs');
 const { patchSearchHost, patchHistoryJump } = require('./history-jump.cjs');
 const { patchNativeQueue } = require('./native-queue.cjs');
+const { patchSuggestedReply } = require('./suggested-reply.cjs');
 const { lockLiveShare } = require('./liveshare-lockdown.cjs');
 
 function brandWebEntry(dist) {
   const entry = path.join(dist, 'index.html');
   const stylesheet = '<link rel="stylesheet" href="./zmzai-theme.css">';
   const starters = '<script defer src="./zmzai-starters.js"></script>';
+  const conversation = '<script defer src="./zm-conversation.js"></script>';
   let html = fs.readFileSync(entry, 'utf8');
   if (!html.includes('</head>')) throw Error('Web 入口缺少 head，无法加载品牌主题');
   if (!html.includes(stylesheet)) html = html.replace('</head>', stylesheet + '\n  </head>');
   if (!html.includes(starters)) html = html.replace('</head>', starters + '\n  </head>');
+  if (!html.includes(conversation)) html = html.replace('</head>', conversation + '\n  </head>');
+  fs.copyFileSync(path.join(__dirname, 'zm-conversation.js'), path.join(dist, 'zm-conversation.js'));
+  const mermaid = path.join(__dirname, '../node_modules/mermaid');
+  // Opaque sandbox origins cannot fetch authenticated workbench assets.
+  // Bundle both scripts with a hash-only CSP so the frame needs no network access.
+  const scripts = [path.join(mermaid, 'dist/mermaid.min.js'), path.join(__dirname, 'zm-render.js')]
+    .map(file => fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n').replace(/<\/script/gi, '<\\/script'));
+  const hashes = scripts.map(s => "'sha256-" + require('node:crypto').createHash('sha256').update(s).digest('base64') + "'");
+  const frame = fs.readFileSync(path.join(__dirname, 'zm-render.html'), 'utf8')
+    .replace("'self'", hashes.join(' ')) + scripts.map(s => '<script>' + s + '</script>').join('\n');
+  fs.writeFileSync(path.join(dist, 'zm-render.html'), frame);
+  fs.copyFileSync(path.join(mermaid, 'LICENSE'), path.join(dist, 'zm-mermaid-LICENSE.txt'));
   fs.copyFileSync(path.join(__dirname, 'task-starters.js'), path.join(dist, 'zmzai-starters.js'));
   html = html.replace('<html lang="en">', '<html lang="zh-CN">')
     .replace(/<title>[^<]*<\/title>/, '<title>ZMZAI Code</title>')
@@ -161,7 +176,7 @@ function customizeWorkbench(name, source, { required = true, appVersion = source
         result = result.replace(nav, nav.replace('rows.map(row=>', 'zmNav((row,onSelect)=>'));
       } else if (required) throw Error('设置导航接口发生变化');
     }
-    return injectSettings(result, 'function GeneralSection(', [zmSections, zmIcon, useZMSettingsNav, registerZMSettings, ZMZAISettings]);
+    return injectSettings(result, 'function GeneralSection(', [zmSections, zmIcon, useZMSettingsNav, registerZMSettings, ZMZAISettings, ZMConversationSettings]);
   }
   const userIcon = '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconUserOutlineRegular,{size:14})';
   function accountMenu(code) {
@@ -211,6 +226,7 @@ function customizeWorkbench(name, source, { required = true, appVersion = source
   }
   if (name === 'dsh-client-ui-conversation') {
     output = patchNativeQueue(output);
+    output = patchSuggestedReply(output, required);
     // Use the native workspace picker as the title. Keep explicit headlines
     // from embedded surfaces and leave the editor and its slot order intact.
     const heading = 'hero&&(props.variant===`embedded`||props.headline!==void 0)&&(0,react_jsx_runtime.jsx)(HeroShell,';

@@ -198,3 +198,21 @@ body [data-shortcut-modal="settings"] {
   [data-shortcut-modal="settings"] [data-zm-section] { margin: 0; }
   [data-shortcut-modal="settings"] .zm-settings-empty { flex: none; }
 }
+.zm-conversation-settings { max-width: 680px; margin: 0 auto; padding: 24px; color:var(--zm-ink); font:14px/1.6 var(--dsw-font-family); }
+.zm-conversation-settings h2 { font-size:19px; font-weight:600; margin:0 0 16px; }
+.zm-conversation-settings h3 { font-size:14px; font-weight:500; margin:18px 0 10px; }
+.zm-pref-row { display:flex; gap:20px; align-items:center; justify-content:space-between; padding:16px 0; border-bottom:1px solid var(--zm-rule); cursor:pointer; }
+.zm-pref-row small { display:block; color:var(--zm-caption); font-size:12px; margin-top:4px; }
+.zm-pref-row input { appearance:none; border:0; margin:0; flex:none; width:34px; height:20px; padding:3px; border-radius:12px; background:var(--zm-selected); cursor:pointer; }
+.zm-pref-row input::before { content:""; display:block; width:14px; height:14px; border-radius:50%; background:white; box-shadow:0 1px 4px #0003; }
+.zm-pref-row input:checked { background:var(--zm-action); }
+.zm-pref-row input:checked::before { transform:translateX(14px); }
+.zm-style-options { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px; }
+.zm-style-options button { padding:12px; border-radius:10px; background:var(--zm-surface); border:1px solid var(--zm-rule); color:inherit; font:inherit; cursor:pointer; }
+.zm-style-options button[aria-pressed=true] { border-color:var(--zm-action); color:var(--zm-action); box-shadow:0 0 0 1px var(--zm-action); }
+.zm-style-options svg { margin:0 auto 6px; display:block; width:100%; max-width:165px; }
+.zm-style-options svg { color:#8594a6; }
+.zm-style-options path:first-child { fill:#edf5ff; stroke:#b7cfe9; }
+.zm-style-options button:last-child path:first-child { stroke:#154c89; }
+body[data-ds-dark-theme] .zm-style-options path:first-child { fill:#21344d; stroke:#bad9ff; }
+.zm-style-options button:last-child svg { background:radial-gradient(var(--zm-rule) 1px,transparent 1px) center/9px 9px; }

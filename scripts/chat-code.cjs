@@ -1,7 +1,18 @@
 // Embedded in the chat client. Keep the host's streaming highlighter, fence
 // metadata, selection and clipboard helpers. Math, diffs and custom renderers
 // still take precedence over this ordinary Markdown code fence.
-function ZMChatCode({ lang, code, streaming, labels }) {
+function ZMChatCode(props) {
+  if (props.lang?.toLowerCase() === 'mermaid' && !props.streaming && window.zmConversation) {
+    return react.createElement(ZMDiagram, props);
+  }
+  return react.createElement(ZMPlainCode, props);
+}
+
+function ZMPlainCode({ lang, code, streaming, labels }) {
+  // Loading the local engine can overlap output, but never parse a partial fence.
+  react.useEffect(() => {
+    if (streaming && lang?.toLowerCase() === 'mermaid') window.zmConversation?.warm();
+  }, [lang, streaming]);
   const ui = _deepseek_ai_dsh_client_ui_primitives_client;
   const h = react.createElement;
   const { codeLabel, wrapLabel, unwrapLabel } = labels.toolbarLabels;
@@ -61,12 +72,20 @@ function patchChatCode(source, required) {
   }
   const renderer = 'zmChatCode:ZMChatCode,';
   return base.replace(anchor + renderer, anchor)
-    .replace(anchor, () => start + ZMChatCode + end + anchor + renderer);
+    .replace(anchor, () => start + [ZMChatCode, ZMPlainCode, require('./diagram.cjs').ZMDiagram].join('\n') + end + anchor + renderer);
 }
 
 function patchFenceRenderer(source, required) {
   const anchor = 'function FenceCodeBlock({lang,code,streaming,labels,diff}){';
   const useChatCode = 'if(labels.zmChatCode&&!diff)return(0,react_jsx_runtime.jsx)(labels.zmChatCode,{lang,code,streaming,labels});';
+  // Markdown also parses unfinished fences as code nodes. A closing fence
+  // must occupy one more line than the opening marker and the source.
+  const seat = 'MarkdownFenceSeat,{lang,authoredLang:language,meta,code:node.value,streaming:context.streaming';
+  const guarded = seat + '||(lang.toLowerCase()==="mermaid"&&node.position&&node.position.end.line-node.position.start.line<=node.value.split("\\n").length)';
+  if (!source.includes(guarded)) {
+    if (required && !source.includes(seat)) throw Error('Markdown 围栏接口发生变化');
+    source = source.replace(seat, guarded);
+  }
   if (source.includes(anchor + useChatCode)) return source;
   if (source.split(anchor).length !== 2) {
     if (required) throw Error('Markdown 代码块接口发生变化');

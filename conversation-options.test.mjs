@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { apply, replyProjection, visualGuidance } from './conversation-options.mjs';
+import { zmReplyController } from './scripts/suggested-reply.cjs';
+
+test('对话偏好仅接受本机工作台请求，视觉引导独立于图表渲染，重启后仍生效', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'zm-options-'));
+  const original = process.env.ZMZAI_MODEL_HOME;
+  process.env.ZMZAI_MODEL_HOME = home;
+  t.after(async () => {
+    if (original === undefined) delete process.env.ZMZAI_MODEL_HOME;
+    else process.env.ZMZAI_MODEL_HOME = original;
+    await rm(home,{recursive:true,force:true});
+  });
+  let handler, section;
+  const ctx = {
+    sessionProjections:{register(){}}, emit(){},
+    connection:{fetch:{register(spec){ handler = spec.fetch; }}},
+    systemPrompt:{getSectionOrder:()=>100,section(spec){section = spec;}},
+    agentPresets:{presetForSession:s=>s.preset,defaultId:'standard'},
+  };
+  const origin = 'http://127.0.0.1:3333';
+  const send = (update,from=origin) => handler(new Request(origin+'/api/zmzai.conversation',{
+    method:'POST',headers:{host:'127.0.0.1:3333',origin:from,'content-type':'application/json','x-zmzai-conversation':'1'},
+    body:JSON.stringify(update?{action:'save',update}:{action:'read'}),
+  }));
+  const prompt = (preset,origin) => section.text({agent:{session:{preset,header:{origin}}}});
+  await apply(ctx);
+  assert.deepEqual(await (await send()).json(), {guide:true,render:true,style:'default',suggest:true});
+  assert.equal((await send({suggest:false},'https://outside.invalid')).status,403);
+  assert.equal((await send({style:'invalid'})).status,400);
+  assert.equal((await send({render:false,style:'board'})).status,200);
+  for (const preset of ['standard','zmzai-repair']) {
+    assert.equal(prompt(preset),visualGuidance);
+    for (const origin of ['subagent','side']) assert.equal(prompt(preset,origin),'');
+  }
+  assert.equal(prompt('internal'),'');
+  assert.equal((await send({guide:false,render:true,suggest:false})).status,200);
+  await apply(ctx);
+  assert.deepEqual(await (await send()).json(),{guide:false,render:true,style:'board',suggest:false});
+  for (const preset of ['standard','zmzai-repair']) assert.equal(prompt(preset),'');
+});
+
+test('推荐只响应正常结束的用户轮次，不保存助手正文，不采纳工具中间消息', () => {
+  const event = (state,type,data={}) => replyProjection.apply(state,{type,data:{turn:3,...data}});
+  const start = event(null,'turn/start');
+  const user = event(start,'user/message',{source:{kind:'user'}});
+  const answer = (s,extra={})=>event(s,'assistant/message',{message:{content:[{type:'text',text:'private'}]},...extra});
+  const end = (s,kind='completed') => event(s,'turn/end',{reason:{kind}});
+  const valid = answer(user);
+  assert.equal(end(valid).phase,'answered');
+  assert.ok(!JSON.stringify(valid).includes('private'));
+  for (const state of [user,answer(start),answer(user,{interrupted:true}),answer(user,{message:{content:[{type:'tool-call'}]}})])
+    assert.equal(end(state).phase,'skip');
+  for (const reason of ['aborted','error','max-tokens']) assert.equal(end(valid,reason).phase,'skip');
+});
+
+test('本轮只请求一次，模拟切换账号、模型、会话、重连及输入后丢弃迟到结果', async () => {
+  const done = {scope:'account/session/model',turn:1,phase:'answered',allowed:true,live:true,busy:false};
+  const running = {...done,phase:'running',busy:true};
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  for (const change of [{scope:'B/session/model'},{scope:'account/new/model'},{scope:'account/session/other'},
+    {live:false},{allowed:false},{phase:'skip'},{turn:2,busy:true,phase:'running'}]) {
+    const calls = [], shown = [];
+    const c = zmReplyController(()=>new Promise((resolve,reject)=>calls.push({resolve,reject})),hint=>shown.push(hint?.text));
+    c.update(done);
+    assert.equal(calls.length,0);
+    c.update(running);
+    c.update(done);
+    c.update(done);
+    assert.equal(calls.length,1);
+    c.update({...done,...change});
+    c.update({...running,turn:3});
+    c.update({...done,turn:3});
+    calls[1].resolve('当前建议');
+    calls[0].resolve('过期建议');
+    await tick();
+    assert.deepEqual(shown.filter(Boolean),['当前建议']);
+    c.cancel();
+    c.update({...done,turn:3});
+    assert.equal(calls.length,2);
+    c.update({...running,turn:4});
+    c.update({...done,turn:4});
+    calls[2].reject(Error('模拟失败'));
+    await tick();
+    assert.equal(shown.at(-1),undefined);
+  }
+});

@@ -1,3 +1,45 @@
+.zm-next-reply {
+  pointer-events: auto; display:inline-flex; align-items:center; gap:8px;
+  max-width:100%; color:#c7c7c9; cursor:pointer; vertical-align:top;
+}
+.zm-next-reply span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.zm-next-reply kbd { font: 11px/1.4 var(--dsw-font-family); border:1px solid currentColor; padding:0 4px; border-radius:4px; }
+body[data-ds-dark-theme] .zm-next-reply { color:#86868b; }
+@media (prefers-contrast:more), (forced-colors:active) {
+  body .zm-next-reply, body[data-ds-dark-theme] .zm-next-reply { color:CanvasText; }
+}
+.zm-graph {
+  --graph-paper: var(--zm-surface);
+  background: var(--graph-paper); border: 1px solid var(--zm-rule);
+  border-radius: 12px; overflow: hidden; max-width: 100%; min-width: 0;
+}
+.zm-graph[data-board=true] { --graph-paper: #fffefa; }
+body[data-ds-dark-theme] .zm-graph[data-board=true] { --graph-paper: #202329; }
+.zm-graph .zm-graph-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  padding: 7px 10px; font: 12px/1.5 var(--dsw-font-family); color: var(--zm-caption);
+}
+.zm-graph-tools span { margin-right: auto; padding: 0 4px; }
+.zm-graph .zm-graph-tools button { color: inherit; background: none; border: 0; border-radius: 6px; font: inherit; padding: 4px 7px; cursor: pointer; }
+.zm-graph .zm-graph-tools button:is(:hover,:focus-visible) { color: var(--zm-ink); background: var(--zm-selected); }
+@media (hover:hover) {
+  .zm-graph[data-source=false]:not(:hover,:focus-within) > .zm-graph-tools button { opacity: 0; }
+}
+.zm-graph-paper { overflow: auto; padding: 14px 12px 24px; }
+.zm-graph[data-board=true] .zm-graph-paper {
+  background-image: radial-gradient(color-mix(in srgb,var(--zm-caption) 24%,transparent) .85px,transparent .95px);
+  background-size: 16px 16px;
+}
+.zm-graph button.zm-graph-open { display:block; width:100%; border:0; padding:0; background:transparent; cursor:zoom-in; }
+.zm-graph .zm-graph-open img { display:block; height:auto; max-width:100%; margin:auto; }
+.zm-graph-loading { text-align:center; padding:28px; font-size:13px; color:var(--zm-caption); }
+.zm-graph dialog { margin:auto; padding:0; width:92vw; height:86vh; background:var(--graph-paper); color:var(--zm-ink); border:1px solid var(--zm-rule); border-radius:15px; }
+.zm-graph dialog[open] { display:flex; flex-direction:column; }
+.zm-graph dialog::backdrop { background:#090b1166; }
+.zm-graph .zm-graph-pan { flex:1; min-height:0; touch-action:none; overscroll-behavior:contain; cursor:grab; display:flex; }
+.zm-graph .zm-graph-pan:active { cursor:grabbing; }
+.zm-graph .zm-graph-pan img { margin:auto; object-fit:contain; max-height:none; max-width:none; flex:none; pointer-events:none; }
+
 /* Chat is a reading surface. The composer, plugin views, tool logs and settings
    keep their own typography. Preserve per-user content and code font sizes. */
 [data-chat-flow-kind="user"] [class$="_userRow"] { gap: 3px; }
