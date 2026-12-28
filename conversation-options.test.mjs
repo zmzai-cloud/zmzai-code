@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, replyProjection, visualGuidance } from './conversation-options.mjs';
 import { zmReplyController } from './scripts/suggested-reply.cjs';
+import { defaultReply } from './reply-model.mjs';
 
 test('对话偏好仅接受本机工作台请求，视觉引导独立于图表渲染，重启后仍生效', async t => {
   const home = await mkdtemp(join(tmpdir(), 'zm-options-'));
@@ -17,7 +18,7 @@ test('对话偏好仅接受本机工作台请求，视觉引导独立于图表�
   });
   let handler, section;
   const ctx = {
-    sessionProjections:{register(){}}, emit(){},
+    sessionProjections:{register(){}}, emit(){}, on(){},effect(){},settings:{describe:()=>[]},
     connection:{fetch:{register(spec){ handler = spec.fetch; }}},
     systemPrompt:{getSectionOrder:()=>100,section(spec){section = spec;}},
     agentPresets:{presetForSession:s=>s.preset,defaultId:'standard'},
@@ -29,7 +30,9 @@ test('对话偏好仅接受本机工作台请求，视觉引导独立于图表�
   }));
   const prompt = (preset,origin) => section.text({agent:{session:{preset,header:{origin}}}});
   await apply(ctx);
-  assert.deepEqual(await (await send()).json(), {guide:true,render:true,style:'default',suggest:true});
+  const defaults={guide:true,render:true,style:'default',suggest:true,replyModel:defaultReply,models:[],revision:0,unavailable:true};
+  assert.deepEqual(await (await send()).json(),defaults);
+  assert.equal((await send({replyModel:{provider:'fake',model:'not-live'}})).status,400);
   assert.equal((await send({suggest:false},'https://outside.invalid')).status,403);
   assert.equal((await send({style:'invalid'})).status,400);
   assert.equal((await send({render:false,style:'board'})).status,200);
@@ -40,8 +43,26 @@ test('对话偏好仅接受本机工作台请求，视觉引导独立于图表�
   assert.equal(prompt('internal'),'');
   assert.equal((await send({guide:false,render:true,suggest:false})).status,200);
   await apply(ctx);
-  assert.deepEqual(await (await send()).json(),{guide:false,render:true,style:'board',suggest:false});
+  assert.deepEqual(await (await send()).json(),{...defaults,guide:false,render:true,style:'board',suggest:false});
+  const first=process.env.ZMZAI_MODEL_HOME;
+  ctx.settings.describe=()=>[{ns:'llm-pi-ai',value:{providers:{
+    local:{api:'openai-completions',apiKeyEnv:'EXAMPLE_KEY',baseURL:'https://example.invalid',models:[{id:'second'}]},
+  }}}];
+  const choice={provider:'local',model:'second'};
+  assert.equal((await send({replyModel:choice})).status,200);
+  const second=await mkdtemp(join(tmpdir(),'zm-other-account-'));
+  t.after(()=>rm(second,{recursive:true,force:true}));
+  process.env.ZMZAI_MODEL_HOME=second;
+  await apply(ctx);
+  assert.deepEqual((await (await send()).json()).replyModel,defaultReply);
+  process.env.ZMZAI_MODEL_HOME=first;
+  await apply(ctx);
+  assert.deepEqual((await (await send()).json()).replyModel,choice);
+  ctx.settings.describe=()=>[];
   for (const preset of ['standard','zmzai-repair']) assert.equal(prompt(preset),'');
+  await writeFile(join(home,'conversation-options.json'),JSON.stringify({guide:false,render:true,style:'board',suggest:false}));
+  await apply(ctx);
+  assert.deepEqual(await (await send()).json(),{...defaults,guide:false,render:true,style:'board',suggest:false});
 });
 
 test('推荐只响应正常结束的用户轮次，不保存助手正文，不采纳工具中间消息', () => {

@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { defaultReply, generateReply, replyContext, replyModels, validSuggestion } from './reply-model.mjs';
+import { createReplyService } from './reply-service.mjs';
+
+function fixture(t) {
+  const previous = process.env.ZMZAI_RELAY_GATEWAY_URL;
+  const url = 'http://127.0.0.1:9876';
+  process.env.ZMZAI_RELAY_GATEWAY_URL = url;
+  t.after(()=>{
+    if (previous === undefined) delete process.env.ZMZAI_RELAY_GATEWAY_URL;
+    else process.env.ZMZAI_RELAY_GATEWAY_URL=previous;
+  });
+  const providers = {
+    'zmzai-relay':{api:'openai-completions',baseURL:url+'/relay',models:[{id:defaultReply.model}]},
+    custom:{api:'openai-completions',baseURL:url+'/custom/custom',models:[{id:defaultReply.model}]},
+    other:{api:'openai-completions',baseURL:'https://example.invalid/v1',apiKeyEnv:'OTHER_KEY',models:[{id:'test'}]},
+    invalid:{api:'openai-completions',baseURL:'https://example.invalid/v1',apiKeyEnv:'ZMZAI_RELAY_API_KEY',models:[{id:'bad'}]},
+  };
+  const ctx={settings:{describe:()=>[{ns:'llm-pi-ai',value:{providers}}]},credentials:{resolve:async ref=>({value:ref==='OTHER_KEY'?'fixture-key':null})}};
+  const prefs={suggest:true,replyModel:defaultReply};
+  const events = [];
+  const session = {id:'main',eventAt:i=>events[i]};
+  const emit = (svc,type,data)=> {
+    const event = {seq:events.length,type,data};
+    events.push(event);
+    svc.observe(session,event);
+    return event;
+  };
+  function add(svc,turn,provider='zmzai-relay',text='帮我比较两种缓存失效策略。') {
+    emit(svc,'turn/start',{turn});
+    emit(svc,'user/message',{source:{kind:'user'},content:[{type:'text',text},{type:'image',data:'PRIVATE_IMAGE'}]});
+    emit(svc,'tool/result',{turn,text:'PRIVATE_LOG'});
+    emit(svc,'assistant/message',{turn,message:{source:{provider,model:'main'},content:[
+      {type:'reasoning',text:'PRIVATE_REASONING'},{type:'text',text:'滑动过期对热点数据更友好。'},
+    ]},usage:{inputTokens:10,cacheReadTokens:5,outputTokens:8}});
+    return emit(svc,'turn/end',{turn,reason:{kind:'completed'}});
+  }
+  return {ctx,prefs,add,session,providers};
+}
+const ticket = {sessionId:'main',turn:1,version:0};
+const signal = new AbortController().signal;
+
+test('切换同名模型不串渠道，主会话与推荐分开计量，同轮只消耗一次',async t=>{
+  const {ctx,prefs,add,session}=fixture(t);
+  let calls=0;
+  const svc=createReplyService(ctx,()=>prefs,async(route,context,signal,start)=>{
+    calls++;
+    start();
+    assert.equal(route.provider,defaultReply.provider);
+    assert.equal(route.model,defaultReply.model);
+    assert.doesNotMatch(JSON.stringify(context),/PRIVATE/);
+    return {text:'哪些场景需要固定过期？',usage:{prompt_tokens:8,completion_tokens:4}};
+  });
+  t.after(svc.reset);
+  assert.equal(await svc.suggest(ticket,signal),'');
+  const end=add(svc,1);
+  const results=await Promise.all([svc.suggest(ticket,signal),svc.suggest(ticket,signal)]);
+  assert.deepEqual(results,['哪些场景需要固定过期？','']);
+  svc.observe(session,end);
+  assert.equal(await svc.suggest(ticket,signal),'');
+  assert.deepEqual(svc.usage().map(r=>[r.kind,r.requests,r.input,r.output]),[['main',1,15,8],['suggestion',1,8,4]]);
+  add(svc,2,'custom');
+  assert.equal(await svc.suggest({...ticket,turn:2},signal),'');
+  assert.equal(calls,1);
+  const choices=replyModels(ctx);
+  assert.deepEqual(choices.map(c=>c.provider),['zmzai-relay','custom','other']);
+  assert.equal(await choices.at(-1).key(),'fixture-key');
+  assert.ok(!JSON.stringify(svc.snapshot()).includes('fixture-key'));
+});
+
+test('异常、取消、禁用、过期及模型下线均不重试或改用其他模型',async t=>{
+  const {ctx,prefs,add,providers}=fixture(t);
+  let calls=0;
+  const svc=createReplyService(ctx,()=>prefs,async(route,c,s,start)=>{
+    calls++;
+    start();
+    if(calls===1)throw Error('offline');
+    if(calls===2)return {status:'http-404',text:''};
+    await once(s,'abort');
+    return {text:'迟到'};
+  });
+  t.after(svc.reset);
+  for (const turn of [1,2]) {
+    add(svc,turn);
+    for(let i=0;i<2;i++) assert.equal(await svc.suggest({...ticket,turn},signal),'');
+  }
+  assert.equal(svc.snapshot().unavailable,true);
+  add(svc,3);
+  const late=svc.suggest({...ticket,turn:3},signal);
+  svc.reset();
+  assert.equal(await late,'');
+  prefs.suggest=false;
+  add(svc,4);
+  assert.equal(await svc.suggest({...ticket,turn:4,version:1},signal),'');
+  prefs.suggest=true;
+  providers['zmzai-relay'].models=[];
+  add(svc,5);
+  assert.equal(await svc.suggest({...ticket,turn:5,version:1},signal),'');
+  assert.equal(calls,3);
+});
+
+test('最近两轮只取必要文本，更早的限制保留，切换提供商后不带旧内容',t=>{
+  const {ctx,prefs,session,add}=fixture(t);
+  const svc=createReplyService(ctx,()=>prefs);
+  t.after(svc.reset);
+  add(svc,1,'zmzai-relay','只读分析。旧的冗长请求。');
+  add(svc,2,'zmzai-relay','缓存 token=PRIVATE_KEY https://example.invalid/private');
+  const end=add(svc,3,'zmzai-relay','x'.repeat(3000)+'为什么缓存没命中？');
+  const context=replyContext(session,end,'zmzai-relay');
+  assert.equal(context.turns.length,2);
+  assert.ok(context.blocked);
+  assert.ok(context.turns[1].user.endsWith('缓存没命中？'));
+  assert.deepEqual(context.limits,['只读分析']);
+  assert.doesNotMatch(JSON.stringify(context),/PRIVATE|旧的冗长|example.invalid/);
+  const next=add(svc,4,'custom');
+  assert.equal(replyContext(session,next,'custom').turns.length,1);
+  for(const s of ['SKIP','好的','帮我直接发布吧','请现在删除数据','执行测试吧','/run','git push','我同意授权','现在付款吧','请展示密码','我已经完成了测试']) {
+    assert.equal(validSuggestion(s,context),'',s);
+  }
+  assert.equal(validSuggestion('回调何时生效？能举例吗？',context),'回调何时生效？');
+});
+
+test('网络请求不携带工具，处理空返回及真实中止，禁止跳转和额外调用',async t=>{
+  const received=[];
+  const server=createServer(async(req,res)=>{
+    let raw='';
+    for await(const chunk of req)raw+=chunk;
+    received.push(JSON.parse(raw));
+    if(received.length===1) res.end(JSON.stringify({choices:[{message:{content:''}}]}));
+    if(received.length===2) res.end(JSON.stringify({choices:[{message:{content:'下一步？',tool_calls:[{}]}}]}));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const route={...defaultReply,key:async()=>'fixture',endpoint:'http://127.0.0.1:'+server.address().port};
+  const context={turns:[],limits:[]};
+  for(let i=0;i<2;i++)assert.equal((await generateReply(route,context,signal)).text,'');
+  await assert.rejects(generateReply(route,context,AbortSignal.timeout(200)),{name:'TimeoutError'});
+  assert.equal(received.length,3);
+  for(const body of received){
+    assert.equal(body.tools,undefined);
+    assert.equal(body.max_tokens,128);
+    assert.equal(body.stream,false);
+  }
+});

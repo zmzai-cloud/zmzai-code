@@ -96,6 +96,8 @@
       "task-projection.mjs",
       "task-queue.mjs",
       "conversation-options.mjs",
+      "reply-model.mjs",
+      "reply-service.mjs",
       "bin/zmzai.mjs",
       "zmzai-cli.mjs",
       "cli-receipt.mjs",

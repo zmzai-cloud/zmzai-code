@@ -359,7 +359,9 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       const generation = sessionGeneration;
       const current = () => active === cookie && generation === sessionGeneration;
       // Pin the latest by arrival, not completion. Late responses only mutate their own trace.
-      latest = trace = createDiagnostics();
+      const suggestion = headerChat && req.headers['x-zmzai-purpose'] === 'suggestion';
+      trace = createDiagnostics();
+      if (!suggestion) latest = trace;
       onActivity(++activeStreams);
       res.once('close', () => onActivity(--activeStreams));
       const controller = new AbortController();
@@ -380,7 +382,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
         if (res.destroyed) { await response.body?.cancel(); throw new Error('请求已取消'); }
         res.setHeader('x-request-id', trace.headers(response));
         if (response.status === 401 && current()) await expired(active);
-        if (response.ok && current()) requests++;
+        if (response.ok && current() && !suggestion) requests++;
         return response;
       };
       const chunks = []; let size = 0;

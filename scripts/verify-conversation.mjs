@@ -12,7 +12,7 @@ const { startDsh, terminateChild } = await import(process.env.ZMZAI_TEST_APP_ROO
 
 const base = await mkdtemp(join(tmpdir(), 'zm-conversation-'));
 const workspace = join(base, 'project');
-const model = 'conversation-fixture', requests = [];
+const model = 'conversation-fixture', requests = [], suggestions = [];
 const fence = '```', flow = 'flowchart LR\n A[任务结束] --> B[核对结果]\n B -->|正常完成| C[自动继续]\n B -->|失败或中断| D[暂停队列]\n C --> E[执行下一项]\n D -->|确认后继续| E';
 const block = code => [fence + 'mermaid', code, fence].join('\n');
 let reply = block(flow) + '\n\n队列会暂停，剩下的任务会保留。先回原会话检查失败原因，确认后再继续。';
@@ -20,12 +20,21 @@ const fixture = createServer(async (req, res) => {
   if (req.url !== '/relay/chat/completions' || req.headers.authorization !== 'Bearer fixture') return res.writeHead(404).end();
   let raw = '';
   for await (const buf of req) raw += buf;
-  requests.push(JSON.parse(raw));
+  const payload = JSON.parse(raw);
+  if (req.headers['x-zmzai-purpose']==='suggestion') {
+    suggestions.push(payload);
+    res.writeHead(200,{'content-type':'application/json'});
+    res.end(JSON.stringify({choices:[{message:{content:'能具体说说第'+suggestions.length+'轮要核对的步骤吗？'},finish_reason:'stop'}],
+      usage:{prompt_tokens:100,completion_tokens:20}}));
+    return;
+  }
+  requests.push(payload);
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   const stream = requests.length===1;
   const content = stream ? [reply.slice(0,42), reply.slice(42)] : [reply];
   for (const [delta, finish_reason] of [...content.map(text=>[{ role: 'assistant', content: text },null]), [{}, 'stop']]) {
-    res.write('data: ' + JSON.stringify({ model, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+    res.write('data: ' + JSON.stringify({ model, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }],
+      ...(finish_reason?{usage:{prompt_tokens:150,completion_tokens:50,total_tokens:200}}:{}) }) + '\n\n');
     if (stream && delta.content===content[0]) await new Promise(resolve=>setTimeout(resolve,850));
   }
   res.end('data: [DONE]\n\n');
@@ -35,7 +44,8 @@ try {
   await mkdir(workspace);
   await writeFile(join(workspace,'example.txt'),'local fixture');
   await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
-  const app = await startDsh({ models: [{ model, maxInputTokens: 100000 }] },
+  const app = await startDsh({ models: [{ model, maxInputTokens: 100000 },
+      {model:'glm-5.3-flash',allowedReasoningEfforts:['minimal','low']},{model:'glm-5.3'}] },
     { url: 'http://127.0.0.1:' + fixture.address().port, capability: 'fixture' },
     { workspace, homeDir: join(base, 'dsh'), tempDir: base, goBridgeDir: join(base, 'none'),
       onChild: c => { child = c; }, extraPatch: [{ id: 'session-title-llm', disabled: true }] });
@@ -47,6 +57,12 @@ try {
   page.on('response', r => { if (r.status()>=400) console.log('HTTP', r.status(), new URL(r.url()).pathname); });
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0,180)); });
   await page.addInitScript(() => {
+    window.zmzaiSettings = {
+      subscribe(fn) { this.listener=fn;return ()=>{this.listener=null;}; },
+      send(action) {
+        if (action==='account') this.listener?.('account',{name:'测试账号',requests:7,balance:'10.00'});
+      },
+    };
     window.renderTimes = [];
     const starts = new WeakMap(), measured = new WeakSet();
     new MutationObserver(() => {
@@ -97,6 +113,12 @@ try {
   };
   const hint = page.locator('.zm-next-reply');
   await hint.waitFor();
+  assert.equal(suggestions.length,1);
+  assert.equal(suggestions[0].model,'glm-5.3-flash');
+  assert.equal(suggestions[0].reasoning_effort,'minimal');
+  assert.equal(suggestions[0].tools,undefined);
+  assert.ok(suggestions[0].messages.at(-1).content.includes('几个项目一起排队'));
+  assert.ok(!suggestions[0].messages.at(-1).content.includes('flowchart'));
   await shot('default');
   console.log('first graph ms',await page.evaluate(()=>window.renderTimes[0]));
   await page.getByRole('button',{name:'复制',exact:true}).last().click();
@@ -139,7 +161,16 @@ try {
   await page.getByRole('button',{name:'工作台菜单'}).click();
   await page.getByText('设置',{exact:true}).click();
   const settings = page.getByRole('dialog',{name:'设置'});
-  await settings.locator('[data-zm-section=zm-conversation]').click();
+  const search=settings.getByRole('searchbox',{name:'搜索设置'});
+  for (const term of ['手绘','Mermaid','图表','视觉','推荐','回复','推荐回复模型']) {
+    await search.fill(term);
+    await settings.locator('[data-zm-section=zm-conversation]').waitFor();
+  }
+  await search.press('Enter');
+  const picker=settings.getByLabel('推荐回复模型',{exact:true});
+  await picker.scrollIntoViewIfNeeded();
+  assert.match(await picker.inputValue(),/glm-5\.3-flash/);
+  await shot('reply-settings');
   await settings.getByRole('switch',{name:'优先使用视觉化表达'}).click();
   await page.waitForFunction(()=>!window.zmConversation.read().guide);
   await shot('settings');
@@ -221,6 +252,14 @@ try {
   await hint.click();
   await hint.waitFor({state:'hidden'});
   assert.ok((await editor.innerText()).includes('步骤'));
+  await page.getByRole('button',{name:'工作台菜单'}).click();
+  await page.getByText('设置',{exact:true}).click();
+  await settings.locator('[data-zm-section=zm-conversation]').click();
+  await picker.selectOption({label:'glm-5.3 · ZMZAI Relay'});
+  await page.waitForFunction(()=>window.zmConversation.read().replyModel.model==='glm-5.3');
+  await page.keyboard.press('Escape');
+  await settings.waitFor({state:'hidden'});
+  assert.ok((await editor.innerText()).includes('步骤'));
   reply = '本轮已完成。';
   await editor.press('Enter');
   await hint.waitFor();
@@ -228,6 +267,7 @@ try {
   await hint.waitFor({state:'hidden'});
   await send('输入测试');
   await hint.waitFor();
+  assert.deepEqual(suggestions.map(row=>row.model),['glm-5.3-flash','glm-5.3-flash','glm-5.3','glm-5.3']);
   await editor.dispatchEvent('compositionstart');
   await hint.waitFor({state:'hidden'});
   await editor.dispatchEvent('compositionend');
@@ -241,6 +281,7 @@ try {
   await page.waitForTimeout(600);
   assert.equal(await hint.count(),0);
   assert.equal(requests.length,5);
+  assert.equal(suggestions.length,4);
   await page.evaluate(()=>window.zmConversation.request({render:true,suggest:true}));
   await graph.scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector('.zm-graph[data-board=true] img')?.naturalWidth);
@@ -270,6 +311,22 @@ try {
     assert.equal(await hint.count(),0);
   }
   assert.equal(requests.length,7);
+  assert.ok(requests.every(row=>row.model===model));
+  assert.equal(suggestions.length,6);
+  assert.equal(suggestions.at(-1).model,'glm-5.3');
+  const usage=await page.evaluate(()=>window.zmConversation.usage());
+  assert.deepEqual(usage.filter(row=>row.kind==='suggestion').map(r=>[r.model,r.requests,r.input,r.output]),
+    [['glm-5.3-flash',2,200,40],['glm-5.3',4,400,80]]);
+  console.log('model isolation, usage, switch and persistence OK');
+  await page.getByRole('button',{name:'工作台菜单'}).click();
+  await page.getByRole('menuitem',{name:'账户与用量'}).click();
+  const stats = settings.locator('.zm-reply-usage');
+  await stats.getByText('推荐回复',{exact:true}).first().waitFor();
+  assert.ok((await stats.innerText()).includes('输入 400 / 输出 80'));
+  await stats.scrollIntoViewIfNeeded();
+  await shot('usage');
+  await page.keyboard.press('Escape');
+  await settings.waitFor({state:'hidden'});
   console.log('keyboard, dismissal, disabled, mixed markdown OK');
   if (process.env.ZMZAI_GRAPH_PERF) {
     await page.evaluate(()=>window.zmConversation.request({style:'default',suggest:false}));
@@ -291,7 +348,7 @@ try {
   }
   assert.deepEqual(errors, []);
 } catch (error) {
-  console.error('fixture turns',requests.length,error.stack);
+  console.error('fixture turns',requests.length,'suggestions',suggestions.length,error.stack);
   throw error;
 } finally {
   await browser?.close();

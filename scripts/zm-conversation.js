@@ -6,15 +6,31 @@
     for (const notify of listeners) notify();
   }
   new MutationObserver(() => publish(prefs)).observe(document.body, { attributeFilter: ['data-ds-dark-theme'] });
-  async function request(update) {
+  async function call(body, signal = AbortSignal.timeout(5000)) {
     const res = await fetch('/api/zmzai.conversation', {
       method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-zmzai-conversation': '1' },
-      body: JSON.stringify(update ? { action: 'save', update } : { action: 'read' }),
-      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(body), signal,
     });
     if (!res.ok) throw Error('对话偏好不可用');
-    publish({ ...await res.json(), ready: true });
+    return res.json();
+  }
+  let sequence = 0;
+  async function request(update) {
+    const id = ++sequence;
+    const next = await call(update ? { action: 'save', update } : { action: 'read' });
+    if (id === sequence) publish({ ...next, ready:true });
+  }
+  async function suggest(sessionId, turn, signal) {
+    const ticket = {sessionId,turn,version:prefs.revision};
+    const cancel = () => call({action:'cancel',...ticket}).catch(()=>{});
+    signal.addEventListener('abort',cancel,{once:true});
+    try {
+      const result = await call({action:'suggest',...ticket},AbortSignal.any([signal,AbortSignal.timeout(3000)]));
+      return !signal.aborted && ticket.version===prefs.revision ? result.text : '';
+    } finally {
+      signal.removeEventListener('abort',cancel);
+    }
   }
 
   // Serialize Mermaid configuration changes. Cache only bounded, inert SVG strings.
@@ -69,7 +85,7 @@
   window.zmConversation = {
     warm() { if (prefs.ready && prefs.render) prepare().catch(() => {}); },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    read: () => prefs, request, diagram,
+    read: () => prefs, request, diagram, suggest, usage:()=>call({action:'usage'}),
   };
   request().catch(() => publish({ ...prefs, failed: true }));
 })();

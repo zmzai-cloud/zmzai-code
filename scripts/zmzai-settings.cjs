@@ -50,9 +50,9 @@ function useZMSettingsNav(rows, onSelect) {
   const terms = {
     general: '语言 外观 主题 深色 浅色 字号 字体 权限 工作步骤 快捷键 交互 导入 theme',
     models: '提供商 密钥 api relay 推理',
-    'zm-usage': '账号 余额 充值 费用 退出 登录 mcp',
+    'zm-usage': '账号 余额 充值 费用 退出 登录 mcp token',
     'zm-go': '手机 扫码 配对',
-    'zm-conversation': '对话 图表 mermaid 手绘 白板 视觉 推荐 回复',
+    'zm-conversation': '对话 自动展示 mermaid 图表 手绘白板 优先使用视觉化表达 推荐下一条回复 推荐回复模型 glm-5.3-flash',
     'zm-alerts': '提醒 授权 交付 失败',
     'zm-diagnostics': '诊断 报告 延迟',
     'zm-updates': '升级 回滚',
@@ -105,6 +105,13 @@ function registerZMSettings(ctx) {
 function ZMZAISettings({ id, title }) {
   const h = react.createElement;
   const [data, setData] = react.useState({});
+  const [usage,setUsage] = react.useState([]);
+  react.useEffect(()=>{
+    if (id !== 'usage') return;
+    let current = true;
+    window.zmConversation?.usage().then(rows=>{if(current)setUsage(rows);}).catch(()=>{});
+    return ()=>{current=false;};
+  },[id,data.account]);
   const [confirm, setConfirm] = react.useState('');
   const root = react.useRef(null);
   const send = (action, value) => window.zmzaiSettings.send(action, value);
@@ -156,11 +163,20 @@ function ZMZAISettings({ id, title }) {
             h('div', { className: 'zm-settings-buttons' }, button('用量明细', 'activity'), button('充值', 'billing', { className: 'zm-primary' }))),
           h('h3', null, '本次登录用量'),
           h('dl', { className: 'zm-usage-stats' }, ...[
-            ['模型请求', account.requests],
+            ['Relay 请求（不含推荐）', account.requests],
             ['MCP 调用', account.mcpCalls ?? 0],
             ['MCP 费用', '¥' + (account.mcpCost || '0.000000')],
           ].map(([label, value]) => h('div', { key: label },
             h('dt', null, label), h('dd', null, Number.isFinite(account.requests) ? value : '—'))))),
+      usage.length>0 && h('div',{ className:'zm-reply-usage' },
+        h('h3',null,'本次工作台模型用量'),
+        ...usage.map(r=>h('div',{key:JSON.stringify([r.kind,r.provider,r.model])},
+          h('strong',null,r.kind==='suggestion'?'推荐回复':'主对话'),
+          h('span',null,r.model+' · '+(r.provider==='zmzai-relay'?'ZMZAI Relay':r.provider)),
+          h('span',null,r.requests+' 次'),
+          h('small',null,r.metered ? '输入 '+r.input+' / 输出 '+r.output+' Token'+(r.metered<r.requests?'（部分返回）':''):'未返回 Token'),
+          r.last && h('small',null,'最近一次 '+new Date(r.last).toLocaleTimeString('zh-CN')+(r.requestId?' · '+r.requestId:'')))),
+        h('p',null,'含未采纳的建议。实际费用请对照用量明细或自定义提供商账单。')),
       !!account.tools?.length && h('div', { className: 'zm-tool-prices' },
         h('h3', null, '工具单价'),
         h('dl', null, ...account.tools.map(tool => h('div', { key: tool.name },

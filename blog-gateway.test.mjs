@@ -22,6 +22,7 @@ test('ZMZAI 登录后的模型和流式请求只通过随机凭据注入会话',
     if (req.url === '/api/v1/chat/completions') {
       res.setHeader('content-type', 'text/event-stream'); res.end('data: ok\n\n'); return;
     }
+    if (req.url === '/api/me/balance') return res.end('{"availableMicros":12345}');
     res.writeHead(404).end();
   });
   const origin = await listen(upstream);
@@ -41,6 +42,13 @@ test('ZMZAI 登录后的模型和流式请求只通过随机凭据注入会话',
     assert.equal(seen[1].cookie, 'muzhi_session=session-value');
     assert.equal(seen[2].cookie, 'muzhi_session=session-value');
     assert.equal(seen[2].auth, undefined);
+    const previous = gateway.diagnostics().requestId;
+    const suggestion = await fetch(gateway.url+'/relay/chat/completions',{method:'POST',
+      headers:{authorization:'Bearer '+gateway.capability,'x-zmzai-purpose':'suggestion'},body:'{"model":"fake-model"}'});
+    assert.equal(suggestion.status,200);
+    await suggestion.text();
+    assert.equal(gateway.diagnostics().requestId,previous);
+    assert.equal((await gateway.account()).requests,1);
     await gateway.clear();
     assert.equal((await fetch(`${gateway.url}/relay/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${gateway.capability}` } })).status, 401);
   } finally { /* cleanup is registered before setup can fail */ }

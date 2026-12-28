@@ -4,6 +4,7 @@ function zmReplyController(generate, display) {
   function cancel() {
     armed = undefined;
     if (!active) return;
+    active.abort();
     active = undefined;
     display(null);
   }
@@ -23,18 +24,12 @@ function zmReplyController(generate, display) {
     }
     if (armed !== key) return;
     armed = undefined;
-    const ticket = active = {};
-    generate(turn).then(text => {
+    const ticket = active = new AbortController();
+    generate(turn,ticket.signal).then(text => {
       if (active === ticket && text) display({ key, text });
     }).catch(() => { if (active === ticket) cancel(); });
   }
   return { update, cancel };
-}
-
-// RC3 fixture. No access to model credentials, network, transcript or send actions.
-function zmMockReply(turn) {
-  const examples = ['还有哪些例外情况需要注意？', '帮我列一下接下来要检查的步骤。', '能用一个具体的例子说明吗？'];
-  return new Promise(resolve => setTimeout(() => resolve(examples[Math.max(0, turn - 1) % examples.length]), 320));
 }
 
 // Embedded in the host's React module. Use the editor's own paste transaction for undo.
@@ -49,8 +44,9 @@ function useZMSuggestion({ useSession, useProjection, useSessions, useSessionSta
   const store = window.zmConversation;
   const prefs = react.useSyncExternalStore(store.subscribe, store.read);
   const [hint, display] = react.useState(null);
-  const control = react.useMemo(() => zmReplyController(zmMockReply, display), [editor, sessionId]);
-  const scope = JSON.stringify([sessionId, model?.next?.provider, model?.next?.model]);
+  const control = react.useMemo(() => zmReplyController(
+    (turn,signal)=>store.suggest(sessionId,turn,signal), display), [editor, sessionId, store]);
+  const scope = JSON.stringify([sessionId, model?.next?.provider, model?.next?.model, prefs.revision]);
   const live = !!(editor && historyOpen && attempted && !external && prefs.ready && prefs.suggest);
   const busy = running || submissionPending;
   const allowed = eligible && !queued && !pending && !plan;
@@ -125,6 +121,6 @@ function patchSuggestedReply(source, required) {
     return source;
   }
   for (const [a,b] of edits) source = source.replace(a,b);
-  return source.replace(edits[3][1], () => start + zmReplyController + zmMockReply + useZMSuggestion + end + edits[3][1]);
+  return source.replace(edits[3][1], () => start + zmReplyController + useZMSuggestion + end + edits[3][1]);
 }
 module.exports = { patchSuggestedReply, zmReplyController };

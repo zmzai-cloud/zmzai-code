@@ -1,9 +1,11 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { createReplyService } from './reply-service.mjs';
+import { defaultReply } from './reply-model.mjs';
 
 export const name = 'zmzai-conversation';
-export const inject = ['connection', 'systemPrompt', 'agentPresets', 'sessionProjections'];
+export const inject = ['connection', 'systemPrompt', 'agentPresets', 'sessionProjections', 'settings', 'credentials'];
 
 // Distinguish an actual answer from tool-only turns, cancellations and autonomous jobs.
 // Neither the checkpoint nor the browser projection needs to contain the answer text.
@@ -46,16 +48,23 @@ const options = z.strictObject({
   render: z.boolean(),
   style: z.enum(['default', 'board']),
   suggest: z.boolean(),
+  replyModel: z.strictObject({provider:z.string().min(1).max(160),model:z.string().min(1).max(256)}),
 });
 
 export async function apply(ctx) {
   await ctx.sessionProjections.register(replyProjection);
   const file = join(process.env.ZMZAI_MODEL_HOME || process.env.DSH_HOME, 'conversation-options.json');
-  let prefs = { guide: true, render: true, style: 'default', suggest: true };
-  try { prefs = options.parse(JSON.parse(await readFile(file, 'utf8'))); }
+  let prefs = { guide: true, render: true, style: 'default', suggest: true, replyModel:defaultReply };
+  try { prefs = options.parse({replyModel:defaultReply,...JSON.parse(await readFile(file, 'utf8'))}); }
   catch (error) {
-    if (error.code !== 'ENOENT') console.warn('[zmzai] 对话偏好读取失败，使用默认设置。');
+    if (error.code !== 'ENOENT') {
+      prefs.suggest = false;
+      console.warn('[zmzai] 对话偏好读取失败，已暂停推荐。');
+    }
   }
+  const replies = createReplyService(ctx,()=>prefs);
+  ctx.on('session/event',replies.observe);
+  ctx.effect(()=>replies.reset,'zmzai: abort pending suggestions');
   ctx.systemPrompt.section({
     name: 'zmzai:visual-guidance',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX') - 1,
@@ -78,19 +87,31 @@ export async function apply(ctx) {
         return new Response(null, { status: 403 });
       }
       const body = await request.json().catch(() => null);
-      if (body?.action === 'read') return Response.json(prefs);
+      if (body?.action === 'read') return Response.json(replies.snapshot());
+      if (body?.action === 'usage') return Response.json(replies.usage());
+      if (body?.action === 'cancel') {
+        replies.cancel(body);
+        return Response.json({});
+      }
+      if (body?.action === 'suggest') {
+        const text = await replies.suggest(body,request.signal).catch(()=>'');
+        return Response.json({ text },{headers:{'cache-control':'no-store'}});
+      }
       const update = options.partial().safeParse(body?.update);
       if (!update.success || body?.action !== 'save') return new Response(null, { status: 400 });
       if (saving) return new Response(null, { status: 409 });
       saving = true;
       try {
         const next = { ...prefs, ...update.data };
+        if (update.data.replyModel && !replies.snapshot().models.some(m =>
+          m.provider===next.replyModel.provider && m.model===next.replyModel.model)) return new Response(null,{status:400});
         await writeFile(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
         await rename(file + '.tmp', file);
         const changed = next.guide !== prefs.guide;
+        if (next.suggest!==prefs.suggest || update.data.replyModel) replies.reset();
         prefs = next;
         if (changed) ctx.emit('system-prompt/change');
-        return Response.json(prefs);
+        return Response.json(replies.snapshot());
       } catch { return new Response(null, { status: 503 }); }
       finally { saving = false; }
     },
