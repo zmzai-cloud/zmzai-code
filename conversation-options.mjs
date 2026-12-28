@@ -100,6 +100,7 @@ export async function apply(ctx) {
       }
       const body = await request.json().catch(() => null);
       if (body?.action === 'read') return Response.json(replies.snapshot());
+      if (body?.action === 'diagnostic') return Response.json(replies.diagnostic(),{headers:{'cache-control':'no-store'}});
       if (body?.action === 'usage') return Response.json(replies.usage());
       if (body?.action === 'cancel') {
         replies.cancel(body);

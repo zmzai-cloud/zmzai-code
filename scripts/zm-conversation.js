@@ -109,6 +109,7 @@
     warm() { if (prefs.ready && prefs.render) prepare().catch(() => {}); },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     read: () => prefs, request, diagram, suggest, usage:()=>call({action:'usage'}),
+    diagnostic:()=>call({action:'diagnostic'}),
   };
   request().catch(() => publish({ ...prefs, failed: true }));
 })();

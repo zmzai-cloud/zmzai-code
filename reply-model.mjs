@@ -116,10 +116,13 @@ export function validSuggestion(value, context) {
 
 export function replyPayload(route, context) {
   const stream = route.provider===defaultReply.provider && streamModels.has(route.model);
+  // GLM-5.3-Flash requires thinking. Its reasoning and final text share the output budget.
+  const flash = route.model===defaultReply.model;
+  const effort = route.effort ?? (flash && route.provider!==defaultReply.provider ? 'low' : undefined);
   return {
-    model:route.model, stream, max_tokens:128,
+    model:route.model, stream, max_tokens:flash ? 512 : 128,
     ...(stream ? {stream_options:{include_usage:true}} : {}),
-    ...(route.effort ? { reasoning_effort:route.effort } : {}),
+    ...(effort ? { reasoning_effort:effort } : {}),
     messages:[
       { role:'system', content:instruction },
       { role:'user', content:JSON.stringify({ limits:context.limits, turns:context.turns }) },
@@ -129,6 +132,7 @@ export function replyPayload(route, context) {
 
 export function checkChoice(choice, context) {
   if (choice?.message?.tool_calls || choice?.message?.function_call) return { reason:'tool' };
+  if (choice?.finish_reason==='length') return { reason:'length' };
   if (choice?.finish_reason && choice.finish_reason!=='stop') return { reason:'incomplete' };
   return checkSuggestion(choice?.message?.content,context);
 }
@@ -168,6 +172,7 @@ export async function readReplyStream(body, mark = () => {}) {
         if (value==='[DONE]') {
           if (malformed) return {reason:'format',usage};
           if (tools) return {reason:'tool',usage};
+          if (finish==='length') return {reason:'length',usage};
           if (finish!=='stop') return {reason:'incomplete',usage};
           return {choices:[{message:{content},finish_reason:finish}],usage};
         }

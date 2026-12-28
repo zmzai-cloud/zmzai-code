@@ -210,7 +210,7 @@ test('拒绝原因不含原始正文，工具调用和截断输出不能作为�
     assert.deepEqual(checkChoice(choice(s),context),{reason});
   }
   const q=choice('还有哪些边界？');
-  assert.deepEqual(checkChoice({...q,finish_reason:'length'},context),{reason:'incomplete'});
+  assert.deepEqual(checkChoice({...q,finish_reason:'length'},context),{reason:'length'});
   assert.deepEqual(checkChoice({message:{...q.message,function_call:{}}},context),{reason:'tool'});
   assert.deepEqual(checkChoice(q,context),{text:q.message.content});
 });
@@ -219,7 +219,7 @@ test('仅已支持的 Relay Flash 型号请求流式输出和用量',()=>{
   const context={turns:[],limits:[]};
   const body=replyPayload({...defaultReply,effort:'minimal'},context);
   assert.equal(body.reasoning_effort,'minimal');
-  assert.equal(body.max_tokens,128);
+  assert.equal(body.max_tokens,512);
   for(const model of [defaultReply.model,'deepseek-flash','kimi-k3.2-flash']) {
     const request=replyPayload({...defaultReply,model},context);
     assert.equal(request.stream,true);
@@ -251,7 +251,7 @@ test('完整问句仍需正常结束，不采纳截断、混入工具和损坏�
   const q=frame({content:'断连怎么办？'});
   const stop=frame({},'stop');
   for (const [raw,reason] of [
-    [q+done,'incomplete'],[q+stop,'incomplete'],[q+frame({},'length')+done,'incomplete'],
+    [q+done,'incomplete'],[q+stop,'incomplete'],[q+frame({},'length')+done,'length'],
     [q+frame({tool_calls:[{}]})+stop+done,'tool'],[q+frame({function_call:{}})+stop+done,'tool'],
     [q+'data: invalid\n\n'+stop+done,'format'],[q+stop+q+done,'format'],
     [q+'x'.repeat(262144),'oversize'],
@@ -326,7 +326,78 @@ test('网络请求不携带工具，处理空返回及真实中止，禁止跳�
   assert.equal(received.length,3);
   for(const body of received){
     assert.equal(body.tools,undefined);
-    assert.equal(body.max_tokens,128);
+    assert.equal(body.max_tokens,512);
     assert.equal(body.stream,true);
   }
+});
+
+test('自定义 Flash 没有档位声明时用 low，保留已有最低档位及其他模型参数',()=>{
+  const build=(model,effort)=>replyPayload({provider:'yd2',model,effort},{turns:[],limits:[]});
+  const flash=build(defaultReply.model);
+  assert.equal(flash.reasoning_effort,'low');
+  assert.equal(flash.max_tokens,512);
+  assert.equal(flash.thinking,undefined);
+  assert.equal(build(defaultReply.model,'minimal').reasoning_effort,'minimal');
+  assert.equal(build('other').reasoning_effort,undefined);
+  assert.equal(build('other').max_tokens,128);
+});
+
+test('推荐诊断只保留最后一次的状态与计数，不保留问答、错误正文或密钥',async t=>{
+  const {ctx,prefs,add}=fixture(t);
+  let result;
+  const svc=createReplyService(ctx,()=>prefs,async(r,c,s,start)=>{
+    start();
+    if (!result) throw Error('PRIVATE_KEY');
+    return result;
+  });
+  t.after(svc.reset);
+  assert.equal(svc.diagnostic(),null);
+  let turn=0;
+  for (const [response,code] of [
+    [null,'network'],[{status:'http-429',text:''},'http-429'],
+    [{reason:'length',usage:{completion_tokens:512},text:''},'length'],
+    [{reason:'action',text:''},'action'],[{text:'PRIVATE 问句？'},'ok'],
+  ]) {
+    result=response;
+    add(svc,++turn,'zmzai-relay','PRIVATE 用户问题');
+    await svc.suggest({...ticket,turn},signal);
+    const report=svc.diagnostic();
+    assert.equal(report.code,code);
+    assert.equal(report.model,defaultReply.model);
+    assert.equal(report.output,response?.usage?.completion_tokens);
+    assert.ok(report.elapsedMs>=0);
+    assert.doesNotMatch(JSON.stringify(report),/PRIVATE/);
+  }
+  add(svc,++turn,'custom');
+  await svc.suggest({...ticket,turn},signal);
+  assert.equal(svc.diagnostic().code,'consent');
+});
+
+test('推荐超时、取消和并发旧请求不会覆盖较新的结果',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {ctx,prefs,add}=fixture(t);
+  let n=0;
+  const svc=createReplyService(ctx,()=>prefs,async(r,c,s,start)=>{
+    start();
+    if (++n===3) return {text:'如何确认？'};
+    await once(s,'abort');
+    throw s.reason;
+  });
+  t.after(svc.reset);
+  add(svc,1);
+  const first=svc.suggest(ticket,signal);
+  t.mock.timers.tick(3001);
+  assert.equal(await first,'');
+  assert.equal(svc.diagnostic().code,'timeout');
+  add(svc,2);
+  const second=svc.suggest({...ticket,turn:2},signal);
+  add(svc,3);
+  await svc.suggest({...ticket,turn:3},signal);
+  assert.equal(await second,'');
+  assert.equal(svc.diagnostic().code,'ok');
+  add(svc,4);
+  const fourth=svc.suggest({...ticket,turn:4},signal);
+  svc.cancel({...ticket,turn:4});
+  await fourth;
+  assert.equal(svc.diagnostic().code,'cancelled');
 });

@@ -30,7 +30,7 @@ const fixture = createServer(async (req, res) => {
       const send = (delta,finish_reason) => res.write('data: '+JSON.stringify({choices:[{index:0,delta,finish_reason}]})+'\n\n');
       send({content:content.slice(0,3)},null);
       await new Promise(resolve=>setTimeout(resolve,50));
-      send({content:content.slice(3)},'stop');
+      send({content:content.slice(3)},suggestions.length===7?'length':'stop');
       res.end('data: '+JSON.stringify({choices:[],usage})+'\n\ndata: [DONE]\n\n');
     } else {
       res.writeHead(200,{'content-type':'application/json'});
@@ -138,6 +138,7 @@ try {
   await hint.waitFor();
   assert.equal(suggestions.length,1);
   assert.equal(suggestions[0].model,'glm-5.3-flash');
+  assert.equal(suggestions[0].max_tokens,512);
   assert.equal(suggestions[0].reasoning_effort,'minimal');
   assert.equal(suggestions[0].tools,undefined);
   assert.equal(suggestions[0].stream,true);
@@ -374,6 +375,18 @@ try {
   await page.keyboard.press('Escape');
   await settings.waitFor({state:'hidden'});
   console.log('keyboard, dismissal, disabled, mixed markdown and cross-provider consent OK');
+  await send('演示推荐截断后的诊断。');
+  await page.waitForFunction(async()=> (await window.zmConversation.diagnostic())?.code==='length');
+  assert.equal(await hint.count(),0);
+  await page.getByRole('button',{name:'工作台菜单'}).click();
+  await page.getByRole('menuitem',{name:'请求诊断'}).click();
+  const report=settings.locator('.zm-reply-diagnostic');
+  await report.getByText(/达到输出上限/).waitFor();
+  assert.doesNotMatch(await report.innerText(),/第7轮|演示推荐/);
+  await shot('reply-truncated');
+  await page.keyboard.press('Escape');
+  await settings.waitFor({state:'hidden'});
+  console.log('truncated reply hidden, diagnostic visible OK');
   if (process.env.ZMZAI_GRAPH_PERF) {
     await page.evaluate(()=>window.zmConversation.request({style:'default',suggest:false}));
     await page.waitForTimeout(500);

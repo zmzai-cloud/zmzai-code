@@ -54,7 +54,7 @@ function useZMSettingsNav(rows, onSelect) {
     'zm-go': '手机 扫码 配对',
     'zm-conversation': '对话 自动展示 mermaid 图表 手绘白板 优先使用视觉化表达 推荐下一条回复 推荐回复模型 glm-5.3-flash',
     'zm-alerts': '提醒 授权 交付 失败',
-    'zm-diagnostics': '诊断 报告 延迟',
+    'zm-diagnostics': '诊断 报告 延迟 推荐失败',
     'zm-updates': '升级 回滚',
     'zm-support': '指南 github',
   };
@@ -106,6 +106,32 @@ function ZMZAISettings({ id, title }) {
   const h = react.createElement;
   const [data, setData] = react.useState({});
   const [usage,setUsage] = react.useState([]);
+  const [report,setReport] = react.useState();
+  const [refresh,setRefresh] = react.useState(0);
+  react.useEffect(()=>{
+    if (id!=='diagnostics') return;
+    let current = true;
+    window.zmConversation.diagnostic().then(value=>{if(current)setReport(value);})
+      .catch(()=>{if(current)setReport({code:'unavailable'});});
+    return ()=>{current=false;};
+  },[id,refresh]);
+  function replySummary(r) {
+    if (r===undefined) return '正在读取推荐诊断…';
+    if (!r) return '本次启动后还没有推荐记录。';
+    const label = ({
+      pending:'正在生成', ok:'已生成可用建议', length:'达到输出上限，已丢弃截断的建议',
+      incomplete:'模型未正常结束', empty:'模型未返回正文', skip:'模型未找到合适的追问',
+      timeout:'等待超过 3 秒，已放弃', cancelled:'本轮推荐已取消', network:'网络请求失败',
+      format:'响应格式不符合要求', oversize:'响应过大', tool:'已过滤工具调用',
+      sensitive:'已过滤敏感信息', action:'已过滤操作或授权请求', restricted:'不符合用户限制',
+      repeat:'建议重复或过于笼统', consent:'未授权跨渠道，未发送', route:'没有可用的推荐模型，未发送',
+      context:'缺少必要的对话上下文，未发送', credential:'无法读取渠道凭据，未发送',
+      unavailable:'无法读取推荐诊断',
+    })[r.code] ?? (/^http-\d{3}$/.test(r.code) ? '渠道请求失败 · HTTP '+r.code.slice(5) : '未生成建议');
+    const info = [r.at && new Date(r.at).toLocaleTimeString('zh-CN'), r.provider, r.model,
+      r.elapsedMs!=null && r.elapsedMs+' ms', r.output!=null && '输出 '+r.output+' Token'];
+    return [label,info.filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+  }
   react.useEffect(()=>{
     if (id !== 'usage') return;
     let current = true;
@@ -204,10 +230,14 @@ function ZMZAISettings({ id, title }) {
       h('p', { role: 'status' }, data.taskAlerts?.supported === false ? '当前系统不支持桌面通知。'
         : '仅在 Code 窗口处于后台时提醒。请在系统设置中允许通知。通知隐藏项目名和会话内容，点按可回到原会话。'),
       h('p', null, '如需手机提醒，请在 ZMZAI Go 的「我的」中开启任务通知。')),
-    id === 'diagnostics' && card(
+    id === 'diagnostics' && h(react.Fragment, null,
+      card(row('最近一次推荐回复', '含自定义渠道。只在本次工作台运行期间保留，不含对话正文。',
+        h('button',{type:'button',onClick:()=>setRefresh(n=>n+1)},'刷新推荐诊断')),
+        h('pre',{className:'zm-settings-report zm-reply-diagnostic',role:'status'},replySummary(report))),
+      card(
       row('最近一次 Relay 请求', '只显示诊断指标，不包含正文、图片或密钥。', button('刷新', 'diagnostics')),
       h('pre', { className: 'zm-settings-report' }, data.diagnostics?.report || data.diagnostics?.error || '正在加载诊断信息…'),
-      h('div', { className: 'zm-settings-inline' }, button('复制诊断信息', 'copyReport', { disabled: !data.diagnostics?.report }), data.diagnostics?.history && button('复制图片恢复说明', 'copyHistory'))),
+      h('div', { className: 'zm-settings-inline' }, button('复制诊断信息', 'copyReport', { disabled: !data.diagnostics?.report }), data.diagnostics?.history && button('复制图片恢复说明', 'copyHistory')))),
     id === 'updates' && card(
       row('当前版本', update.current || '正在加载…', button('检查更新', 'checkUpdates')),
       row('更新状态', update.message || '尚未检查更新。', update.available && update.windows ? ask('winUpdate', '下载并重启') : update.ready ? ask('install', '重启并更新') : null),

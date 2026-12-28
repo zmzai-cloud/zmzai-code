@@ -5,7 +5,7 @@ const count = n => Number.isSafeInteger(n) && n>=0;
 
 export function createReplyService(ctx, read, generate=generateReply) {
   const current = new Map(), usage = new Map();
-  let revision = 0, unavailable = false;
+  let revision = 0, unavailable = false, latest = null;
   function measure(kind,route) {
     const {provider,model} = route;
     const key = JSON.stringify([kind,provider,model]);
@@ -19,11 +19,12 @@ export function createReplyService(ctx, read, generate=generateReply) {
       row.output += output;
     }
   }
-  function forget(id) {
+  function forget(id,reason='cancelled') {
     const item = current.get(id);
     if (!item) return;
     current.delete(id);
     clearTimeout(item.timer);
+    item.timedOut = reason==='timeout';
     item.abort.abort();
   }
   function reset() {
@@ -61,7 +62,7 @@ export function createReplyService(ctx, read, generate=generateReply) {
     item.end = event;
     item.session = session;
     item.deadline = performance.now()+3000;
-    item.timer = setTimeout(()=>forget(id),3000);
+    item.timer = setTimeout(()=>forget(id,'timeout'),3000);
     item.timer.unref();
   }
   function snapshot() {
@@ -80,13 +81,26 @@ export function createReplyService(ctx, read, generate=generateReply) {
       : routes.find(m=>m.provider===item.source?.provider && m.model===defaultReply.model)
         ?? routes.find(m=>same(m,item.source));
     const source = item.source?.provider;
-    if (!source || !route || (source!==route.provider && !selected?.crossProvider)) {
-      forget(sessionId);
+    // Replace the per-workbench report at start. Older completions only touch their own object.
+    const start = performance.now();
+    const target = route ?? selected ?? item.source;
+    const report = latest = {at:Date.now(), provider:target?.provider, model:target?.model, code:'pending'};
+    function finish(code) {
+      report.code = code;
+      report.elapsedMs = Math.round(performance.now()-start);
       return '';
     }
+    function skip(code) {
+      forget(sessionId);
+      return finish(code);
+    }
+    if (!source || !route) return skip('route');
+    if (source!==route.provider && !selected?.crossProvider) return skip('consent');
     // Even with consent, never pull earlier turns from a different source channel.
     const context = replyContext(item.session,item.end,source);
-    if (!context) { forget(sessionId); return ''; }
+    if (!context) return skip('context');
+    const interrupted = () => item.timedOut || performance.now()>=item.deadline ? 'timeout'
+      : signal.aborted || current.get(sessionId)!==item ? 'cancelled' : null;
     let row, requestNumber;
     try {
       const result = await generate(route,context,AbortSignal.any([signal,item.abort.signal]),()=>{
@@ -99,11 +113,16 @@ export function createReplyService(ctx, read, generate=generateReply) {
         meter(row,result.usage?.prompt_tokens,result.usage?.completion_tokens);
         if (requestNumber===row.requests && /^[a-f0-9-]{36}$/i.test(result.requestId)) row.requestId = result.requestId;
       }
-      if (signal.aborted || current.get(sessionId)!==item || performance.now()>=item.deadline) return '';
-      unavailable = ['http-401','http-403','http-404','http-400'].includes(result.status);
+      if (count(result.usage?.completion_tokens)) report.output = result.usage.completion_tokens;
+      const stop = interrupted();
+      if (stop) return finish(stop);
+      if (report===latest) unavailable = ['http-401','http-403','http-404','http-400'].includes(result.status);
+      // Only local validator codes and numeric HTTP status codes may enter diagnostics.
+      const failure = /^http-\d{3}$/.test(result.status) ? result.status : result.reason ?? 'empty';
+      finish(result.text ? 'ok' : failure);
       return result.text;
-    } catch {
-      return '';
+    } catch (error) {
+      return finish(interrupted() ?? (!row ? 'credential' : error instanceof SyntaxError ? 'format' : 'network'));
     } finally {
       if (current.get(sessionId)===item) forget(sessionId);
     }
@@ -111,5 +130,5 @@ export function createReplyService(ctx, read, generate=generateReply) {
   function cancel({sessionId,turn}) {
     if (current.get(sessionId)?.turn===turn) forget(sessionId);
   }
-  return { observe, reset, snapshot, suggest, cancel, usage:()=>Array.from(usage.values()) };
+  return { observe, reset, snapshot, suggest, cancel, diagnostic:()=>latest, usage:()=>Array.from(usage.values()) };
 }
