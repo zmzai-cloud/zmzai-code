@@ -12,8 +12,19 @@ import { createKeychainStore } from '../keychain-store.mjs';
 import { startDsh, terminateChild } from '../muzhi-start.mjs';
 import { checkChoice, defaultReply, readReplyStream, replyContext, replyPayload } from '../reply-model.mjs';
 import { samples } from './reply-samples.mjs';
+import { observeRelay, replyTimingSummary } from './reply-timing.mjs';
 
 const [mode,file] = process.argv.slice(2);
+if (mode==='--timing' && file) {
+  // Offline analysis only. Never restore the account or print raw records.
+  const rows=(await readFile(file,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(r=>r.status);
+  for (const [model,group] of Map.groupBy(rows,r=>r.model)) {
+    const warm=group.filter(r=>r.relay?.reused);
+    console.log(model,'请求',group.length,'复用连接',warm.length,'耗时单位 ms');
+    console.table(replyTimingSummary(group));
+  }
+  process.exit(0);
+}
 const compare=mode==='--compare';
 const live = mode==='--live' || compare;
 if (!(live && file || mode==='--mock' && !file)) throw Error('使用 --mock 或付费评测 --live <记录路径>（默认模型）或 --compare <记录路径>（三个模型）');
@@ -32,6 +43,8 @@ function* cases() {
   }
 }
 const main = 'conversation-fixture';
+const relayUrl='https://relay.zmzai.cloud/api/v1';
+const probe=live ? observeRelay(relayUrl+'/chat/completions') : null;
 let child, browser, gateway, active;
 
 function fixedContext([user,assistant]) {
@@ -58,6 +71,7 @@ async function recommend(row, payload, res) {
   try {
     let data;
     if (live) {
+      row.relay=probe.begin(start);
       const response = await fetch(gateway.url+'/relay/chat/completions',{
         method:'POST',signal:AbortSignal.any([abort.signal,AbortSignal.timeout(3000)]),redirect:'error',
         headers:{'content-type':'application/json',authorization:'Bearer '+gateway.capability,'x-zmzai-purpose':'suggestion'},
@@ -142,7 +156,7 @@ try {
   if (live) {
     const blogUrl='https://auth.zmzai.cloud';
     const store=createKeychainStore({origin:blogUrl});
-    gateway=await createBlogGateway({blogUrl,relayUrl:'https://relay.zmzai.cloud/api/v1',
+    gateway=await createBlogGateway({blogUrl,relayUrl,
       sessionStore:{get:store.get,delete:async()=>{}}});
     const {ok,catalog}=await gateway.restore();
     if (!ok || !routes.every(r=>catalog?.models.some(m=>m.model===r.model && m.allowedReasoningEfforts?.includes(r.effort))))
@@ -203,6 +217,7 @@ try {
     if (/^http-(401|402|403|429)$/.test(row.status)) break;
   }
 } finally {
+  probe?.close();
   await browser?.close();
   if(child) await terminateChild(child);
   fixture.close();
