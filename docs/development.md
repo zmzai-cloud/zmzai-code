@@ -41,12 +41,17 @@ Web 和桌面开发入口会预处理已安装的客户端资源。运行 `npm c
 node scripts/prepare-web.cjs
 node --test scripts/build-cli.test.mjs
 node scripts/build-cli.cjs 1.2.3-rc.9
+if [ -f ../zmzai-go/web/renderer/package-lock.json ]; then
+  npm ci --prefix ../zmzai-go/web/renderer --ignore-scripts
+fi
 node ../zmzai-go/web/build.mjs
 ZMZAI_CODE_ROOT="$PWD" node ../zmzai-go/verify-bridge.mjs
 ZMZAI_CODE_ROOT="$PWD" node ../zmzai-go/verify-receipts.mjs
 ```
 
 跨端脚本使用两个临时项目、本机模拟账号与模型、真实 DSH 和 Chrome。需先在 Go 的 server 目录安装依赖。通过 `RECEIPT_SHOTS` 指定本地目录可保存任务中心与手机验收卡截图。
+
+新版 Go 网页单独安装构建时使用的 Mermaid。旧版网页缺少该目录时跳过。版本组合、手机图表、草稿和双平台成品复验见 [RC6 验收](evaluation-1.3.0-rc.6.md)。
 
 1.2.3 使用 DSH `0.4.0-rc.1` 和 Go 桥接 `0.1.17`。在本机 Chrome 以临时项目和模拟模型复测。以下脚本也可以检查解压包，见 [RC10 验收](evaluation-1.2.3-rc.10.md)。
 
