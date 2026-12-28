@@ -1,5 +1,7 @@
 # 开发与验证
 
+1.3.0 的交付边界、对话偏好、跨端取舍与验收编号见[功能范围与验收标准](1.3.0-scope-and-acceptance.md)。
+
 运行 `node scripts/dsh-watch.mjs` 可只读查询 DSH 版本、GitHub 发布记录、两种讨论榜单和重点跟进帖。需要能访问公共 npm 仓库，并已登录 GitHub CLI。参见[上游变更与验证记录](dsh-followup-2026-12-27.md)。
 
 ## 环境要求
