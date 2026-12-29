@@ -34,12 +34,23 @@ def render():
     rel = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))
     version, site = rel['version'], rel['site_url']
     available = bool(version)
+    # Match each numeric component of the stable tag in scripts/release.mjs.
+    component = r'(?:0|[1-9][0-9]{0,7})'
+    if available and not re.fullmatch(r'\.'.join([component] * 3), version):
+        raise ValueError('官网只接受正式版本号')
+    stable = tuple(map(int, version.split('.'))) if available else ()
     if not available:
         rel.update(release_date="", release_note="", size=0)
 
     def template(name):
         content = re.sub(r'<!-- available -->(.*?)<!-- waiting -->(.*?)<!-- end -->',
                          lambda m: m[1] if available else m[2], read(name), flags=re.S)
+        # A website refresh can still target the previous stable release.
+        content = re.sub(r'<!-- since (\d+\.\d+\.\d+) -->\n(.*?)<!-- end since -->\n',
+                         lambda m: m[2] if stable >= tuple(map(int, m[1].split('.'))) else '',
+                         content, flags=re.S)
+        if '<!-- since' in content or '<!-- end since' in content:
+            raise ValueError(f'{name} 版本区段格式错误')
         return Template(content)
 
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'

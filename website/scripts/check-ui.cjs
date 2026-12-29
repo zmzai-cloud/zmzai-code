@@ -28,6 +28,15 @@ async function check() {
     for (const route of paths) {
       await page.goto(host + route);
       await page.evaluate(() => document.fonts.ready);
+      const preview = page.locator('img[src="/diagram-1.3.png"]');
+      if (await preview.count()) {
+        assert(await preview.isVisible(), route + ' diagram is hidden');
+        assert(await preview.evaluate(async img => {
+          await img.decode();
+          return img.alt.trim() && img.width > 0 && img.naturalWidth === 681 &&
+            img.naturalHeight === 218 && img.closest('a')?.href === img.src;
+        }), route + ' diagram failed to load or has no description or full-size link');
+      }
       for (const width of [320, 390, 768, 841, 1024, 1440]) {
         await page.setViewportSize({width, height: 900});
         const layout = await page.evaluate(() => {

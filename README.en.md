@@ -45,6 +45,16 @@ Most AI coding setups either lock you inside a proprietary IDE fork or run opaqu
 - **Track usage** — Check token counts after each turn and view your Relay balance and tool usage in the app. Paid Relay tools are billed separately. Custom providers apply their own rates.
 - **Safe updates & rollback**: macOS builds verify signature manifests, byte lengths, and SHA-512 before applying updates and keep the previous version for rollback.
 
+## Desktop preview for 1.3.0
+
+![Example project queue in the desktop candidate. A successful task advances the queue. A failure or interruption pauses it for review.](website/diagram-1.3.png)
+
+Search for an earlier answer in Task Center, zoom in on its Mermaid diagram, switch to a hand-drawn style, copy the image or read the source. The example above comes from the candidate workbench. See the [latest stable release](https://github.com/zmzai-cloud/zmzai-code/releases/latest) for current downloads.
+
+Suggested replies are on by default. If a suggestion appears in the empty input, click it or press Tab to edit the draft, then send it yourself. The app saves the latest pending suggestion on this device. Generating a suggestion can send relevant text from the last two turns and applicable instructions to the selected provider. You may incur charges even if you ignore the suggestion. Turn it off or change the model under Settings → Conversation. Switching providers requires your confirmation.
+
+On a paired phone, ZMZAI Go supports checking progress, continuing a conversation and reviewing approval requests. Use the desktop for diagrams and suggested replies. See the [Quick Start](https://code.zmzai.cloud/en/features.html) for the stable version.
+
 ## Real-World Verification
 
 We run ZMZAI Code on its own updater module: restricted to test files only, with network and publish disabled, asked to add a test ensuring rollback to a version higher than current is rejected. It wrote the test and all 11 cases passed outside the workbench. See four full project evaluation logs in [docs/evaluation-1.0.0.md](docs/evaluation-1.0.0.md).
