@@ -7,6 +7,7 @@
 <p align="center">中文桌面 AI 编程工作台：打开本地项目，用中文交代任务，让它在工作区里读代码、改文件、看差异、跑测试。</p>
 
 <p align="center">
+  <a href="README.en.md"><strong>English</strong></a> ·
   <a href="https://code.zmzai.cloud">官网</a> ·
   <a href="https://github.com/zmzai-cloud/zmzai-code/releases">下载</a> ·
   <a href="https://code.zmzai.cloud/features.html">快速上手</a> ·
@@ -14,7 +15,7 @@
   <a href="https://github.com/zmzai-cloud/zmzai-code/issues">反馈问题</a>
 </p>
 
-<p align="center">macOS Apple Silicon · Windows x64</p>
+<p align="center">Apache-2.0 开源 · macOS Apple Silicon · Windows x64</p>
 
 ![ZMZAI Code 工作台：在更新管理项目中补充回滚拒绝测试，11 个用例全部通过](website/workbench.png)
 
@@ -26,6 +27,15 @@
 - **macOS 与 Windows 桌面端**：原生窗口应用，支持 Apple Silicon Mac 和 Windows x64。会话、项目路径和工作区配置都保存在本机。
 - **ZMZAI Go，从手机继续**：手机打开 go.zmzai.cloud 登录同一账号、输入电脑上的配对码，就能查看会话、跟进进度、继续对话、处理授权。模型调用和计费仍在电脑上，手机不接触密钥；远程终端不开放。
 - **更新与回滚**：macOS 自动检查、下载并在退出时安装更新，保留上一版回滚点；安装前核对签名清单、文件长度和 SHA-512。
+
+## 与常见 AI 编程工具的差异
+
+| 维度 | ZMZAI Code（开源） | Cursor / Windsurf | 纯终端 Coding Agent |
+| :--- | :--- | :--- | :--- |
+| **开源协议** | **Apache-2.0 开源可审计** | 闭源商业软件 | 部分开源 |
+| **交互与审查** | **独立桌面端：可视化逐处审 Diff + 命令/目录显式授权** | 绑定整套 IDE 分叉 | 终端纯文本输出 |
+| **离开电脑继续** | **内置 ZMZAI Go：手机扫码配对查进度、审批授权（密钥留本机）** | 无原生配套 | 需自行配 SSH / 远程套壳 |
+| **模型与成本** | 统一 Relay 多模型路由 + 按任务透明展示 Token 与工具调用明细 | 固定月费订阅套餐 | 自行管理各家 Key |
 
 ## 实机记录
 
@@ -65,6 +75,10 @@ node scripts/packaged-smoke.cjs
 ```
 
 数据目录隔离、真机升级测试与发布流程见 [docs/development.md](docs/development.md) 和 [docs/releases.md](docs/releases.md)；官网维护见 [website/README.md](website/README.md)。
+
+## 参与贡献与开源协议
+
+欢迎提交 Issue 与 PR，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。本项目采用 [Apache-2.0](LICENSE) 开源协议。
 
 ## 开源说明
 
