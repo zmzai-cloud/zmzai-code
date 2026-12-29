@@ -111,7 +111,13 @@ try {
     await page.keyboard.insertText(text);
     await editor.press('Enter');
   };
-  if (process.argv.includes('--restore')) {
+  if (process.argv[2] === '--review-visual') {
+    const { review } = await import('./visual-evaluation.mjs');
+    await review(page, process.argv[3]);
+    assert.deepEqual([requests.length, suggestions.length], [0, 0]);
+  } else if (process.argv.includes('--composition')) {
+    await verifyComposition(page, send, editor);
+  } else if (process.argv.includes('--restore')) {
     await verifyRestore(page,start,send,editor);
   } else await verifyExisting(page,send,editor);
   assert.deepEqual(errors, []);
@@ -124,6 +130,70 @@ try {
   fixture.close();
   fixture.closeAllConnections();
   await rm(base, {recursive:true,force:true,maxRetries:3});
+}
+
+// Exercise Chromium's actual composition pipeline, without changing the user's
+// system input source. OS candidate windows still require native verification.
+async function verifyComposition(page, send, editor) {
+  const cdp = await page.context().newCDPSession(page);
+  const hint = page.locator('.zm-next-reply');
+  const compose = text => cdp.send('Input.imeSetComposition', {
+    text, selectionStart: text.length, selectionEnd: text.length,
+  });
+  const text = () => editor.evaluate(el => el.textContent);
+  await page.evaluate(() => {
+    window.inputTrace = [];
+    for (const name of ['compositionstart', 'compositionend', 'keydown']) {
+      document.addEventListener(name, e => {
+        // CDP reports compositionend as synthetic even when the composition
+        // started in Blink. Verify final text independently after each end.
+        if ((e.isTrusted || e.type === 'compositionend') && e.target.closest('[data-composer-input]')) {
+          window.inputTrace.push([e.type, e.code, e.isComposing, e.keyCode]);
+        }
+      }, true);
+    }
+  });
+  await send('用中文列出恢复步骤');
+  await hint.waitFor();
+  await editor.focus();
+  await compose('zhong');
+  await hint.waitFor({state: 'hidden'});
+  const marked = await text();
+  assert.match(marked, /^zhong\u200b?$/); // Lexical may append a composition sentinel.
+  for (const key of ['ArrowDown', 'Tab', 'Escape', 'Enter']) {
+    await cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', code: key, key, windowsVirtualKeyCode: 229});
+    await cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', code: key, key, windowsVirtualKeyCode: 229});
+    assert.equal(await text(), marked, key);
+  }
+  await compose('中');
+  await compose('');
+  assert.equal(await text(), '');
+  assert.equal(await hint.count(), 0);
+  await compose('zhongwen');
+  await compose('中文');
+  await cdp.send('Input.insertText', {text: '中文'});
+  assert.equal(await text(), '中文');
+  const trace = await page.evaluate(() => window.inputTrace);
+  assert.deepEqual(trace.filter(e => e[0].startsWith('composition')).map(e => e[0]),
+    ['compositionstart', 'compositionend', 'compositionstart', 'compositionend']);
+  assert.deepEqual(trace.filter(e => e[0] === 'keydown' && e[2] && e[3] === 229).map(e => e[1]),
+    ['ArrowDown', 'Tab', 'Escape', 'Enter']);
+  const graph = page.locator('.zm-graph img').first();
+  await graph.waitFor();
+  await page.context().setOffline(true);
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({colorScheme, contrast:'more', forcedColors:'active'});
+    await page.waitForFunction(dark => window.zmConversation.read().dark === dark, colorScheme === 'dark');
+    await page.waitForFunction(() => document.querySelector('.zm-graph img')?.naturalWidth > 0);
+    assert.equal(await text(), '中文');
+  }
+  await page.context().setOffline(false);
+  await page.getByRole('button', {name: /连接中断/}).waitFor({state:'hidden', timeout:30000});
+  assert.equal(await text(), '中文');
+  assert.equal(await page.locator('[data-chat-flow-kind="user"]').count(), 1);
+  assert.equal(requests.length, 1);
+  assert.equal(suggestions.length, 1);
+  console.log('Chromium composition: cancel, commit, 4 IME keys, offline graph + draft OK. 1 answer / 1 suggestion');
 }
 
 async function verifyExisting(page,send,editor) {
@@ -164,6 +234,11 @@ async function verifyExisting(page,send,editor) {
   assert.ok(suggestions[0].messages.at(-1).content.includes('几个项目一起排队'));
   assert.ok(!suggestions[0].messages.at(-1).content.includes('flowchart'));
   await shot('default');
+  // Capture just the packaged graph and its controls. The full fixture includes
+  // a synthetic model name and usage counters that do not belong in the guide.
+  if (process.env.ZMZAI_PREVIEW_SHOTS) {
+    await graph.screenshot({path: join(process.env.ZMZAI_PREVIEW_SHOTS, 'diagram.png'), animations: 'disabled'});
+  }
   console.log('first graph ms',await page.evaluate(()=>window.renderTimes[0]));
   await page.getByRole('button',{name:'复制',exact:true}).last().click();
   await page.waitForFunction(original=>window.copied===original, reply);
