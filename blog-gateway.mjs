@@ -7,6 +7,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { validateArtifact, validArtifactLink } from './artifact-share.mjs';
 import { relayModelChoices } from './relay-model-refresh.mjs';
+import { omitVisualGuidance } from './visual-guidance.mjs';
 
 function endpoint(value, allowLoopbackHttp) {
   const url = new URL(value);
@@ -75,9 +76,14 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   let tools = [], mcpCalls = 0, mcpMicros = 0;
   let address, requests = 0, activeStreams = 0, assistedNames = new Set();
   let latest = null, sessionGeneration = 0, knownModels = new Set();
+  // A login can change while the old workbench is still draining. Only
+  // provisional suggestions are tied to this signal, never main replies.
+  let suggestions = new AbortController();
   const diagnostics = () => latest?.snapshot() ?? null;
   function resetSession() {
     sessionGeneration++;
+    suggestions.abort();
+    suggestions = new AbortController();
     latest = null; knownModels.clear(); assistedNames.clear(); customVisionCache.clear();
     cookie = null; visionCache = null; tools = []; mcpCalls = mcpMicros = 0;
     notify(onImageHistory, { compacted: [], restored: [], missing: [] });
@@ -294,6 +300,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       }
       const pathChat = pathCapability && req.url === `${pathBase}/chat/completions` && req.method === 'POST';
       const headerChat = req.url === '/relay/chat/completions' && req.method === 'POST';
+      const suggestion = !pathChat && req.headers['x-zmzai-purpose'] === 'suggestion';
       // 自定义 provider 代理：/custom/<name>/chat/completions（仅注册过的 provider）。
       // 与 Relay 路径同构：textOnly 模型的带图请求先经辅助识图（reader 为该 provider
       // 目录中多模态的模型，由 vision.mjs 的 targets 声明），再转发上游。
@@ -305,6 +312,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
         onActivity(++activeStreams);
         res.once('close', () => onActivity(--activeStreams));
         const controller = new AbortController();
+        const signal = suggestion ? AbortSignal.any([controller.signal,suggestions.signal]) : controller.signal;
         res.once('close', () => { if (!res.writableFinished) controller.abort(); });
         const forward = (body, signal) => fetch(`${provider.baseURL}/chat/completions`, {
           method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
@@ -316,7 +324,11 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
         try {
           const chunks = []; let size = 0;
           for await (const chunk of req) { size += chunk.length; if (size > 64 * 1024 * 1024) throw new VisionError(413, '请求过大，请减少图片数量或压缩图片'); chunks.push(chunk); }
-          const raw = Buffer.concat(chunks);
+          let raw = Buffer.concat(chunks);
+          if (req.headers['x-zmzai-internal'] === '1') {
+            const payload = JSON.parse(raw.toString());
+            if (omitVisualGuidance(payload)) raw = Buffer.from(JSON.stringify(payload));
+          }
           if (raw.includes('image_url')) {
             const payload = JSON.parse(raw.toString());
             if (needsVision(payload?.model)) {
@@ -342,7 +354,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
           if (error instanceof VisionError) { res.writeHead(error.status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: error.message })); return; }
           res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":"请求体不是有效的 JSON"}'); return;
         }
-        const response = await forward(body, controller.signal);
+        const response = await forward(body, signal);
         if (res.destroyed) { await response.body?.cancel(); return; }
         const out = { 'cache-control': 'no-store' };
         for (const name of ['content-type', 'retry-after', 'x-request-id']) { const value = response.headers.get(name); if (value) out[name] = value; }
@@ -359,12 +371,12 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       const generation = sessionGeneration;
       const current = () => active === cookie && generation === sessionGeneration;
       // Pin the latest by arrival, not completion. Late responses only mutate their own trace.
-      const suggestion = headerChat && req.headers['x-zmzai-purpose'] === 'suggestion';
       trace = createDiagnostics();
       if (!suggestion) latest = trace;
       onActivity(++activeStreams);
       res.once('close', () => onActivity(--activeStreams));
       const controller = new AbortController();
+      const signal = suggestion ? AbortSignal.any([controller.signal,suggestions.signal]) : controller.signal;
       res.once('close', () => {
         if (!res.writableFinished) { trace.finish('cancelled'); controller.abort(); }
       });
@@ -396,6 +408,9 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
       chunks.length = 0;
       let payload = parseBody(body);
       checkMessageSize(payload);
+      if (headerChat && req.headers['x-zmzai-internal'] === '1' && omitVisualGuidance(payload)) {
+        body = JSON.stringify(payload);
+      }
       const { messages, compacted, restored, missing } = compactImageHistory(payload?.messages ?? [], { descriptions: visionCache });
       if (latest === trace) notify(onImageHistory, { compacted: [...compacted], restored: [...restored], missing: [...missing] });
       if (missing.length) throw new VisionError(400, '未找到要恢复的历史图片，请重新上传原图');
@@ -413,7 +428,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
         });
         if (rewritten !== body) { body = rewritten; payload = parseBody(body); }
       }
-      const response = await send(body, payload, controller.signal);
+      const response = await send(body, payload, signal);
       if (res.destroyed) { await response.body?.cancel(); return; }
       const out = { 'cache-control': 'no-store' };
       for (const name of ['content-type', 'retry-after']) { const value = response.headers.get(name); if (value) out[name] = value; }

@@ -4,9 +4,12 @@ import { z } from 'zod';
 import { openReplyCache } from './reply-cache.mjs';
 import { createReplyService } from './reply-service.mjs';
 import { defaultReply } from './reply-model.mjs';
+import { visualGuidance, markInternalRequest } from './visual-guidance.mjs';
+
+export { visualGuidance };
 
 export const name = 'zmzai-conversation';
-export const inject = ['connection', 'systemPrompt', 'agentPresets', 'sessionProjections', 'settings', 'credentials'];
+export const inject = ['connection', 'systemPrompt', 'agentPresets', 'sessionProjections', 'settings', 'credentials', 'sessions'];
 
 // Distinguish an actual answer from tool-only turns, cancellations and autonomous jobs.
 // Neither the checkpoint nor the browser projection needs to contain the answer text.
@@ -35,14 +38,6 @@ export const replyProjection = {
   },
   wire: { summary: false, viewSchema: replyState, view: state => state },
 };
-
-export const visualGuidance = [
-  '视觉表达偏好仅用于面向用户的最终回答。用户和项目指定的格式优先。工具参数、结构化输出、标题、压缩摘要、内部子任务和推荐回复均忽略本偏好。',
-  '简单问答、简短修改和执行结果直接回答，不画图。单纯比较方案优先用 Markdown 表格。',
-  '解释多步流程、角色交互、状态变化、架构或对象关系时，先画一张能回答问题的图。回答第一行只写 ```mermaid，前面不写标题、引言、结论或空行。闭合代码块后再用几句话说明关键条件和例外，不逐节点复述。',
-  '沿用问题中的对象和语境，核对箭头方向、分支条件和汇合点。区分用户确认与自动执行，不虚构权限、重试或状态。实现不确定时，只画可确认的关系或将通用示例标明为示例，不把假设当作产品行为。',
-  '流程和依赖优先用 flowchart LR，多角色交互用 sequenceDiagram，生命周期用 stateDiagram-v2。用简短的英文标识符和用户语言的标签，流程图节点文字用双引号包裹。保持图小而完整，不添加配色、初始化指令、链接或 HTML。',
-].join('\n');
 
 const options = z.strictObject({
   guide: z.boolean(),
@@ -81,6 +76,10 @@ export async function apply(ctx) {
   const replies = createReplyService(ctx,()=>prefs,undefined,cache);
   ctx.on('session/event',replies.observe);
   ctx.effect(()=>async()=>{ replies.reset(); await cache.flush(); },'zmzai: abort pending suggestions');
+  ctx.on('llm-pi-ai/request-headers', (request, headers, next) => {
+    markInternalRequest(request, headers, ctx.sessions, process.env.ZMZAI_RELAY_GATEWAY_URL);
+    return next();
+  });
   ctx.systemPrompt.section({
     name: 'zmzai:visual-guidance',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX') - 1,

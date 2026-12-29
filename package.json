@@ -97,6 +97,7 @@
       "task-projection.mjs",
       "task-queue.mjs",
       "conversation-options.mjs",
+      "visual-guidance.mjs",
       "reply-cache.mjs",
       "reply-model.mjs",
       "reply-service.mjs",

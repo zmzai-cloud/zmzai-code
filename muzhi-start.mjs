@@ -154,7 +154,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     }] }] : []),
     { insert: [{ id: 'zmzai-relay-model-refresh', name: pathToFileURL(join(root, 'relay-model-refresh.mjs')).href }] },
     { insert: [{ id: 'zmzai-task-projection', name: pathToFileURL(join(root, 'task-projection.mjs')).href, inject: ['sessionProjections'] }] },
-    { insert: [{ id: 'zmzai-conversation', name: pathToFileURL(join(root, 'conversation-options.mjs')).href, inject: ['connection', 'systemPrompt', 'agentPresets', 'sessionProjections', 'settings', 'credentials'] }] },
+    { insert: [{ id: 'zmzai-conversation', name: pathToFileURL(join(root, 'conversation-options.mjs')).href, inject: ['connection', 'systemPrompt', 'agentPresets', 'sessionProjections', 'settings', 'credentials', 'sessions'] }] },
     { insert: [{ id: 'zmzai-task-queue', name: pathToFileURL(join(root, 'task-queue.mjs')).href, inject: ['connection', 'sessionController', 'workspaceRegistry', 'sessionProjections', 'typertGateway'] }] },
     ...(repair ? [{ insert: [repair] }] : []),
     ...extraPatch,

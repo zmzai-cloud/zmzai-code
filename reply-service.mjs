@@ -5,6 +5,9 @@ const count = n => Number.isSafeInteger(n) && n>=0;
 
 export function createReplyService(ctx, read, generate=generateReply, cache) {
   const current = new Map(), usage = new Map();
+  // DSH appends in sequence on one Session object. Keep the cursor beyond
+  // ticket consumption and preference changes, but not beyond the Session.
+  const lastSeq = new WeakMap();
   let revision = 0, unavailable = false, latest = null;
   function measure(kind,route) {
     const {provider,model} = route;
@@ -37,6 +40,9 @@ export function createReplyService(ctx, read, generate=generateReply, cache) {
   }
   function observe(session,event) {
     if (!session || ['subagent','side'].includes(session.header?.origin)) return;
+    if (!count(event.seq) || event.seq < (session.firstLiveSeq ?? 0) ||
+        event.seq <= (lastSeq.get(session) ?? -1)) return;
+    lastSeq.set(session,event.seq);
     const {type,data} = event;
     const id = session.id;
     if (type==='turn/start') {

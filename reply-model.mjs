@@ -27,7 +27,7 @@ export function replyModels(ctx) {
       if (!item?.id || typeof item.id !== 'string') continue;
       const effort = ['minimal','low','medium','high','xhigh','max'].find(e => item.reasoningEfforts?.[e]);
       routes.push({
-        provider, model:item.id, label:config.displayName || provider, effort,
+        provider, model:item.id, label:config.displayName || provider, effort, local,
         endpoint: url.href.replace(/\/$/, '') + '/chat/completions',
         key: async () => local ? process.env.ZMZAI_RELAY_API_KEY : (await ctx.credentials.resolve(ref))?.value,
       });
@@ -206,7 +206,7 @@ export async function generateReply(route, context, signal, onStart = () => {}) 
   const key = await route.key();
   signal.throwIfAborted();
   if (!key) throw Error('missing credential');
-  const relay = route.provider === defaultReply.provider;
+  const gateway = route.provider === defaultReply.provider || route.local;
   const body = replyPayload(route,context);
   onStart();
   const request = new AbortController();
@@ -214,17 +214,17 @@ export async function generateReply(route, context, signal, onStart = () => {}) 
   signal.addEventListener('abort',cancel,{once:true});
   try {
     signal.throwIfAborted();
-    return await fetchReply(route,context,body,relay,key,request.signal);
+    return await fetchReply(route,context,body,gateway,key,request.signal);
   } finally {
     signal.removeEventListener('abort',cancel);
   }
 }
 
-async function fetchReply(route,context,body,relay,key,signal) {
+async function fetchReply(route,context,body,gateway,key,signal) {
   const response = await fetch(route.endpoint, {
     method:'POST', redirect:'error', signal,
     headers:{ 'content-type':'application/json', authorization:'Bearer '+key,
-      ...(relay ? { 'x-zmzai-purpose':'suggestion' } : {}) },
+      ...(gateway ? { 'x-zmzai-purpose':'suggestion' } : {}) },
     body:JSON.stringify(body),
   });
   const requestId = response.headers.get('x-request-id');
