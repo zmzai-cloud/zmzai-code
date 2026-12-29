@@ -274,6 +274,48 @@ test('会话菜单支持列表和搜索中的右键、更多按钮及归档恢�
   await page.getByText('检查项目说明',{exact:true}).waitFor();
 });
 
+// 同时检查工作台请求、模型用量和界面，让“推荐功能未启用”或“发出后丢弃”也能被发现。
+async function watchSuggestions(page) {
+  await page.waitForFunction(() => window.zmConversation?.read().ready);
+  assert.equal(await page.evaluate(() => window.zmConversation.read().suggest), true);
+  let requests = 0;
+  page.on('request', req => {
+    if (req.url().endsWith('/api/zmzai.conversation') && req.postDataJSON()?.action === 'suggest') requests++;
+  });
+  return async () => {
+    assert.equal(await page.locator('.zm-next-reply').count(), 0);
+    const usage = await page.evaluate(() => window.zmConversation.usage());
+    assert.deepEqual(usage.filter(row => row.kind === 'suggestion'), []);
+    assert.equal(requests, 0);
+  };
+}
+
+for (const scenario of [
+  {
+    name: 'ask_user_question', prompt: '请我选择归档方式',
+    args: {questions:[{id:'pick',question:'请选择归档方式',options:[
+      {label:'本地',description:'仅本机'}, {label:'跳过',description:'不保存'},
+    ]}]},
+    waiting: page => page.locator('[data-question-key]'),
+  },
+  {
+    name: 'exit_plan_mode', prompt: '/plan 提交一个只读方案供审阅',
+    args: {plan:'# 核对订单金额\n\n只读取本地用例，不修改文件。'},
+    waiting: page => page.locator('[data-plan-review-key]'),
+  },
+]) test('等待用户确认期间不请求或展示推荐回复 · '+scenario.name, {skip:!process.env.WEB_SMOKE, timeout:60000}, async t=>{
+  const mock = await fixture(t, scenario);
+  const {page,send} = await openWorkbench(t, mock);
+  const check = await watchSuggestions(page);
+  await send(scenario.prompt);
+  const pending = scenario.waiting(page);
+  await pending.waitFor({timeout:15000});
+  assert.ok(mock.tools.includes(scenario.name));
+  await check();
+  assert.ok(await pending.isVisible());
+  assert.equal(mock.messages.length,0);
+});
+
 test('审批卡独立于项目标题排版，窄窗口中的长说明和多行命令不溢出',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
   const justification = '目标目录 D:\\项目\\示例 位于工作区之外，需要临时访问以核对三个项目文件的校验值。';
   const command = "echo '仅测试排版'\necho '" + 'abcd'.repeat(80) + "'";
@@ -281,6 +323,7 @@ test('审批卡独立于项目标题排版，窄窗口中的长说明和多行�
     description:'测试审批卡换行', command, justification, sandbox_permissions:'danger-full-access',
   }});
   const {page,send} = await openWorkbench(t, mock);
+  const check = await watchSuggestions(page);
   const home = page.locator('[data-content-phase="hero"]');
   const workspace = home.getByRole('button', { name: '选择工作区', exact: true });
   assert.ok(await workspace.isVisible());
@@ -316,6 +359,7 @@ test('审批卡独立于项目标题排版，窄窗口中的长说明和多行�
     assert.deepEqual(layout,{font:'15px',line:24,overlap:false,overflow:false,whiteSpace:'pre-wrap'});
     assert.ok(await card.getByRole('button',{name:'允许一次'}).isVisible());
   }
+  await check();
   await card.getByRole('button',{name:'拒绝',exact:true}).click();
 });
 

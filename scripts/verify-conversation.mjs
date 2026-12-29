@@ -432,7 +432,11 @@ async function verifyRestore(page,start,send,editor) {
   const switchTo=async key=>{
     await page.locator('[data-row-key="'+key+'"]').click();
     await page.waitForFunction(([sel,id])=>document.querySelector(sel)?.dataset.rowKey===id,[selected,key]);
-    await page.getByText(reply,{exact:true}).last().waitFor();
+    // 两个会话的回答相同。侧栏先选中时，旧正文和编辑器可能还挂在页面上。
+    const id=key.slice('session:'.length);
+    const content=page.locator('[data-conversation-session="'+id+'"]');
+    await content.getByText(reply,{exact:true}).last().waitFor();
+    await content.locator('[data-composer-session="'+id+'"] [data-composer-input][contenteditable=true]').waitFor();
   };
   const getHint=async()=>{
     await hint.waitFor();
@@ -443,8 +447,17 @@ async function verifyRestore(page,start,send,editor) {
     await page.goto('about:blank');
     await terminateChild(child);
     const next=await start();
-    await page.goto(next.url);
-    await page.waitForFunction(()=>window.zmConversation?.read().ready);
+    // 默认会话的编辑器可以先于历史快照就绪。此时切走会在侧栏仍打开引用时释放它。
+    const history=page.waitForEvent('websocket',{timeout:30000}).then(socket=>
+      socket.waitForEvent('framereceived',{timeout:30000,predicate:({payload})=>{
+        if (typeof payload!=='string' || !payload.includes('"snapshot"')) return false;
+        const {value}=JSON.parse(payload);
+        return value?.type==='snapshot' && !!value.header?.id;
+      }}));
+    const [{payload}]=await Promise.all([history,page.goto(next.url)]);
+    await page.waitForFunction(id=>window.zmConversation?.read().ready &&
+      document.querySelector('[data-composer-session="'+id+'"] [data-composer-input][contenteditable=true]'),
+      JSON.parse(payload).value.header.id, {timeout:30000});
     await switchTo(key);
   };
   const noHint=async()=>{
