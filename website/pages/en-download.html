@@ -13,7 +13,9 @@ ${sha256}
 
 Windows x64 (${win_filename}):
 ${win_sha256}</code></pre>
-  <p>Note: macOS builds are not yet notarized with an Apple Developer ID, so Gatekeeper may ask for confirmation on first launch.</p>
+  <p>On macOS, unzip the app and move it to Applications. The build is ad hoc signed and is not notarized. Gatekeeper may block it on first launch.</p>
+  <p>On Windows, extract the entire ZIP into its own folder and run <code>ZMZAI Code.exe</code>. The portable build is unsigned. After quitting, sign in again on the next launch.</p>
+  <p><a href="/en/features.html#install">Sign in</a> with a ZMZAI account that has access to a Relay model.</p>
   <a class="link" href="${tag}">Release notes for v${version} ↗</a>
 <!-- waiting -->
   <span class="kicker">ZMZAI Code · macOS &amp; Windows</span>

@@ -6,7 +6,8 @@ const path = require('node:path');
 const release = require('../release.json');
 const host = process.env.SITE_URL || 'http://127.0.0.1:47419';
 const output = path.resolve(__dirname, '../_archive/checks');
-const paths = ['/', '/features.html', '/why.html', '/roadmap.html', '/changelog.html', '/download.html', '/404.html'];
+const paths = ['/', '/features.html', '/why.html', '/roadmap.html', '/changelog.html', '/download.html', '/404.html',
+  '/en/', '/en/features.html', '/en/why.html', '/en/roadmap.html', '/en/download.html'];
 
 async function check() {
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome', args: ['--disable-gpu'] });
@@ -33,13 +34,17 @@ async function check() {
           const root = document.documentElement;
           return { overflow: root.scrollWidth - root.clientWidth,
             navHeight: document.querySelector('header').offsetHeight,
+            clipped: [...document.querySelectorAll('.actions .button')].filter(el =>
+              el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent.trim()),
             current: document.querySelectorAll('[aria-current=page]').length };
         });
         assert.equal(layout.overflow, 0, route + ' overflow ' + width);
         assert(layout.navHeight < 90, route + ' wrapped header ' + width);
+        assert.deepEqual(layout.clipped, [], route + ' button overflow ' + width);
         assert.equal(layout.current, route === '/404.html' ? 0 : 1);
         if ([390,1440].includes(width)) {
-          const name = route === '/' ? 'home' : path.basename(route, '.html');
+          const name = (route.startsWith('/en/') ? 'en-' : '') +
+            (route.endsWith('/') ? 'home' : path.basename(route, '.html'));
           const height = await page.evaluate(() => document.documentElement.scrollHeight);
           await page.setViewportSize({width, height});
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -47,6 +52,20 @@ async function check() {
         }
       }
     }
+    await page.goto(host + '/features.html');
+    await page.locator('nav a[hreflang="en"]').click();
+    await page.waitForURL(host + '/en/features.html');
+    await page.locator('nav a[hreflang="zh-CN"]').click();
+    await page.waitForURL(host + '/features.html');
+    await page.goto(host + '/en/');
+    const copy = page.locator('[data-copy="read"]');
+    await copy.click();
+    assert.equal(await page.evaluate(() => window.lastCopied), await page.locator('#read').textContent());
+    assert.match(await copy.textContent(), /Copied/);
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error('denied'); }; });
+    await copy.click();
+    assert.match(await copy.textContent(), /manually/);
+    assert.equal(await page.evaluate(() => getSelection().toString()), await page.locator('#read').textContent());
     await page.goto(host + '/');
     await page.getByRole('tab', { name:'代码变更' }).press('ArrowRight');
     assert(await page.locator('#tests').isVisible());
@@ -117,7 +136,7 @@ async function check() {
       assert(await plain.locator(item).isVisible(), item+' unavailable without scripts');
     }
     assert.deepEqual(errors, []);
-    console.log('通过 7 页 × 6 种宽度、移动菜单、任务切换、复制、下载锚点、FAQ 和无脚本回退');
+    console.log('通过 %d 页 × 6 种宽度、语言切换、移动菜单、任务切换、复制、下载锚点、FAQ 和无脚本回退', paths.length);
   } finally {
     await browser.close();
   }

@@ -10,10 +10,10 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> ·
-  <a href="https://code.zmzai.cloud">Website</a> ·
+  <a href="https://code.zmzai.cloud/en/">Website</a> ·
   <a href="https://github.com/zmzai-cloud/zmzai-code/releases/latest">Download</a> ·
-  <a href="https://code.zmzai.cloud/features.html">Quick Start</a> ·
-  <a href="https://code.zmzai.cloud/roadmap.html">FAQ & Roadmap</a> ·
+  <a href="https://code.zmzai.cloud/en/features.html">Quick Start</a> ·
+  <a href="https://code.zmzai.cloud/en/roadmap.html">FAQ</a> ·
   <a href="https://github.com/zmzai-cloud/zmzai-code/issues">Issues</a>
 </p>
 
@@ -34,15 +34,15 @@ Most AI coding setups either lock you inside a proprietary IDE fork or run opaqu
 | **License & Transparency** | **Apache-2.0 open source** | Proprietary closed-source | Mixed (some open source) |
 | **Local-First Workspace** | Local files, local diffs, local command execution | Local files + proprietary cloud features | Local files |
 | **Visual Diff & Command Approval** | **Built-in GUI diff review + explicit directory/command approval** | IDE-integrated | Terminal text output |
-| **Mobile Handoff (ZMZAI Go)** | **Continue sessions & approve actions from phone (`go.zmzai.cloud`), keys stay on desktop** | Not built-in | Requires custom SSH / third-party wrapper |
-| **Model & Cost Visibility** | Unified Relay multi-model routing + per-task token & tool-call breakdown | Fixed vendor subscription tiers | BYOK / provider API |
+| **Mobile Handoff (ZMZAI Go)** | **Continue sessions and approve actions from a paired phone without sharing model API keys with it** | Not built-in | Requires custom SSH / third-party wrapper |
+| **Model & Cost Visibility** | Tokens per turn, Relay balance and tool usage | Fixed vendor subscription tiers | BYOK / provider API |
 
 ## Key Features
 
-- **Local repository, natural language tasks**: Start read-only (`"Read this repo, list entrypoints and test commands, don't edit files yet"`), then move to bug fixes, refactors, and test generation. All files, diffs, and commands run locally.
-- **Inspectable execution & verifiable receipts**: Every run surfaces file diffs, command output, and test results. Destructive or elevated commands require explicit approval; interrupting a run preserves already-written edits cleanly.
-- **Continue from your phone with ZMZAI Go**: Pair `go.zmzai.cloud` on mobile with your desktop pairing code to monitor progress, reply, and approve pending commands while away from your desk. Model calls, billing, and API keys stay strictly on your computer; remote arbitrary shell is disabled.
-- **Unified models & transparent usage**: Sign in with a ZMZAI account to select Relay models and reasoning effort, with clear balance, token usage, and tool-call breakdowns.
+- **Local projects** — File edits and commands run on your computer. Model requests can include prompts, code and command output. The desktop sends them through Relay or to your configured provider.
+- **Review changes** — Inspect diffs, command output and test results. When prompted, check the command and directory before approving. Stopping a task leaves changes already written to disk.
+- **Continue from your phone** — Sign in to [ZMZAI Go](https://go.zmzai.cloud/pair) with the same account and enter the desktop pairing code. Keep the computer online to review progress, reply and handle approvals. The desktop sends model requests. Your phone receives neither model API keys nor terminal access.
+- **Track usage** — Check token counts after each turn and view your Relay balance and tool usage in the app. Paid Relay tools are billed separately. Custom providers apply their own rates.
 - **Safe updates & rollback**: macOS builds verify signature manifests, byte lengths, and SHA-512 before applying updates and keep the previous version for rollback.
 
 ## Real-World Verification
@@ -51,18 +51,18 @@ We run ZMZAI Code on its own updater module: restricted to test files only, with
 
 ## Download & Install
 
-Official installers are published on [GitHub Releases](https://github.com/zmzai-cloud/zmzai-code/releases/latest) with file sizes and SHA-256 checksums, or via [code.zmzai.cloud/download.html](https://code.zmzai.cloud/download.html).
+Get the ZIP for your platform and its SHA-256 checksum from the [download page](https://code.zmzai.cloud/en/download.html) or [GitHub Releases](https://github.com/zmzai-cloud/zmzai-code/releases/latest).
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| **macOS Apple Silicon** | `ZMZAI-Code-<version>-macOS-arm64.zip` | Unzip and drag `ZMZAI Code.app` to Applications. Currently ad-hoc signed (not yet Apple Developer ID notarized), so macOS Gatekeeper may prompt on first launch. |
-| **Windows x64** | `ZMZAI-Code-<version>-Windows-x64.zip` | Portable build: extract all files and run `ZMZAI Code.exe`. Unsigned; requires re-login after exit. |
+| **macOS Apple Silicon** | `ZMZAI-Code-<version>-macOS-arm64.zip` | Unzip and drag `ZMZAI Code.app` to Applications. The build uses an ad hoc signature and is not notarized. Gatekeeper may block it on first launch. |
+| **Windows x64** | `ZMZAI-Code-<version>-Windows-x64.zip` | Extract all files and run `ZMZAI Code.exe`. This unsigned portable build requires a new sign-in after you quit. |
 
 Verify the ZIP's SHA-256 against the release checksum before extracting.
 
 ## Quick Start (3 Steps)
 
-1. Install and launch **ZMZAI Code**, then sign in with your ZMZAI account (macOS sessions are stored in Keychain; passwords are not saved by the app).
+1. Launch **ZMZAI Code** and sign in with a ZMZAI account that has access to at least one Relay model. You can then add a compatible provider under Settings → Models. On macOS, the app stores your session in Keychain and does not save your password.
 2. Open a local project (try a copy of a repo first) or use the default workspace `~/ZMZAI Code/default-workspace`, and confirm directory permissions.
 3. Run a read-only prompt first: `"Read this repository, list its entry points and test commands, and do not modify files yet."` Once model and permissions look right, ask it to edit code and run tests.
 

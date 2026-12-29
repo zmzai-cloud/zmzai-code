@@ -19,7 +19,7 @@ python3 -m http.server 47419 --bind 127.0.0.1
 
 本地打开 [首页](http://127.0.0.1:47419/)。如需更新分享图，在浏览器中以 1200 × 630、1 倍像素比截取 [分享模板](http://127.0.0.1:47419/assets/og-image.html)，保存为 `og-image.png`。
 
-安装了 Chrome 和 Playwright 时，可在另一个终端运行 `node scripts/check-ui.cjs`。可通过 `NODE_PATH` 指向已安装 Playwright 的 node_modules。该脚本覆盖七个页面，检查六种屏宽、移动菜单、复制、任务记录切换、下载入口、常见问题和禁用脚本时的内容，截图在未入库的 `_archive/checks/` 中。
+安装了 Chrome 和 Playwright 时，可在另一个终端运行 `node scripts/check-ui.cjs`。可通过 `NODE_PATH` 指向已安装 Playwright 的 node_modules。该脚本覆盖七个中文页面和五个英文页面，检查六种屏宽、语言切换、移动菜单、复制、任务记录切换、下载入口、常见问题和禁用脚本时的内容，截图在未入库的 `_archive/checks/` 中。
 
 ## 更新安装包
 
@@ -29,7 +29,7 @@ python3 -m http.server 47419 --bind 127.0.0.1
 
 ## 部署与回滚
 
-[官网工作流](../.github/workflows/website.yml) 在 PR 上校验。合入 `main` 时，仅官网目录或官网工作流的改动触发静态发布。部署包包含七个页面、样式、脚本、公开图片、字体、站点地图和 robots.txt。官网部署不会上传应用、修改更新清单或创建桌面版发布。
+[官网工作流](../.github/workflows/website.yml) 在 PR 上校验。合入 `main` 时，仅官网目录或官网工作流的改动触发静态发布。部署包包含十二个中英文页面、样式、脚本、公开图片、字体、站点地图和 robots.txt。官网部署不会上传应用、修改更新清单或创建桌面版发布。
 
 生产环境 `website-production` 限定在 `main` 分支。环境变量 `WEBSITE_HOST` 指向静态站点，环境机密 `WEBSITE_KNOWN_HOSTS` 和 `WEBSITE_DEPLOY_KEY` 分别用于校验服务器和调用受限接收器。发布后运行 `./scripts/check-live.sh`，逐文件比对线上内容，并检查 404、压缩和缓存头。
 

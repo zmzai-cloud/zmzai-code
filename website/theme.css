@@ -152,6 +152,13 @@ nav [aria-current]{color:var(--blue)}
 .download-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:center}
 .download h1,.download h2{margin-top:12px;font-size:clamp(32px,3.2vw,46px)}
 .kicker,.date{color:var(--blue);font-size:14px}
+.page-en .download-grid{grid-template-columns:minmax(0,1fr)}
+.page-en .download .compat{overflow-wrap:anywhere}
+.page-en .actions{flex-wrap:wrap}
+.page-en .actions .button{height:auto;min-height:48px;line-height:1.4;padding-block:10px;text-align:center}
+.page-en .prose .actions{margin-top:24px}
+.page-en .prose>h2{margin:32px 0 10px}
+.page-en .prose>p+p{margin-top:14px}
 .download p{margin:18px 0;line-height:1.85}
 .artifact{text-align:center;min-width:0;padding:38px 28px 20px;background:white;box-shadow:0 8px 30px #18365a0d;border:1px solid #d8e3f3;border-radius:22px;font-size:14px}
 .artifact .caption{margin:12px 0 16px;color:#5b697d}
@@ -293,6 +300,7 @@ nav [aria-current]{color:var(--blue)}
   .install-notes{padding-top:0}
 }
 @media(max-width:500px){
+  .page-en .actions .button{width:100%}
   .topbar{gap:13px}
   .brand{font-size:18px;gap:5px}
   .brand img{width:29px}

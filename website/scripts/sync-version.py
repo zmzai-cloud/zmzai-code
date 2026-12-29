@@ -67,6 +67,13 @@ def render():
                     features=('快速上手', '了解 ZMZAI Code 的工作区、模型和任务操作。'),
                     changelog=('更新日志', 'ZMZAI Code 即将上线，发布后可在这里查看更新内容。'),
                     download=('即将上线', 'ZMZAI Code 即将上线。新版发布后将提供 Mac 和 Windows 安装包。'))
+    en_meta = {
+        'index': ('Desktop AI Coding Workbench', 'Open a local repo, describe the task, review visual diffs, and run tests with ZMZAI Code — available for Apple Silicon Mac and Windows x64.' if available else 'ZMZAI Code desktop AI coding workbench is coming soon for Apple Silicon Mac and Windows x64.'),
+        'why': ('Overview', 'Learn how ZMZAI Code reads local code, shows visual diffs, runs tests, and protects your data.'),
+        'features': ('Quick Start', 'Install ZMZAI Code, open a local workspace, review changes, and verify tests.'),
+        'roadmap': ('FAQ', 'Answers to common questions about platforms, privacy, models, and releases for ZMZAI Code.'),
+        'download': ('Download', 'Download ZMZAI Code for Apple Silicon Mac and Windows x64 and verify SHA-256 checksums.'),
+    }
     for key, (heading, desc) in meta.items():
         home = key == 'index'
         title = 'ZMZAI Code · ' + heading if home else heading + ' · ZMZAI Code'
@@ -95,16 +102,10 @@ def render():
             }, indent=2, ensure_ascii=False) + '\n</script>'
         yield f'{key}.html', layout.substitute(
             **shared, page=key, title=title, description=desc, url=url, schema=schema, canonical=canonical,
+            en_path=f'/en/{key}.html' if key in en_meta and not home else '/en/',
             nav='\n'.join(nav), active_home=' aria-current="page"' if home else '',
             active_download=' aria-current="page"' if key == 'download' else '',
             body=template(f'{key}.html').substitute(**shared)) + '\n'
-    en_meta = {
-        'index': ('Desktop AI Coding Workbench', 'Open a local repo, describe the task, review visual diffs, and run tests with ZMZAI Code — available for Apple Silicon Mac and Windows x64.' if available else 'ZMZAI Code desktop AI coding workbench is coming soon for Apple Silicon Mac and Windows x64.'),
-        'why': ('Overview', 'Learn how ZMZAI Code reads local code, shows visual diffs, runs tests, and protects your data.'),
-        'features': ('Quick Start', 'Install ZMZAI Code, open a local workspace, review changes, and verify tests.'),
-        'roadmap': ('FAQ', 'Answers to common questions about platforms, privacy, models, and releases for ZMZAI Code.'),
-        'download': ('Download', 'Download ZMZAI Code for Apple Silicon Mac and Windows x64 and verify SHA-256 checksums.'),
-    }
     en_layout = template('layout-en.html')
     for key, (heading, en_desc) in en_meta.items():
         home = key == 'index'

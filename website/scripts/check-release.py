@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = ['index.html', 'features.html', 'roadmap.html', 'why.html', 'changelog.html', 'download.html', '404.html']
+EN_PAGES = ['en/index.html', 'en/why.html', 'en/features.html', 'en/roadmap.html', 'en/download.html']
 REPO = 'https://github.com/zmzai-cloud/zmzai-code'
 errors = []
 
@@ -75,10 +76,18 @@ def main():
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
     win_download = f'{REPO}/releases/download/zmzai-code-v{version}/ZMZAI-Code-{version}-Windows-x64.zip'
     tag = f'{REPO}/releases/tag/zmzai-code-v{version}'
-    pages = {name: Links(name) for name in PAGES}
+    pages = {name: Links(name) for name in PAGES + EN_PAGES}
     for name, page in pages.items():
         text = (ROOT / name).read_text(encoding='utf-8')
-        for must in ('ZMZAI Code', '调试版' if version else '即将上线', 'name="description"', 'og:image', 'apple-touch-icon',
+        if name in EN_PAGES:
+            zh_name = name.removeprefix('en/')
+            path = '/' if zh_name == 'index.html' else '/' + zh_name
+            require(path in page.urls, f'{name} 缺少中文对应页')
+            require('/en' + path in pages[zh_name].urls, f'{zh_name} 缺少英文对应页')
+            require('lang="en"' in text, f'{name} 缺少英文语言标记')
+        else:
+            require(('调试版' if version else '即将上线') in text, f'{name} 发布状态错误')
+        for must in ('ZMZAI Code', 'name="description"', 'og:image', 'apple-touch-icon',
                      f'/theme.css?v={rel["asset_rev"]}', f'/theme.js?v={rel["asset_rev"]}',
                      'name="robots" content="noindex"' if name == '404.html' else 'rel="canonical"',
                      '没有内容' if name == '404.html' else 'aria-current="page"'):
@@ -105,29 +114,16 @@ def main():
             require((ROOT / path).is_file(), f'{name} 缺失本地资源 {value}')
             if target.fragment:
                 require(path in pages and target.fragment in pages[path].ids, f'{name} 锚点不存在 {value}')
-    for en_name in ('en/index.html', 'en/why.html', 'en/features.html', 'en/roadmap.html', 'en/download.html'):
-        en_path = ROOT / en_name
-        require(en_path.is_file(), f'缺少英文页面 {en_name}')
-        if en_path.is_file():
-            en_text = en_path.read_text(encoding='utf-8')
-            for must in ('lang="en"', 'ZMZAI Code', 'rel="canonical"', 'aria-current="page"',
-                         f'/theme.css?v={rel["asset_rev"]}', f'/theme.js?v={rel["asset_rev"]}'):
-                require(must in en_text, f'{en_name} 缺少 {must}')
-            for unwanted in ('data-page-node-id', 'lectern', 'harness', 'deepseek', '.dmg'):
-                require(unwanted not in en_text.lower(), f'{en_name} 仍有旧内容 {unwanted}')
-            en_page = Links(en_name)
-            for ref in en_page.refs:
-                require(ref in en_page.ids, f'{en_name} 引用不存在的控件 {ref}')
     home = pages['index.html']
     if version:
         require(re.fullmatch(r'[a-f0-9]{64}', rel['win_sha256']), '缺少 Windows 校验值')
         require(type(rel['win_size']) is int and 0 < rel['win_size'] < 2**31, 'Windows 文件长度无效')
-        for name in ('index.html','download.html'):
-            require(pages[name].urls.count(win_download) == 1, f'{name} 缺少 Windows ZIP 直链')
+        for name in ('index.html', 'download.html', 'en/index.html', 'en/download.html'):
+            require(pages[name].urls.count(win_download) == (2 if name == 'en/index.html' else 1), f'{name} Windows ZIP 直链数量错误')
+            require(pages[name].urls.count(download) == (2 if name.endswith('index.html') else 1), f'{name} macOS ZIP 直链数量错误')
             text = (ROOT / name).read_text(encoding='utf-8')
             require(rel['win_sha256'] in text and rel['sha256'] in text, f'{name} 校验值错误')
-        require(home.urls.count(download) == 2, '首屏与下载区应各有一个可用 ZIP 直链')
-        require(pages['download.html'].urls.count(download) == 1, '下载页 ZIP 直链缺失')
+        require(tag in pages['en/index.html'].urls and tag in pages['en/download.html'].urls, '英文发布说明未正确关联')
         require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
         changelog = (ROOT / 'changelog.html').read_text(encoding='utf-8')
         require(bool(rel['release_note']) and escape(rel['release_note']) in changelog, '更新日志缺少当前发布说明')

@@ -26,6 +26,7 @@ if (menu) {
   });
 }
 
+const english = document.documentElement.lang === 'en';
 for (const button of document.querySelectorAll('[data-copy]')) {
   if (!navigator.clipboard) continue;
   const source = document.getElementById(button.dataset.copy);
@@ -36,13 +37,13 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   button.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(source.textContent);
-      button.textContent = '已复制 ✓';
+      button.textContent = english ? 'Copied ✓' : '已复制 ✓';
     } catch {
       const range = document.createRange();
       range.selectNodeContents(source);
       window.getSelection().removeAllRanges();
       window.getSelection().addRange(range);
-      button.textContent = '已选中，请手动复制';
+      button.textContent = english ? 'Selected. Copy manually' : '已选中，请手动复制';
     }
     clearTimeout(timer);
     timer = setTimeout(() => { button.textContent = label; }, 2200);
