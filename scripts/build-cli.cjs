@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '..');
 // CLI 运行时实际加载的本仓模块（bin/zmzai.mjs → zmzai-cli.mjs 的 import 闭包）。
 const MODULES = [
   'zmzai-cli.mjs', 'cli-receipt.mjs', 'zmzai-model.mjs', 'relay-patch.mjs', 'relay-mcp.mjs',
-  'blog-gateway.mjs', 'visual-guidance.mjs', 'blog-web.mjs', 'diagnostics.mjs', 'image-history.mjs',
+  'blog-gateway.mjs', 'windows-proxy.mjs', 'visual-guidance.mjs', 'blog-web.mjs', 'diagnostics.mjs', 'image-history.mjs',
   'vision.mjs', 'keychain-store.mjs', 'model-settings.mjs', 'muzhi-start.mjs',
   'compare-sandbox.mjs', 'relay-model-refresh.mjs', 'repair-preset.mjs', 'task-projection.mjs',
   'dsh-home.mjs', 'workspace-migration.mjs', 'artifact-share.mjs',
@@ -45,6 +45,7 @@ function buildCli({ outDir = path.join(root, 'dist', 'cli'), version, registry }
       dependencies: {
         '@deepseek-ai/dsh': main.dependencies['@deepseek-ai/dsh'],
         '@deepseek-ai/dsh-atomic-write': main.dependencies['@deepseek-ai/dsh-atomic-write'],
+        undici: main.dependencies.undici,
         yaml: main.dependencies.yaml,
         zod: main.dependencies.zod,
       },

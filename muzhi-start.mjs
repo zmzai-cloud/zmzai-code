@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir, hostname } from 'node:os';
+import { createProxyResolver } from './windows-proxy.mjs';
 import { createBlogGateway } from './blog-gateway.mjs';
 import { createLoginHandler } from './blog-web.mjs';
 import { sandboxProfile } from './compare-sandbox.mjs';
@@ -177,6 +178,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   Object.assign(childEnv, go?.env);
   if (liveShare) childEnv.LIVESHARE_OWNER_STATE_FILE = join(homeDir, 'liveshare', 'owner-shares.json');
   delete childEnv.ZMZAI_CUSTOM_PROVIDERS;
+  delete childEnv.ZMZAI_DESKTOP_PROXY_IPC;
   delete childEnv.ZMZAI_MODEL_HOME;
   if (settings) childEnv.ZMZAI_MODEL_HOME = settings.dir;
   const port = await freePort();
@@ -260,10 +262,15 @@ export async function main() {
   const store = process.platform === 'win32' || process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
   let activeSettings;
   const start = async (catalog, restored = false) => {
-    const profile = await gateway.profile().catch(() => null);
-    if (typeof profile?.id !== 'string' || !profile.id.trim()) {
+    let profile;
+    try {
+      profile = await gateway.profile();
+      if (typeof profile?.id !== 'string' || !profile.id.trim()) throw Error('账号信息无效');
+    } catch (cause) {
       if (!restored) await gateway.clear();
-      throw Error('无法确认当前账号，请重新登录。本机模型配置已保留。');
+      throw Object.assign(new Error('无法确认当前账号，请重新登录。本机模型配置已保留。', { cause }), {
+        code: 'ACCOUNT_PROFILE_FAILED',
+      });
     }
     const settings = await accountSettings(home, blogUrl, profile.id, { restored });
     const custom = await loadCustomProviderConfig(settings.dir) ?? (settings.legacy ? legacyCustom : null);
@@ -318,6 +325,7 @@ export async function main() {
   const legacyCustom = await loadCustomProviderConfig();
   if (legacyCustom?.vision) process.env.ZMZAI_VISION_TARGETS ??= legacyCustom.vision;
   gateway = await createBlogGateway({
+    resolveProxy: process.connected && process.env.ZMZAI_DESKTOP_PROXY_IPC === '1' ? createProxyResolver(process) : undefined,
     onLargeRequest: notifyLargeRequest,
     onImageHistory(history) {
       recentImages = history;

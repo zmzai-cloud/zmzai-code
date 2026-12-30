@@ -1,3 +1,4 @@
+import { gatewayNetwork } from './windows-proxy.mjs';
 import { relayTools, serveMcp } from './relay-mcp.mjs';
 import { bodyStats, createDiagnostics } from './diagnostics.mjs';
 import { compactImageHistory, imageRef } from './image-history.mjs';
@@ -60,10 +61,11 @@ function checkMessageSize(payload) {
   }
 }
 
-export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {}, onLargeRequest, onImageHistory } = {}) {
+export async function createBlogGateway({ blogUrl, relayUrl, resolveProxy, allowLoopbackHttp = false, allowPathCapability = false, sessionStore, onHttp, onActivity = () => {}, onExpired = () => {}, onLargeRequest, onImageHistory } = {}) {
   const blog = endpoint(blogUrl, allowLoopbackHttp);
   const relay = endpoint(relayUrl, allowLoopbackHttp);
   const goServer = endpoint(process.env.ZMZAI_GO_SERVER || 'https://go.zmzai.cloud', allowLoopbackHttp);
+  const network = await gatewayNetwork(resolveProxy);
   const capability = randomBytes(32).toString('hex');
   const pathCapability = allowPathCapability ? randomBytes(32).toString('hex') : undefined;
   let customProviders = parseCustomProviders(process.env.ZMZAI_CUSTOM_PROVIDERS, allowLoopbackHttp);
@@ -82,6 +84,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   const diagnostics = () => latest?.snapshot() ?? null;
   function resetSession() {
     sessionGeneration++;
+    network.cancelPending(new VisionError(401, '请重新登录'));
     suggestions.abort();
     suggestions = new AbortController();
     latest = null; knownModels.clear(); assistedNames.clear(); customVisionCache.clear();
@@ -97,7 +100,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   async function profile() {
     const active = cookie;
     if (!active) return null;
-    const response = await fetch(blog+'/api/me', {headers:{cookie:active},redirect:'error',signal:AbortSignal.timeout(6000)});
+    const response = await network.fetch(blog+'/api/me', {headers:{cookie:active},redirect:'error',signal:AbortSignal.timeout(6000)});
     if (!response.ok) return null;
     const {user}=await response.json();
     if (active!==cookie || !user || typeof user.email!=='string') return null;
@@ -108,7 +111,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     validateArtifact(name, bytes);
     const active = cookie;
     if (!active) throw Error('请先登录 ZMZAI 账号。');
-    const response = await fetch(new URL('/api/code/artifacts', blog), {
+    const response = await network.fetch(new URL('/api/code/artifacts', blog), {
       method: 'POST',
       headers: {
         cookie: active,
@@ -134,7 +137,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   async function account() {
     const active = cookie;
     if (!active) throw Error('请先登录');
-    const response = await fetch(new URL('/api/me/balance', relay), {
+    const response = await network.fetch(new URL('/api/me/balance', relay), {
       headers: { cookie: active }, redirect: 'manual', signal: AbortSignal.timeout(10000),
     });
     if (response.status === 401) await expired(active);
@@ -165,7 +168,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   const exchange = (code,verifier) => authenticate('/api/desktop',{action:'exchange',code,verifier});
   async function authenticate(path, input) {
     resetSession();
-    const response = await fetch(`${blog}${path}`, {
+    const response = await network.fetch(`${blog}${path}`, {
       method: 'POST', headers: { 'content-type': 'application/json', origin: new URL(blog).origin },
       body: JSON.stringify(input), redirect: 'manual', signal: AbortSignal.timeout(15000),
     });
@@ -184,12 +187,15 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
   async function models({ refresh = false } = {}) {
     if (!cookie) throw new Error('未登录');
     const active = cookie;
-    const response = await fetch(`${relay}/models`, { headers: { cookie, "x-zmzai-code-tools":"1" }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+    const response = await network.fetch(`${relay}/models`, { headers: { cookie, "x-zmzai-code-tools":"1" }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
     if (response.status === 401 && active === cookie) {
       if (refresh) await expired(active);
       else await clear();
     }
-    if (!response.ok) throw new Error(`Relay 模型目录请求失败：HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw Object.assign(new Error(`Relay 模型目录请求失败：HTTP ${response.status}`), { status: response.status });
+    }
     const catalog = await response.json();
     if (active !== cookie) throw Error('登录状态已变更');
     const local = assistedCatalog(catalog);
@@ -208,14 +214,14 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     if (cookie !== saved) resetSession();
     cookie = saved;
     try { return { ok: true, catalog: await models() }; }
-    catch (error) { if (cookie === saved) resetSession(); if (/HTTP 401$/.test(error.message)) return { ok: false }; throw error; }
+    catch (error) { if (cookie === saved) resetSession(); if (error.status === 401) return { ok: false }; throw error; }
   }
   async function logout() {
     const active = cookie || await sessionStore?.get();
     let ok = !active;
     try {
       if (active) {
-        const response = await fetch(`${blog}/api/logout`, { method: 'POST', headers: { cookie: active, origin: new URL(blog).origin }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+        const response = await network.fetch(`${blog}/api/logout`, { method: 'POST', headers: { cookie: active, origin: new URL(blog).origin }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
         ok = response.ok;
       }
     } catch { ok = false; }
@@ -229,7 +235,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     const tool = tools.find(t => t.name === 'analyze_image');
     if (!tool || !/^https:\/\//i.test(imageSource) || !active) return null;
     try {
-      const response = await fetch(`${relay}/mcp`, {
+      const response = await network.fetch(`${relay}/mcp`, {
         method: 'POST', headers: { cookie: active, 'content-type': 'application/json' },
         body: JSON.stringify({
           name: 'analyze_image', requestId: randomUUID(), priceMicros: tool.priceMicros,
@@ -270,7 +276,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
           if (cookie !== active || controller.signal.aborted) throw Error('会话已结束');
           onActivity(++activeStreams);
           try {
-            const response = await fetch(relay+'/mcp',{method:'POST',headers:{cookie:active,'content-type':'application/json'},
+            const response = await network.fetch(relay+'/mcp',{method:'POST',headers:{cookie:active,'content-type':'application/json'},
               redirect:'error',body:JSON.stringify(payload),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(55000)])});
             if (response.status === 401) await expired(active);
             if (response.ok && active === cookie) { mcpCalls++; mcpMicros += payload.priceMicros; }
@@ -389,7 +395,7 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
         if (stats.bodyBytes >= 4 * 1024 * 1024 || stats.imageCount >= 4) notify(onLargeRequest, { ...stats });
         checkMessageSize(payload);
         const id = trace.send();
-        const response = await fetch(`${relay}/chat/completions`, { method: 'POST',
+        const response = await network.fetch(`${relay}/chat/completions`, { method: 'POST',
           headers: { ...headers, 'x-request-id': id }, body, redirect: 'manual', signal });
         if (res.destroyed) { await response.body?.cancel(); throw new Error('请求已取消'); }
         res.setHeader('x-request-id', trace.headers(response));
@@ -467,5 +473,10 @@ export async function createBlogGateway({ blogUrl, relayUrl, allowLoopbackHttp =
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   }
   address = `http://127.0.0.1:${server.address().port}`;
-  return { url: address, capability, pathCapability, login, models, account, profile, shareArtifact, diagnostics, configureCustomProviders, restore, logout, clear, mintGoTicket, startGoPairing, goHosts, close: () => new Promise(resolve => { resetSession(); server.closeAllConnections(); server.close(resolve); }) };
+  async function close() {
+    resetSession();
+    server.closeAllConnections();
+    await Promise.all([new Promise(resolve => server.close(resolve)), network.close()]);
+  }
+  return { url: address, capability, pathCapability, login, models, account, profile, shareArtifact, diagnostics, configureCustomProviders, restore, logout, clear, mintGoTicket, startGoPairing, goHosts, close };
 }

@@ -1,3 +1,4 @@
+import { relayModelChoices } from './relay-model-refresh.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 const logo = readFileSync(new URL('./assets/zmzai-logo.png', import.meta.url)).toString('base64');
@@ -80,8 +81,72 @@ async function enter(event){
 $('login').addEventListener('submit',enter);
 $('browser').addEventListener('click',enter);
 </script></body></html>`;
+
+// 浏览器回调会把提示直接写入 HTML。只使用本地文案和已校验的状态码，
+// 不回显上游响应、代理地址、异常消息或会话信息。
+function loginFailure(stage, error) {
+  if (stage === 'start' && error?.code !== 'ACCOUNT_PROFILE_FAILED') {
+    return '账号已验证，但工作台启动失败。请重启客户端后重试。';
+  }
+  const cause = stage === 'start' ? error.cause : error;
+  const code = cause?.cause?.code ?? cause?.code;
+  const timeout = cause?.name === 'TimeoutError' || ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ETIMEDOUT'].includes(code);
+  const proxy = cause?.code === 'PROXY_CONFIG_ERROR' || code === 'PROXY_CONFIG_ERROR';
+  const retry = '请检查网络或代理设置后重试。';
+  if (stage === 'auth') {
+    if (proxy) return '无法连接登录服务。请检查代理配置后重试。';
+    if (timeout) return '连接登录服务超时。' + retry;
+    return '无法连接登录服务。' + retry;
+  }
+  if (stage === 'start') {
+    if (proxy) return '账号已验证，但无法查询账号信息。请检查代理配置后重试。';
+    if (timeout) return '账号已验证，但查询账号信息超时。' + retry;
+    return '账号已验证，但无法确认账号信息。请检查网络后重新登录。';
+  }
+  if (proxy) return '账号已验证，但无法连接 Relay 获取模型列表。请检查代理配置后重试。';
+  if (timeout) return '账号已验证，但获取 Relay 模型列表超时。' + retry;
+  if (error?.status === 401) return 'Relay 未接受当前登录会话（HTTP 401）。请重新登录。';
+  if (Number.isInteger(error?.status) && error.status >= 300 && error.status <= 599) {
+    return `账号已验证，但获取 Relay 模型列表失败（HTTP ${error.status}）。请稍后重试。`;
+  }
+  if (error instanceof SyntaxError) return '账号已验证，但 Relay 返回的模型列表格式异常。请稍后重试。';
+  return '账号已验证，但无法连接 Relay 获取模型列表。' + retry;
+}
+
 export function createLoginHandler({ token, start, openBrowser, unavailable = () => false }) {
   let used = false, busy = false, pending;
+  async function signIn(services, authenticate, browser = false) {
+    let stage = 'auth';
+    try {
+      const result = await authenticate();
+      if (!result.ok) {
+        const status = Number.isInteger(result.status) ? result.status : 0;
+        if (status >= 200 && status < 300) {
+          return { status: 502, error: '登录服务未返回有效会话。请稍后重试。' };
+        }
+        if (status >= 300 && status < 400) {
+          return { status: 502, error: `登录服务返回意外重定向（HTTP ${status}）。请检查网络或代理设置后重试。` };
+        }
+        if (status >= 500 && status <= 599) {
+          return { status: 502, error: `登录服务暂时不可用（HTTP ${status}）。请稍后重试。` };
+        }
+        return { status: 401, error: browser ? '授权已失效，请重新登录' : result.error || '登录失败，请检查账号和密码' };
+      }
+      pending = undefined;
+      stage = 'models';
+      const catalog = await services.models();
+      if (!Array.isArray(catalog?.models)) throw new SyntaxError('无效的模型列表');
+      if (!relayModelChoices(catalog).length) {
+        return { status: 502, error: '账号已验证，但 Relay 暂无可用模型。请稍后重试。' };
+      }
+      stage = 'start';
+      const nextUrl = await start(catalog);
+      used = true;
+      return { status: 200, nextUrl };
+    } catch (error) {
+      return { status: 502, error: loginFailure(stage, error) };
+    }
+  }
   const handler = async (req, res, services) => {
     const host = new URL(services.url).host;
     if (req.headers.host !== host) { res.writeHead(403).end(); return true; }
@@ -104,14 +169,9 @@ export function createLoginHandler({ token, start, openBrowser, unavailable = ()
       }
       busy=true;
       try {
-        const result=await services.exchange(code,pending.verifier);
-        if (!result.ok) { finish(401,'授权已失效，请重新登录'); return true; }
-        pending=undefined;
-        await start(await services.models());
-        used=true;
-        finish(200,'已登录工作台');
-      } catch { finish(502,'启动失败，请重新登录'); }
-      finally { busy=false; }
+        const result = await signIn(services, () => services.exchange(code, pending.verifier), true);
+        finish(result.status, result.error || '已登录工作台');
+      } finally { busy=false; }
       return true;
     }
     if (req.method !== 'POST' || !['/login','/browser'].includes(req.url)) return false;
@@ -129,14 +189,12 @@ export function createLoginHandler({ token, start, openBrowser, unavailable = ()
       let data = ''; for await (const chunk of req) { data += chunk; if (data.length > 16384) throw new Error('请求过大'); }
       const input = JSON.parse(data);
       if (typeof input.email !== 'string' || typeof input.password !== 'string' || !input.email || !input.password) throw new Error('请输入邮箱和密码');
-      const result = await services.login(input.email, input.password);
-      if (!result.ok) { res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error: result.error || '登录失败，请检查账号和密码' })); return true; }
-      const catalog = await services.models();
-      const nextUrl = await start(catalog);
-      used = true;
-      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }).end(JSON.stringify({ nextUrl }));
+      const { status, error, nextUrl } = await signIn(services, () => services.login(input.email, input.password));
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' })
+        .end(JSON.stringify(error ? { error } : { nextUrl }));
     } catch {
-      res.writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error: '登录或启动失败，请稍后重试' }));
+      const error = req.url === '/browser' ? '无法打开浏览器，请使用邮箱登录。' : '无法读取登录请求，请检查邮箱和密码后重试。';
+      res.writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error }));
     } finally { busy = false; }
     return true;
   };

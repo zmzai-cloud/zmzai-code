@@ -1,4 +1,5 @@
-import { app, BrowserWindow, Menu, dialog, shell, Notification, ipcMain, clipboard } from 'electron';
+import { app, session, BrowserWindow, Menu, dialog, shell, Notification, ipcMain, clipboard } from 'electron';
+import { serveProxyResolution } from './windows-proxy.mjs';
 import { requestReport, historyNote } from './request-report.mjs';
 import { spawn } from 'node:child_process';
 import { dirname, join, isAbsolute } from 'node:path';
@@ -143,10 +144,11 @@ function startBackend() {
   dshOrigin = undefined;
   backend = spawn(process.execPath, [join(root, 'muzhi-start.mjs')], {
     cwd: app.getPath('home'),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ZMZAI_DESKTOP_PROXY_IPC: windows ? '1' : '0' },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     serialization: 'advanced',
   });
+  if (windows) serveProxyResolution(backend, origin => session.defaultSession.resolveProxy(origin));
   let stderr = '';
   backend.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2048); });
   backend.on('message', message => {
