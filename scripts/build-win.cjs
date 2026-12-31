@@ -7,7 +7,7 @@ const { auditPeerClosure } = require('./runtime-peers.cjs');
 const { rebrandClientAssets } = require('./rebrand-client.cjs');
 const root = path.resolve(__dirname, '..');
 const pkg = require('../package.json');
-async function main() {
+async function buildWindows() {
   const stage = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'zmzai-win-'));
   try {
     const archives = new Set(Object.values({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies })
@@ -57,4 +57,5 @@ async function main() {
     await require('./build-installer.cjs').buildInstaller(pkg.version);
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { buildWindows };
+if (require.main === module) buildWindows().catch(error => { console.error(error); process.exitCode = 1; });
