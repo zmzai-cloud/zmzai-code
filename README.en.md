@@ -61,14 +61,15 @@ We run ZMZAI Code on its own updater module: restricted to test files only, with
 
 ## Download & Install
 
-Get the ZIP for your platform and its SHA-256 checksum from the [download page](https://code.zmzai.cloud/en/download.html) or [GitHub Releases](https://github.com/zmzai-cloud/zmzai-code/releases/latest).
+Get the package for your platform and its SHA-256 checksum from the [download page](https://code.zmzai.cloud/en/download.html) or [GitHub Releases](https://github.com/zmzai-cloud/zmzai-code/releases/latest).
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
 | **macOS Apple Silicon** | `ZMZAI-Code-<version>-macOS-arm64.zip` | Unzip and drag `ZMZAI Code.app` to Applications. The build uses an ad hoc signature and is not notarized. Gatekeeper may block it on first launch. |
-| **Windows x64** | `ZMZAI-Code-<version>-Windows-x64.zip` | Extract all files and run `ZMZAI Code.exe`. This unsigned portable build requires a new sign-in after you quit. |
+| **Windows x64 installer** | `ZMZAI-Code-<version>-Windows-x64-Setup.exe` | Recommended. Installs for the current user, adds desktop and Start menu shortcuts and supports removal in Windows Settings. |
+| **Windows x64 portable** | `ZMZAI-Code-<version>-Windows-x64.zip` | Extract all files into a separate writable folder and run `ZMZAI Code.exe`. Existing portable installations can keep updating in place. |
 
-Verify the ZIP's SHA-256 against the release checksum before extracting.
+Verify the SHA-256 before running or extracting the package. Both Windows editions are unsigned and require a new sign-in after you quit. Use the portable ZIP for older releases without an installer.
 
 ## Quick Start (3 Steps)
 

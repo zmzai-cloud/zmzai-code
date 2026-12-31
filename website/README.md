@@ -25,7 +25,9 @@ python3 -m http.server 47419 --bind 127.0.0.1
 
 按版本展示的段落使用独立的 `<!-- since 1.3.0 -->` 和 `<!-- end since -->` 行包围，起止注释放在行首，避免和下载状态标记嵌套。中英文快速上手页的图表与推荐说明仅随 1.3.0 及后续正式版展示。静态包仅在生成页引用时收录 `diagram-1.3.png`。未发布或回退旧版时，两种语言的文案和配图一起撤下。见[候选素材与复验](../docs/1.3.0-delivery-check.md)。
 
-未发布时，仓库内的 `release.json` 保持空版本。首页和下载页显示「即将上线」，更新日志不显示旧版记录。正式版标签使用 `zmzai-code-v<版本>`，附件使用 `ZMZAI-Code-<版本>-macOS-arm64.zip` 和 `ZMZAI-Code-<版本>-Windows-x64.zip`。
+未发布时，仓库内的 `release.json` 保持空版本。首页和下载页显示「即将上线」，更新日志不显示旧版记录。正式版标签使用 `zmzai-code-v<版本>`。macOS 附件为 `ZMZAI-Code-<版本>-macOS-arm64.zip`。Windows 默认提供 `ZMZAI-Code-<版本>-Windows-x64-Setup.exe`，同时保留 `ZMZAI-Code-<版本>-Windows-x64.zip` 便携版。
+
+Windows 安装版由签名清单中的附件决定。生成的 `release.json` 中，`win_setup_size` 和 `win_setup_sha256` 对应 EXE，`win_size` 和 `win_sha256` 始终对应 ZIP。仅在安装版可用时展示的内容用 `<!-- setup -->` 和 `<!-- end setup -->` 包围。回退到没有安装版的旧版时，中英文页面自动恢复 Windows ZIP 下载。正式部署前要求 GitHub 附件和签名清单中的安装版同时存在或同时缺省，并逐包核对大小及校验值。
 
 发布正式版后，官网工作流从主分支生成页面。部署前检查 GitHub 最新正式版的附件、大小和校验值。验证通过后仅显示该版更新说明和下载地址。草稿和预发布版本不会开启下载。使用 GitHub Actions 默认令牌创建发布时，发布工作流需显式触发主分支的 `website.yml`。
 

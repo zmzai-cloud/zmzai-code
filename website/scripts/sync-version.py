@@ -20,7 +20,7 @@ META = {
     'features': ('快速上手', '下载安装 ZMZAI Code，登录 ZMZAI 账号，选择模型和工作区，检查文件变更、测试结果，更新或回滚应用。'),
     'roadmap': ('常见问题', '排查 ZMZAI Code 安装、登录、模型、工作区访问、任务超时和版本回滚问题。'),
     'changelog': ('更新日志', '查看 ZMZAI Code 最新版本的更新内容。'),
-    'download': ('下载与安装', '下载 ZMZAI Code macOS 和 Windows 调试版 ZIP，核对文件大小和 SHA-256，了解签名状态和安装步骤。'),
+    'download': ('下载与安装', '下载 ZMZAI Code macOS 和 Windows 安装包，核对文件大小和 SHA-256，了解签名状态和安装步骤。'),
     '404': ('页面未找到', '返回 ZMZAI Code 首页或查看安装指南。'),
 }
 ICON = '''<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>'''
@@ -41,10 +41,19 @@ def render():
     stable = tuple(map(int, version.split('.'))) if available else ()
     if not available:
         rel.update(release_date="", release_note="", size=0)
+    # Presence in the verified manifest controls the choice, including rollbacks.
+    setup = available and ('win_setup_size' in rel or 'win_setup_sha256' in rel)
+    if setup and not (type(rel.get('win_setup_size')) is int and 0 < rel['win_setup_size'] < 2**31
+                      and re.fullmatch(r'[a-f0-9]{64}', rel.get('win_setup_sha256') or '')):
+        raise ValueError('Windows EXE 的大小或 SHA-256 无效')
 
     def template(name):
         content = re.sub(r'<!-- available -->(.*?)<!-- waiting -->(.*?)<!-- end -->',
                          lambda m: m[1] if available else m[2], read(name), flags=re.S)
+        content = re.sub(r'<!-- setup -->(.*?)<!-- end setup -->',
+                         lambda m: m[1] if setup else '', content, flags=re.S)
+        if '<!-- setup' in content or '<!-- end setup' in content:
+            raise ValueError(f'{name} Windows 安装版区段格式错误')
         # A website refresh can still target the previous stable release.
         content = re.sub(r'<!-- since (\d+\.\d+\.\d+) -->\n(.*?)<!-- end since -->\n',
                          lambda m: m[2] if stable >= tuple(map(int, m[1].split('.'))) else '',
@@ -57,13 +66,19 @@ def render():
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
     win_filename = f'ZMZAI-Code-{version}-Windows-x64.zip'
     win_download = f'{REPO}/releases/download/zmzai-code-v{version}/{win_filename}'
+    win_primary_filename = f'ZMZAI-Code-{version}-Windows-x64-Setup.exe' if setup else win_filename
+    win_primary_download = f'{REPO}/releases/download/zmzai-code-v{version}/{win_primary_filename}'
+    downloads = [download, win_primary_download] + ([win_download] if setup else [])
     layout = template('layout.html')
     shared = dict(**rel, header_action=ICON+'下载' if available else '即将上线',
                   header_action_en=ICON+'Download' if available else 'Coming soon',
-                  footer_action='下载调试版' if available else '即将上线',
+                  footer_action='下载客户端' if available else '即将上线',
                   footer_action_en='Download' if available else 'Coming soon',
                   repo=REPO, tag=f'{REPO}/releases/tag/zmzai-code-v{version}',
                   filename=filename, download=download, win_download=win_download, win_filename=win_filename,
+                  win_primary_download=win_primary_download, win_primary_filename=win_primary_filename,
+                  win_primary_mb=f'{rel["win_setup_size" if setup else "win_size"] / 1e6:.1f}' if available else '',
+                  win_format='EXE' if setup else 'ZIP', win_edition='安装版' if setup else '便携版',
                   win_mb=f'{rel["win_size"] / 1e6:.1f}' if available else '', download_icon=ICON,
                   bytes=f'{rel["size"]:,}', mb=f'{rel["size"] / 1e6:.1f}')
     if not available:
@@ -109,7 +124,7 @@ def render():
                 'operatingSystem': ['macOS (Apple Silicon)', 'Windows x64'], 'url': url, 'description': desc,
                 'sameAs': [REPO],
                 **({'softwareVersion': version, 'datePublished': rel['release_date'],
-                    'downloadUrl': [download, win_download]} if available else {}),
+                    'downloadUrl': downloads} if available else {}),
             }, indent=2, ensure_ascii=False) + '\n</script>'
         yield f'{key}.html', layout.substitute(
             **shared, page=key, title=title, description=desc, url=url, schema=schema, canonical=canonical,
@@ -140,7 +155,7 @@ def render():
                 'operatingSystem': ['macOS (Apple Silicon)', 'Windows x64'], 'url': en_url, 'description': en_desc,
                 'inLanguage': 'en', 'sameAs': [REPO],
                 **({'softwareVersion': version, 'datePublished': rel['release_date'],
-                    'downloadUrl': [download, win_download]} if available else {}),
+                    'downloadUrl': downloads} if available else {}),
             }, indent=2, ensure_ascii=False) + '\n</script>'
         yield f'en/{key}.html', en_layout.substitute(
             **shared, page=key, title=en_title, description=en_desc,

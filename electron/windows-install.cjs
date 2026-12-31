@@ -1,5 +1,5 @@
-// Windows portable builds have no installer. Stage a verified, complete folder
-// beside the current build. Only the final rename needs to run after exit.
+// Both editions update the same verified folder. Setup keeps its uninstaller
+// and shortcuts outside this folder, so only the app is swapped on exit.
 const { once } = require('node:events');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
@@ -37,7 +37,7 @@ async function stageWindows({ executable, profile, archive, current, version, ke
   }
   await validateFolder(root, current, key);
   try { await access(shell); await access(tar); }
-  catch { throw Error('当前系统缺少 Windows PowerShell 或 tar，请从官网下载便携版。'); }
+  catch { throw Error('当前系统缺少 Windows PowerShell 或 tar，请从官网下载更新包。'); }
   const stage = await mkdtemp(join(dirname(root), '.zmzai-update-')).catch(() => {
     throw Error('无法写入安装目录，请将应用文件夹移到可写位置后重试。');
   });
@@ -65,7 +65,7 @@ async function discardStage({stage}) {
 // Static script, no interpolation of paths into shell code. Never remove an
 // existing directory. Keep the previous portable installation as a backup.
 // Keep -Command on one line for Windows PowerShell 5.1 hosts.
-const swap = `
+const swap = String.raw`
 $ErrorActionPreference = 'Stop';
 $root = $env:ZMZAI_SWAP_ROOT;
 $stage = $env:ZMZAI_SWAP_STAGE;
@@ -102,6 +102,15 @@ try {
   $placed = $true;
   [IO.File]::WriteAllText($result, ('ok ' + $version));
   Open-App;
+  try {
+    $install = [IO.Path]::Combine($env:LOCALAPPDATA, 'Programs', 'ZMZAI Code');
+    $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZMZAI Code';
+    if ($root -eq [IO.Path]::Combine($install, 'app') -and
+        [IO.File]::Exists([IO.Path]::Combine($install, 'Uninstall.exe')) -and
+        (Get-ItemProperty -LiteralPath $entry -ErrorAction Stop).InstallLocation -eq $install) {
+      Set-ItemProperty -LiteralPath $entry -Name DisplayVersion -Value $version -ErrorAction Stop
+    }
+  } catch {};
 } catch {
   $message = $_.Exception.Message;
   if ($placed) { Move-Folder $root $next };

@@ -60,9 +60,11 @@ jobs:
         run: |
           flags=(--latest)
           if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then flags=(--prerelease --latest=false); fi
+          version="${GITHUB_REF_NAME#zmzai-code-v}"
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
-            --title "ZMZAI Code ${GITHUB_REF_NAME#zmzai-code-v}" --notes-file dist/notes.md \
-            dist/ZMZAI-Code-*-macOS-arm64.zip dist/ZMZAI-Code-*-Windows-x64.zip dist/zmzai-code.json dist/SHA256SUMS.txt
+            --title "ZMZAI Code $version" --notes-file dist/notes.md \
+            "dist/ZMZAI-Code-$version-macOS-arm64.zip" "dist/ZMZAI-Code-$version-Windows-x64-Setup.exe" \
+            "dist/ZMZAI-Code-$version-Windows-x64.zip" dist/zmzai-code.json dist/SHA256SUMS.txt
   website:
     needs: publish
     if: "!contains(github.ref_name, '-rc.')"
@@ -80,6 +82,7 @@ jobs:
           for i in {1..50}; do
             if curl -fsS --max-time 10 https://code.zmzai.cloud/download.html -o page.html &&
               grep -Fq "/releases/download/$GITHUB_REF_NAME/ZMZAI-Code-${GITHUB_REF_NAME#zmzai-code-v}-macOS-arm64.zip" page.html &&
+              grep -Fq "/releases/download/$GITHUB_REF_NAME/ZMZAI-Code-${GITHUB_REF_NAME#zmzai-code-v}-Windows-x64-Setup.exe" page.html &&
               grep -Fq "/releases/download/$GITHUB_REF_NAME/ZMZAI-Code-${GITHUB_REF_NAME#zmzai-code-v}-Windows-x64.zip" page.html; then exit 0; fi
             sleep 10
           done

@@ -11,10 +11,11 @@ async function verify() {
   const { parseTag } = await import('./release.mjs');
   const { version, winName } = parseTag(process.argv[2]);
   const home = mkdtempSync(join(tmpdir(), 'code-win-'));
-  const bundle = join(home, 'ZMZAI Code');
+  const installed = process.argv[3] === '--installed';
+  const bundle = installed ? join(process.env.LOCALAPPDATA, 'Programs', 'ZMZAI Code', 'app') : join(home, 'ZMZAI Code');
   let app;
   try {
-    execFileSync('7z', ['x', resolve('dist', winName), '-o' + bundle, '-y']);
+    if (!installed) execFileSync('7z', ['x', resolve('dist', winName), '-o' + bundle, '-y']);
     const executablePath = join(bundle, 'ZMZAI Code.exe');
     const root = join(bundle, 'resources', 'app.asar');
     const pkg = JSON.parse(readFileSync(join(bundle, 'resources', 'app', 'package.json')));
@@ -60,7 +61,7 @@ async function verify() {
         !menu.getMenuItemById('automatic-update') && !menu.getMenuItemById('install-update');
     }));
     if (smokeErrors.length) throw Error(`安装包运行验证失败：${smokeErrors.join(', ')}`);
-    console.log('Windows x64 ZIP、更新目录、验签公钥、菜单和登录页验证通过', version);
+    console.log('Windows x64', installed ? 'EXE 安装版' : 'ZIP 便携版', '更新目录、验签公钥、菜单和登录页验证通过', version);
   } finally {
     try { if (app) await app.close(); }
     finally { rmSync(home, { recursive: true, force: true, maxRetries: 5 }); }

@@ -5,16 +5,23 @@
   <p class="lead">Choose the build for your platform and verify its SHA-256 checksum before launching.</p>
   <div class="actions">
     <a class="button primary" href="${download}">${download_icon}macOS arm64 (.zip · ${mb} MB)</a>
-    <a class="button secondary" href="${win_download}">Windows x64 (.zip · ${win_mb} MB)</a>
+    <a class="button primary" href="${win_primary_download}">${download_icon}Windows x64 (${win_format} · ${win_primary_mb} MB)</a>
   </div>
+<!-- setup -->  <p><a class="compat" href="${win_download}">Windows x64 portable ZIP · ${win_mb} MB</a></p>
+<!-- end setup -->
   <h2>Checksums (SHA-256)</h2>
-  <pre><code>macOS arm64 (${filename}):
+  <pre><code>macOS arm64 (${filename})
 ${sha256}
 
-Windows x64 (${win_filename}):
+<!-- setup -->Windows x64 installer (${win_primary_filename})
+${win_setup_sha256}
+
+<!-- end setup -->Windows x64 portable (${win_filename})
 ${win_sha256}</code></pre>
   <p>On macOS, unzip the app and move it to Applications. The build is ad hoc signed and is not notarized. Gatekeeper may block it on first launch.</p>
-  <p>On Windows, extract the entire ZIP into its own folder and run <code>ZMZAI Code.exe</code>. The portable build is unsigned. After quitting, sign in again on the next launch.</p>
+  <p>Windows builds are unsigned. After quitting, sign in again on the next launch.</p>
+<!-- setup -->  <p>For Windows, we recommend the EXE installer. Quit ZMZAI Code, run the downloaded installer for your user account, then launch the app from your desktop or Start menu. You can uninstall it in Windows Settings under Apps.</p>
+<!-- end setup -->  <p>For the portable edition, extract the entire ZIP into its own folder and run <code>ZMZAI Code.exe</code>.<!-- setup --> In-app updates keep the portable edition. Run the EXE separately to switch to the installed edition.<!-- end setup --></p>
   <p><a href="/en/features.html#install">Sign in</a> with a ZMZAI account that has access to a Relay model.</p>
   <a class="link" href="${tag}">Release notes for v${version} ↗</a>
 <!-- waiting -->

@@ -75,6 +75,9 @@ def main():
     filename = f'ZMZAI-Code-{version}-macOS-arm64.zip'
     download = f'{REPO}/releases/download/zmzai-code-v{version}/{filename}'
     win_download = f'{REPO}/releases/download/zmzai-code-v{version}/ZMZAI-Code-{version}-Windows-x64.zip'
+    setup = bool(version and 'win_setup_size' in rel)
+    setup_download = f'{REPO}/releases/download/zmzai-code-v{version}/ZMZAI-Code-{version}-Windows-x64-Setup.exe'
+    downloads = [download, setup_download, win_download] if setup else [download, win_download]
     tag = f'{REPO}/releases/tag/zmzai-code-v{version}'
     pages = {name: Links(name) for name in PAGES + EN_PAGES}
     for name, page in pages.items():
@@ -86,7 +89,7 @@ def main():
             require('/en' + path in pages[zh_name].urls, f'{zh_name} 缺少英文对应页')
             require('lang="en"' in text, f'{name} 缺少英文语言标记')
         else:
-            require(('调试版' if version else '即将上线') in text, f'{name} 发布状态错误')
+            require(('下载客户端' if version else '即将上线') in text, f'{name} 发布状态错误')
         for must in ('ZMZAI Code', 'name="description"', 'og:image', 'apple-touch-icon',
                      f'/theme.css?v={rel["asset_rev"]}', f'/theme.js?v={rel["asset_rev"]}',
                      'name="robots" content="noindex"' if name == '404.html' else 'rel="canonical"',
@@ -102,7 +105,7 @@ def main():
         for value in page.urls:
             target = urlsplit(value)
             if target.scheme or target.netloc:
-                require(value in {download, win_download, 'https://zmzai.cloud', REPO, REPO + '/issues', REPO + '/releases', REPO + '#readme'}
+                require(value in {*downloads, 'https://zmzai.cloud', REPO, REPO + '/issues', REPO + '/releases', REPO + '#readme'}
                         or value.startswith((rel['site_url']+'/', REPO + '/releases/tag/', REPO + '/tree/')),
                         f'{name} 未登记的站外链接 {value}')
                 continue
@@ -119,10 +122,19 @@ def main():
         require(re.fullmatch(r'[a-f0-9]{64}', rel['win_sha256']), '缺少 Windows 校验值')
         require(type(rel['win_size']) is int and 0 < rel['win_size'] < 2**31, 'Windows 文件长度无效')
         for name in ('index.html', 'download.html', 'en/index.html', 'en/download.html'):
-            require(pages[name].urls.count(win_download) == (2 if name == 'en/index.html' else 1), f'{name} Windows ZIP 直链数量错误')
-            require(pages[name].urls.count(download) == (2 if name.endswith('index.html') else 1), f'{name} macOS ZIP 直链数量错误')
+            expected = downloads[:2] + downloads if name.endswith('index.html') else downloads
+            require([url for url in pages[name].urls if url in downloads] == expected,
+                    f'{name} 下载入口缺失或顺序错误')
             text = (ROOT / name).read_text(encoding='utf-8')
             require(rel['win_sha256'] in text and rel['sha256'] in text, f'{name} 校验值错误')
+            if setup:
+                require(rel['win_setup_sha256'] in text, f'{name} Windows EXE 校验值错误')
+            else:
+                require('-Setup.exe' not in text, f'{name} 存在未发布的 Windows EXE 入口')
+            if name.endswith('index.html'):
+                schema = re.search(r'<script type="application/ld\+json">(.*?)</script>', text, re.S)
+                require(schema and json.loads(schema[1]).get('downloadUrl') == downloads,
+                        f'{name} 结构化数据中的下载地址不匹配')
         require(tag in pages['en/index.html'].urls and tag in pages['en/download.html'].urls, '英文发布说明未正确关联')
         require(tag in home.urls and tag in pages['changelog.html'].urls, '当前发布说明未正确关联')
         changelog = (ROOT / 'changelog.html').read_text(encoding='utf-8')
@@ -138,6 +150,8 @@ def main():
     if version and args.live and not errors:
         live(download, rel['size'])
         live(win_download, rel['win_size'])
+        if setup:
+            live(setup_download, rel['win_setup_size'])
         live(tag)
     for error in errors:
         print('✗', error, file=sys.stderr)

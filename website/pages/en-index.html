@@ -7,7 +7,7 @@
       <!-- available --><a class="button primary" href="${download}"><svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M17.1 1c.2 1.5-.5 3-1.3 3.9-.9 1-2.2 1.8-3.7 1.7-.2-1.5.5-2.9 1.3-3.8A5.8 5.8 0 0 1 17.1 1Zm4.5 16.3c-.4 1.1-.8 2-1.5 3-1 1.5-2 2.9-3.6 2.9-1.4 0-1.9-.9-3.8-.9-1.8 0-2.4.9-3.8.9-1.5.1-2.7-1.5-3.7-3C2.9 16.9 1.1 11 4 7.9a5.8 5.8 0 0 1 4.7-2.1c1.6 0 3.1 1.1 4 1.1.9 0 2.8-1.3 4.7-1.1 1 .1 3 .4 4.3 2.3-3.6 2.2-3.4 7.2-.1 9.2Z"/></svg>Download for macOS</a><!-- waiting --><button class="button primary" type="button" disabled>Coming soon</button><!-- end -->
       <a class="button secondary" href="#prompts">Try a prompt <span>→</span></a>
     </div>
-    <!-- available --><a class="compat" href="${win_download}">Windows x64 download ↗</a><!-- waiting --><p class="compat">Apple Silicon Mac &amp; Windows x64</p><!-- end -->
+    <!-- available --><a class="compat" href="${win_primary_download}">Download for Windows x64 (${win_format}) ↗</a><!-- waiting --><p class="compat">Apple Silicon Mac &amp; Windows x64</p><!-- end -->
   </div>
   <p class="demo-label wrap"><span class="kicker">01 · INTERACTIVE DEMO</span><span class="demo-note">Click any thread on the left — runs locally, no model call required</span></p>
   <figure id="workflow" class="window" data-panels aria-label="Free shipping bug fix interactive demo">
@@ -125,9 +125,10 @@
       <p>Sign in with your ZMZAI account and choose an available Relay model.<br>The macOS build is not notarized. Gatekeeper may block it on first launch.</p>
       <div class="actions">
         <a class="button primary" href="${download}">${download_icon}macOS arm64 (.zip · ${mb} MB)</a>
-        <a class="button secondary" href="${win_download}">Windows x64 (.zip · ${win_mb} MB)</a>
+        <a class="button primary" href="${win_primary_download}">${download_icon}Windows x64 (${win_format} · ${win_primary_mb} MB)</a>
       </div>
-      <p class="compat">SHA-256 (macOS): <code>${sha256}</code><br>SHA-256 (Windows): <code>${win_sha256}</code></p>
+<!-- setup -->      <p><a class="link" href="${win_download}">Windows x64 portable ZIP · ${win_mb} MB</a></p>
+<!-- end setup -->      <p class="compat">SHA-256 (macOS) <code>${sha256}</code><br><!-- setup -->SHA-256 (Windows EXE) <code>${win_setup_sha256}</code><br><!-- end setup -->SHA-256 (Windows ZIP) <code>${win_sha256}</code></p>
 <!-- waiting -->      <span class="kicker">ZMZAI Code · macOS &amp; Windows</span>
       <h2>Coming soon</h2>
       <p>Installers and checksums for Apple Silicon Mac and Windows x64 will be published here after the next release.</p>

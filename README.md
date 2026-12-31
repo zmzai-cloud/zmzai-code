@@ -58,9 +58,10 @@ ZMZAI Go 手机端可查看进度、继续对话和处理授权。手机端暂�
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
 | macOS Apple Silicon | `ZMZAI-Code-<版本>-macOS-arm64.zip` | 解压后将 `ZMZAI Code.app` 拖入「应用程序」。当前为 ad-hoc 调试签名，尚未通过 Apple Developer ID 签名和公证，首次打开可能被系统拦截。 |
-| Windows x64 | `ZMZAI-Code-<版本>-Windows-x64.zip` | 便携版，需完整解压后运行 `ZMZAI Code.exe`；未签名，退出后需重新登录。1.1.4 及更早版本需手动换装，支持应用内更新的版本只在确认后下载并重启。 |
+| Windows x64 安装版 | `ZMZAI-Code-<版本>-Windows-x64-Setup.exe` | 推荐。双击为当前用户安装，自动创建桌面和开始菜单快捷方式，可从系统设置卸载。 |
+| Windows x64 便携版 | `ZMZAI-Code-<版本>-Windows-x64.zip` | 完整解压到独立可写目录，运行 `ZMZAI Code.exe`。已有便携版可以继续原地更新。 |
 
-下载前请确认来源，解压前可将 ZIP 的 SHA-256 与发布页核对。详细步骤见[快速上手](https://code.zmzai.cloud/features.html)。
+请确认下载来源，运行或解压前核对发布页的 SHA-256。Windows 两种包均未做 Authenticode 签名，退出后需重新登录。若目标版本只提供 ZIP，请使用便携版。更新与换装详见 [Windows 安装和更新](docs/usage.md#windows-安装和更新)，也可查看[快速上手](https://code.zmzai.cloud/features.html)。
 
 ## 快速开始
 

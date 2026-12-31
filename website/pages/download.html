@@ -16,19 +16,25 @@ ${artifact}
     <p>Mac 版 ZIP 共 ${bytes} 字节。如果下载到默认的「下载」文件夹，在终端执行下方命令，将结果与本页的 SHA-256 校验值进行比对。如有差异，请停止安装。</p>
     <pre><code id="command">shasum -a 256 ~/Downloads/${filename}</code></pre>
     <button type="button" class="copy" data-copy="command" hidden>复制命令</button>
-    <p>Windows 版未签名。用 PowerShell 运行以下命令，核对 Windows 版 SHA-256。</p>
+    <p>Windows 版未签名。请在 PowerShell 中运行所下载文件对应的命令，与本页同一文件的 SHA-256 比对。</p>
+<!-- setup -->    <p>Windows 安装版 EXE</p>
+    <pre><code id="win-setup-command">Get-FileHash -Algorithm SHA256 "~/Downloads/${win_primary_filename}"</code></pre>
+    <button type="button" class="copy" data-copy="win-setup-command" hidden>复制命令</button>
+    <p>Windows 便携版 ZIP</p>
+<!-- end setup -->
     <pre><code id="win-command">Get-FileHash -Algorithm SHA256 "~/Downloads/${win_filename}"</code></pre>
     <button type="button" class="copy" data-copy="win-command" hidden>复制命令</button>
   </section>
   <section>
     <h2>02　安装并登录</h2>
     <p>Mac 上解压后将应用拖到「应用程序」，保留原文件名。遇到同名应用时，请先退出并备份。启动 ZMZAI Code 后，用 ZMZAI 账号登录。</p>
-    <p>Windows 上将整个 ZIP 解压到短路径的独立文件夹，再运行 ZMZAI Code.exe。退出后需要重新登录。</p>
+<!-- setup -->    <p>Windows 推荐使用安装版。退出正在运行的 ZMZAI Code，双击文件名以 <code>-Setup.exe</code> 结尾的安装包，安装到当前用户目录。可从桌面或开始菜单启动，卸载请前往 Windows 设置中的「应用」。</p>
+<!-- end setup -->    <p>使用 Windows 便携版时，请将整个 ZIP 解压到短路径的独立文件夹，再运行 <code>ZMZAI Code.exe</code>。Windows 版退出后需要重新登录。</p>
     <a class="link" href="/features.html#workspace">选择工作区并开始第一个任务 <span>→</span></a>
   </section>
   <section>
-    <h2>03　已经安装过调试版？</h2>
-    <p>Windows 1.1.4 及更早版本请先退出，手动下载新版并完整解压到独立文件夹。从 1.1.5 起，点击「更新并重启」才会下载安装。选择「稍后」可继续使用当前版本。</p>
+    <h2>03　已经安装过旧版？</h2>
+    <p>Windows 1.1.4 及更早版本请先退出，手动下载新版。从 1.1.5 起，点击「更新并重启」才会下载安装。选择「稍后」可继续使用当前版本。<!-- setup -->原有便携版可以继续更新，切换到安装版需要单独运行 EXE。<!-- end setup --></p>
     <p>Mac 版在应用菜单选择「检查更新」。下载完成后先保存工作，再选择「重启并更新」。如需恢复上一版，请先确认本机是否有升级备份。</p>
     <a class="link" href="/features.html#update">更新与回滚指南 <span>→</span></a>
   </section>

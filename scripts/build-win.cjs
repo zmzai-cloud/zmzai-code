@@ -1,4 +1,4 @@
-// Cross-build an unsigned portable archive without touching the host's native modules.
+// The installer embeds the exact portable archive used by the ZIP updater.
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -54,6 +54,7 @@ async function main() {
     };
     fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ ...pkg, build: undefined }));
     await build({ projectDir: stage, targets: Platform.WINDOWS.createTarget(['zip'], Arch.x64), config, publish: 'never' });
+    await require('./build-installer.cjs').buildInstaller(pkg.version);
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

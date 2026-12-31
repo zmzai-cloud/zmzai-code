@@ -99,7 +99,13 @@ async function check() {
     await page.waitForURL(host + '/download.html');
     if (release.version) {
         const [direct, windows] = await page.locator('.artifact .primary').evaluateAll(links => links.map(a=>a.href));
-        assert(windows.endsWith('/ZMZAI-Code-'+release.version+'-Windows-x64.zip'));
+        const base = 'ZMZAI-Code-'+release.version+'-Windows-x64';
+        const setup = Boolean(release.win_setup_size);
+        assert(windows.endsWith('/'+base+(setup ? '-Setup.exe' : '.zip')));
+        for (const [id, file] of [['win-command', base+'.zip'], ...(setup ? [['win-setup-command', base+'-Setup.exe']] : [])]) {
+          await page.locator('[data-copy="'+id+'"]').click();
+          assert.equal(await page.evaluate(() => window.lastCopied), 'Get-FileHash -Algorithm SHA256 "~/Downloads/'+file+'"');
+        }
         await page.locator('[data-copy="command"]').click();
         const verify = await page.evaluate(() => window.lastCopied);
         assert.equal(verify, 'shasum -a 256 ~/Downloads/' + direct.split('/').at(-1));
@@ -112,6 +118,12 @@ async function check() {
         assert.equal(await page.evaluate(() => window.lastCopied), release.sha256);
         await page.locator('[data-copy="win-checksum"]').click();
         assert.equal(await page.evaluate(() => window.lastCopied), release.win_sha256);
+        if (setup) {
+          await page.locator('[data-copy="win-setup-checksum"]').click();
+          assert.equal(await page.evaluate(() => window.lastCopied), release.win_setup_sha256);
+          assert(await page.locator('.artifact a[href$=".zip"][href*="Windows-x64"]').isVisible());
+        }
+        assert.equal(windows, await page.locator('.hero .compat').getAttribute('href'));
         assert.equal(windows, await page.locator('.artifact .primary').last().getAttribute('href'));
         assert.equal(direct, await page.locator('.artifact .primary').first().getAttribute('href'));
         assert.equal(await page.locator('.artifact .primary').first().getAttribute('href'),
