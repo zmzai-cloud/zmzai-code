@@ -316,6 +316,24 @@ for (const scenario of [
   assert.equal(mock.messages.length,0);
 });
 
+test('不在项目中工作可直接发送，归档后仍能输入', {skip:!process.env.WEB_SMOKE, timeout:60000}, async t=>{
+  const mock = await fixture(t, null);
+  const {page,send} = await openWorkbench(t, mock);
+  const chip = page.locator('[data-content-phase="hero"]').getByRole('button',{name:'选择工作区', exact:true});
+  await chip.getByText('不在项目中工作',{exact:true}).waitFor({timeout:4000});
+  await chip.click();
+  const item = page.getByRole('menu').getByText('不在项目中工作',{exact:true});
+  await item.waitFor({timeout:3000});
+  await page.keyboard.press('Escape');
+  await send('测试项目外对话');
+  await page.getByText('TESTFINISHED',{exact:true}).first().waitFor({timeout:10000});
+  await page.locator('[data-row-key^="session:"]').first().waitFor();
+  await page.locator('[data-row-key^="session:"]').first().click({button:'right'});
+  await page.getByText('归档会话',{exact:true}).last().click({timeout:4000});
+  await chip.getByText('不在项目中工作',{exact:true}).waitFor({timeout:5000});
+  assert.ok(await page.locator('[data-composer-input=true]').last().isEditable());
+});
+
 test('审批卡独立于项目标题排版，窄窗口中的长说明和多行命令不溢出',{skip:!process.env.WEB_SMOKE,timeout:60000},async t=>{
   const justification = '目标目录 D:\\项目\\示例 位于工作区之外，需要临时访问以核对三个项目文件的校验值。';
   const command = "echo '仅测试排版'\necho '" + 'abcd'.repeat(80) + "'";

@@ -13,8 +13,10 @@ test('代码块只替换会话正文，保留原有 Diff 和其他 Markdown 使�
   });
   const node = { value:'graph LR\nA --> B', position:{start:{line:1},end:{line:3}} };
   assert.equal(seat('mermaid',node,{streaming:false}),true);
+  assert.equal(seat('yunzai',node,{streaming:false}),true);
   node.position.end.line++;
   assert.equal(seat('mermaid',node,{streaming:false}),false);
+  assert.equal(seat('yunzai',node,{streaming:false}),false);
   assert.equal(patchFenceRenderer(compiled, true), compiled);
   const renderer = runInNewContext(compiled + ';FenceCodeBlock', {
     react_jsx_runtime: {jsx: (component, props) => component(props)},

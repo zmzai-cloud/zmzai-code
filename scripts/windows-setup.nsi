@@ -146,7 +146,7 @@ Section "ZMZAI Code"
   WriteRegStr HKCU "${ENTRY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${ENTRY}" "Publisher" "ZMZAI"
   WriteRegStr HKCU "${ENTRY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${ENTRY}" "DisplayIcon" '"$INSTDIR\Uninstall.exe",0'
+  WriteRegStr HKCU "${ENTRY}" "DisplayIcon" '"${PROGRAM}",0'
   WriteRegStr HKCU "${ENTRY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${ENTRY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${ENTRY}" "NoModify" 1
@@ -154,8 +154,8 @@ Section "ZMZAI Code"
   WriteRegStr HKCU "${ENTRY}" "DisplayVersion" "${VERSION}"
   IfErrors unregister
   SetOutPath "${APP}"
-  CreateShortCut "$DESKTOP\ZMZAI Code.lnk" "${PROGRAM}" "" "$INSTDIR\Uninstall.exe" 0
-  CreateShortCut "$SMPROGRAMS\ZMZAI Code.lnk" "${PROGRAM}" "" "$INSTDIR\Uninstall.exe" 0
+  CreateShortCut "$DESKTOP\ZMZAI Code.lnk" "${PROGRAM}" "" "${PROGRAM}" 0
+  CreateShortCut "$SMPROGRAMS\ZMZAI Code.lnk" "${PROGRAM}" "" "${PROGRAM}" 0
   RMDir /r "$stage\previous"
   Delete "$stage\previous.exe"
   RMDir "$stage"

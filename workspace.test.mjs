@@ -430,3 +430,61 @@ test('刷新模型列表在当前工作台替换 Relay 模型并保留草稿和�
   assert.equal(await draft.innerText(), '刷新时保留我的草稿');
   assert.equal(app.child.exitCode, null);
 });
+
+test('不在项目中工作与同名项目分开，切换保留草稿', {skip: !process.env.WEB_SMOKE, timeout: 60000}, async t => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'zm-outside-')));
+  t.after(() => rm(base, {recursive:true, force:true}));
+  const homeDir = join(base, 'home');
+  const project = join(base, 'project', 'default-workspace');
+  const outside = join(base, 'app', 'default-workspace');
+  const browser = await chromium.launch({channel:'chrome'});
+  t.after(() => browser.close());
+  const start = async workspace => {
+    const app = await startDsh({models:[{model:'example'}]}, {url:'http://127.0.0.1:1',capability:'test'}, {homeDir, workspace});
+    const page = await browser.newPage();
+    page.setDefaultTimeout(15000);
+    try {
+      await page.goto(app.url);
+      const editor = page.locator('[data-composer-input=true]').last();
+      const chip = page.locator('[data-content-phase="hero"]').getByRole('button',{name:'选择工作区',exact:true});
+      const next = page.getByRole('button',{name:'继续',exact:true}).first();
+      await page.addLocatorHandler(next, async () => next.click());
+      await page.locator('[data-composer-input=true][contenteditable=true]').last().waitFor();
+      const label = '不在项目中工作';
+      if (workspace === project) return;
+      const projectName = await chip.innerText();
+      assert.notEqual(projectName, label);
+      await editor.click();
+      await page.keyboard.insertText('项目外草稿');
+      await editor.filter({hasText:'项目外草稿'}).waitFor();
+      const choose = async name => {
+        await chip.click();
+        await page.getByRole('menu').getByText(name,{exact:true}).click();
+        await chip.getByText(name,{exact:true}).waitFor();
+        await editor.filter({hasText:'项目外草稿'}).waitFor();
+      };
+      await choose(label);
+      await choose(projectName);
+      await choose(label);
+      await chip.click();
+      const menu = page.getByRole('menu');
+      await menu.getByText(label,{exact:true}).waitFor();
+      assert.equal(await menu.getByText(projectName,{exact:true}).count(), 1);
+      await page.keyboard.press('Escape');
+      await choose(projectName);
+      const state = JSON.parse(await readFile(join(homeDir,'storages','workspace.json'),'utf8'));
+      const id = state.global.defaultWorkspaceId;
+      assert.deepEqual(Object.values(state.tables.environments).map(env=>env.resources[0].path).sort(), [outside,project].sort());
+      await page.locator(`[data-row-key^="workspace:"][data-row-key*="${id}"]`).click({button:'right'});
+      await page.getByText('删除工作区',{exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'删除',exact:true}).click();
+      await chip.getByText(label,{exact:true}).waitFor();
+      await editor.filter({hasText:'项目外草稿'}).waitFor();
+    } finally {
+      await page.close();
+      await terminateChild(app.child);
+    }
+  };
+  await start(project);
+  await start(outside);
+});

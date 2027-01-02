@@ -9,16 +9,24 @@ import { buildZMZAITheme } from './zmzai-theme.mjs';
 import { createShutdown } from './desktop-lifecycle.mjs';
 import updater from './electron/updater.cjs';
 import { pairingImage } from './electron/go-pairing.mjs';
+import { installCompanion } from './electron/yunzai/desktop.mjs';
 import { createTaskAlerts } from './electron/task-alerts.mjs';
 import { requestArtifactShare, validateArtifact } from './artifact-share.mjs';
 import { seedLiveshareRelay } from './liveshare-seed.mjs';
 
 const windows = process.platform === 'win32';
+const root = dirname(fileURLToPath(import.meta.url));
 
 // UI previews can run alongside the stable application. Set paths before
 // taking the instance lock, seeding a workspace or spawning the backend.
 const uiPreview = app.isPackaged && /-ui\.\d+$/.test(app.getVersion());
 app.setName(uiPreview ? 'ZMZAI Code Preview' : 'ZMZAI Code');
+let windowIcon;
+if (windows) {
+  app.setAppUserModelId(uiPreview ? 'cloud.zmzai.code.preview' : 'cloud.zmzai.code');
+  // Keep the packaged native icon outside app.asar. Development has no generated ICO.
+  windowIcon = app.isPackaged ? join(process.resourcesPath, 'icon.ico') : join(root, 'assets', 'icon-mac.png');
+}
 if (uiPreview) {
   const profile = join(app.getPath('appData'), 'zmzai-code-ui-preview');
   process.env.ZMZAI_DESKTOP_HOME ||= join(profile, 'desktop');
@@ -26,14 +34,14 @@ if (uiPreview) {
   process.env.ZMZAI_WORKSPACE ||= join(app.getPath('home'), 'ZMZAI Code Preview', 'default-workspace');
   process.env.ZMZAI_SESSION_EPHEMERAL = '1';
 }
-const root = dirname(fileURLToPath(import.meta.url));
 const policy = createDesktopPolicy();
-let window, loginWindow, backend, quitting = false, loggingOut = false, logoutResult, dshOrigin;
+let sessionExpired = true;
+let companion, window, loginWindow, backend, quitting = false, loggingOut = false, logoutResult, dshOrigin;
 const alternateHome = process.env.ZMZAI_DESKTOP_HOME;
 if (alternateHome && !isAbsolute(alternateHome)) throw Error('桌面数据目录必须是绝对路径');
 app.setPath('userData', alternateHome || join(app.getPath('appData'), 'zmzai-code-desktop'));
 
-const inWorkbench = () => !quitting && !loggingOut && !loginWindow && dshOrigin && window && !window.isDestroyed()
+const inWorkbench = () => !sessionExpired && !quitting && !loggingOut && !loginWindow && dshOrigin && window && !window.isDestroyed()
   && new URL(window.webContents.getURL()).origin === dshOrigin;
 const taskAlerts = createTaskAlerts({
   file: join(app.getPath('userData'), 'task-alerts.json'), Notification,
@@ -123,7 +131,7 @@ function updateStatus(state) {
 function reauthenticate(url) {
   if (!window || window.isDestroyed() || !policy.add(url)) return;
   if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return; }
-  const login = loginWindow = new BrowserWindow({ parent: window, modal: true, width: 460, height: 600,
+  const login = loginWindow = new BrowserWindow({ parent: window, modal: true, width: 460, height: 600, icon: windowIcon,
     title: '登录已过期，请重新登录', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
   login.webContents.setWindowOpenHandler(({ url }) => {
     if (url === 'https://auth.zmzai.cloud/register') void shell.openExternal(url);
@@ -137,6 +145,8 @@ function reauthenticate(url) {
 }
 
 function startBackend() {
+  sessionExpired=true;
+  companion?.reset();
   taskAlerts.reset();
   activeStreams = 0; profile = null;
   settingsAccount = 0; settingsDiagnostics = 0; settingsPairing = false; lastSettingsReport = ''; lastSettingsHistory = '';
@@ -152,7 +162,10 @@ function startBackend() {
   let stderr = '';
   backend.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2048); });
   backend.on('message', message => {
-    if (message?.type === 'profile') {
+    if (message?.type==='yunzai:live' || message?.type==='yunzai:answer') {
+      companion.packet(message);
+    } else if (message?.type === 'profile') {
+      companion.login(message.owner,message.petModels);
       profile = message.profile;
       if (profile && dshOrigin && window && new URL(window.webContents.getURL()).origin === dshOrigin) {
         window.webContents.send('code:profile',profile.name);
@@ -170,6 +183,7 @@ function startBackend() {
     } else if (message?.type === 'activity') activeStreams = message.count;
     else if ((message?.type === 'login-ready' || message?.type === 'dsh-ready') && typeof message.url === 'string' && policy.add(message.url)) {
       if (message.type === 'dsh-ready') {
+        sessionExpired=false;
         loginWindow?.close();
         dshOrigin = new URL(message.url).origin;
         if (window.isVisible() || window.isMinimized()) restoreWindow();
@@ -202,13 +216,19 @@ function startBackend() {
       }
     }
     else if (message?.type === 'session-expired' && !loggingOut) {
+      sessionExpired=true;
       taskAlerts.reset();
+      companion.suspend();
       settingsAccount = 0;
       settingsData('account', { error: '登录已过期，请重新登录。' });
       reauthenticate(message.url);
     }
     else if (message?.type === 'session-restored') {
-      loginWindow?.close();
+      sessionExpired=false;
+      if (loginWindow && !loginWindow.isDestroyed()) {
+        loginWindow.once('closed',()=>companion.ready());
+        loginWindow.close();
+      } else companion.ready();
       if (window && !window.isDestroyed()) void dialog.showMessageBox(window, { message: '登录已恢复', detail: '原工作台已保留，可在当前会话中重试未完成的任务。' });
     } else if (message?.type === 'logout-result') logoutResult = message.ok === true;
   });
@@ -248,21 +268,34 @@ async function logout() {
   loginWindow?.close();
   loggingOut = true; logoutResult = undefined;
   taskAlerts.reset();
+  companion.reset();
   backend.send({ type: 'logout' });
 }
 
 function createWindow() {
-  window = new BrowserWindow({ width: 1320, height: 880, minWidth: 820, minHeight: 600, show: false,
+  window = new BrowserWindow({ width: 1320, height: 880, minWidth: 820, minHeight: 600, show: false, icon: windowIcon,
     title: 'ZMZAI Code', webPreferences: { preload: join(root,'electron/account-preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  companion = installCompanion({
+    dir: join(app.getPath('userData'),'yunzai'), windowIcon,
+    workbench:()=>inWorkbench()?window:null, restoreWindow,
+    send:message=>{if(backend?.connected) backend.send(message,()=>{});},
+    systemAlert:kind=>!!(inWorkbench() && !window.isFocused() && Notification.isSupported() && taskAlerts.settings()[kind]===true),
+  });
+  window.on('enter-full-screen',()=>companion.focus(true));
+  window.on('leave-full-screen',()=>companion.focus(false));
   // 首次导航由 login-ready 或 dsh-ready 触发，等待正式页面绘制后再显示。
   window.once('ready-to-show', () => window?.show());
   window.webContents.on('will-navigate', (event, url) => { if (!policy.allows(url)) event.preventDefault(); });
   window.webContents.on('did-start-navigation', (_event, _url, sameDocument, mainFrame) => {
-    if (mainFrame && !sameDocument) taskAlerts.reset();
+    if (mainFrame && !sameDocument) {
+      taskAlerts.reset();
+      if (!dshOrigin || !URL.canParse(_url) || new URL(_url).origin!==dshOrigin) companion.suspend();
+    }
   });
   window.webContents.on('dom-ready', () => {
     if (!dshOrigin || new URL(window.webContents.getURL()).origin !== dshOrigin) return;
     if (profile) window.webContents.send('code:profile',profile.name);
+    companion.ready();
     void window.webContents.insertCSS(buildZMZAITheme(), {cssOrigin:'user'}).catch(()=>{});
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -324,7 +357,8 @@ function createWindow() {
   ipcMain.on('code:settings', async (event, action, value) => {
     if (!window || !dshOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || new URL(event.senderFrame.url).origin !== dshOrigin) return;
     try {
-      if (action === 'load') settingsUpdate();
+      if (action === 'yunzai' && inWorkbench()) companion.open('settings');
+      else if (action === 'load') settingsUpdate();
       else if (action === 'taskAlerts') {
         if (value) taskAlerts.set(value.kind, value.enabled);
         settingsData('taskAlerts', taskAlerts.settings());
@@ -378,6 +412,12 @@ function createWindow() {
     { label: 'ZMZAI Code', submenu: [
       { label: '关于 ZMZAI Code', click: () => openWorkbenchSettings('updates') },
       { id: 'account', enabled: false, label: '账户与用量', click: () => openWorkbenchSettings('usage') },
+      { id:'yunzai',label:'云崽',submenu:[
+        {label:'云崽设置与领养',click:()=>companion.open('settings')},
+        {label:'打开助理面板',click:()=>companion.open('panel','tasks')},
+        {label:'打开浮窗',click:()=>companion.open('quick')},
+        {label:'打开小屋',click:()=>companion.open('home')},
+      ]},
       { id: 'request-diagnostics', enabled: false, label: '请求诊断', click: () => openWorkbenchSettings('diagnostics') },
       { id: 'logout', enabled: false, label: '退出登录', click: () => openWorkbenchSettings('logout') },
       { id: 'zmzai-go', enabled: false, label: 'ZMZAI Go', click: () => openWorkbenchSettings('go') },
@@ -425,6 +465,6 @@ else {
     await seedLiveshareRelay();
     createWindow();
   });
-  app.on('before-quit', event => { event.preventDefault(); quitting = true; taskAlerts.reset(); void shutdown(); });
+  app.on('before-quit', event => { event.preventDefault(); quitting = true; companion?.reset(); taskAlerts.reset(); void shutdown(); });
   app.on('window-all-closed', () => app.quit());
 }

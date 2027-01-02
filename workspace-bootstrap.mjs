@@ -3,7 +3,7 @@ import { Service } from '@deepseek-ai/cordis';
 import { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace';
 import { homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 
 // DSH 0.4's auto picker owns both the Host backend and the four browser
@@ -55,9 +55,31 @@ if (modelHome) {
 const target = process.env.ZMZAI_WORKSPACE;
 const legacy = join(homedir(), 'Documents', 'deepseek-harness', 'default-workspace');
 if (!target || !isAbsolute(target)) throw Error('默认工作区必须是绝对路径');
+// 项目可重名，默认工作区也能改目录。只按启动配置的真实主目录标记，
+// 不把旧 defaultWorkspaceId 指向的用户项目当作项目外对话。
+process.env.ZMZAI_OUTSIDE_PATH = await realpath(target).catch(() => target);
+const controller = import.meta.resolve('@deepseek-ai/dsh-api-workspace-controller');
+const projection = registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (url !== controller) return loaded;
+    const source = loaded.source.toString();
+    // 快照与增量更新都需要标记，否则创建会话后的更新会丢失选中状态。
+    const pathField = /path: (environments\.mainDirectory\((?:workspace|record)\.defaultEnvironmentId\)),/g;
+    if (source.match(pathField)?.length !== 2) throw Error('工作区目录接口已变更');
+    projection.deregister();
+    return { ...loaded, source: source.replace(pathField, '$& zmOutside: $1 === process.env.ZMZAI_OUTSIDE_PATH,') };
+  },
+});
 const original = WorkspaceRegistry.prototype.initializeDefault;
 WorkspaceRegistry.prototype.initializeDefault = async function () {
-  return original.call(this, async () => target);
+  await mkdir(target, { recursive: true, mode: 0o700 });
+  const outsidePath = await realpath(target);
+  process.env.ZMZAI_OUTSIDE_PATH = outsidePath;
+  const current = await original.call(this, async () => target);
+  if (current && this.environments.mainDirectory(current.defaultEnvironmentId) === outsidePath) return current;
+  // 已有会话或默认目录被移除时，上游跳过首次初始化。create 按主目录去重。
+  return this.create(outsidePath);
 };
 
 const init = WorkspaceRegistry.prototype[Service.init];

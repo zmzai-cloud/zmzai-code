@@ -5,6 +5,7 @@ const { execFileSync } = require('node:child_process');
 const { build, Platform, Arch } = require('electron-builder');
 const { auditPeerClosure } = require('./runtime-peers.cjs');
 const { rebrandClientAssets } = require('./rebrand-client.cjs');
+const { windowsIcon, brandExecutable, verifyBrand } = require('./windows-brand.cjs');
 const root = path.resolve(__dirname, '..');
 const pkg = require('../package.json');
 async function buildWindows() {
@@ -34,6 +35,8 @@ async function buildWindows() {
         '!node_modules/**/*.d.cts'],
       electronDist: process.env.WIN_ELECTRON_DIST || null, npmRebuild: false, publish: null,
       directories: { output: path.join(root, 'dist') },
+      // Skip electron-builder's Wine-dependent resource editor. afterPack
+      // applies the same brand to the ZIP, installed application and windows.
       win: { signAndEditExecutable: false },
       artifactName: 'ZMZAI-Code-${version}-Windows-${arch}.${ext}',
       async afterPack({ appOutDir }) {
@@ -47,6 +50,11 @@ async function buildWindows() {
         ]) fs.accessSync(path.join(app, file));
         rebrandClientAssets(app);
         await require('./windows-asar.cjs').packWindowsApp(path.dirname(app));
+        const icon = await windowsIcon();
+        const program = path.join(appOutDir, pkg.build.productName + '.exe');
+        fs.writeFileSync(path.join(appOutDir, 'resources', 'icon.ico'), icon);
+        fs.writeFileSync(program, brandExecutable(fs.readFileSync(program), icon, pkg.version));
+        verifyBrand(fs.readFileSync(program), icon, pkg.version);
         const { marker } = require('../electron/windows-install.cjs');
         const files = fs.readdirSync(appOutDir).filter(file => file !== marker);
         fs.writeFileSync(path.join(appOutDir, marker), JSON.stringify({ version: pkg.version, arch: 'x64', files }));

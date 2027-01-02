@@ -65,9 +65,24 @@ function desktopTasks(list, workspaces, statuses, project, environments = []) {
   return project(items, approvals, questions);
 }
 
+// Compact renderer-only labels. The main process derives work and rewards
+// exclusively from the separate DSH append stream.
+function catalogSnapshot(rows, states, workspace) {
+  const projects = workspace.items.map(w => ({id:w.workspaceId,name:w.title}));
+  const ids = new Set(projects.map(p=>p.id));
+  return {projects, rows:rows.map(r=>{
+    const request=states.get(r.sessionId)?.pendingInteraction;
+    const task=r.projections.values.zmzaiTask;
+    return { sessionId:r.sessionId, project:ids.has(r.workspaceId) ? r.workspaceId : 'ungrouped',
+      title:r.title, requestId:request?.key, kind:request?.kind, turn:task?.turn, running:!!r.running,
+      status:r.taskStatus, at:r.updatedAt };
+  })};
+}
+
 // Observe the live catalog even when the panel is closed. Only an observed
 // running turn can produce a result alert. Hydrating old summaries is silent.
-function watchTaskAlerts(sessions, workspaces, statuses, listTasks, project, bridge, open) {
+function watchTaskAlerts(sessions, workspaces, statuses, listTasks, project, bridge, open, snapshot) {
+  let observe = false, previous;
   const tracked = new Map();
   let ready = false;
   function refresh() {
@@ -111,9 +126,29 @@ function watchTaskAlerts(sessions, workspaces, statuses, listTasks, project, bri
       tracked.delete(id);
     }
     ready = true;
+    if (observe) {
+      const value=snapshot(rows,status,workspaces.getSnapshot());
+      const selected=document.querySelector('[data-row-key^="session:"][aria-selected="true"]');
+      value.selected=selected?.dataset?.rowKey?.slice(8);
+      const key=JSON.stringify(value);
+      if (key!==previous) { previous=key; bridge.catalog(value); }
+    }
   }
   const remove = [sessions, workspaces, statuses].map(store => store.subscribe(refresh));
-  remove.push(bridge.onOpen(id => {
+  if (bridge.onObserve && snapshot) remove.push(bridge.onObserve(enabled=>{
+    observe=enabled;
+    previous=undefined;
+    if (enabled) refresh();
+  }));
+  remove.push(bridge.onOpen((id, expected) => {
+    if (expected) {
+      const state = statuses.getSnapshot().get(id);
+      const request = state?.pendingInteraction;
+      if ((request?.key || '') !== expected.requestId) return;
+      const current = listTasks(sessions.getSnapshot(),workspaces.getSnapshot(),statuses.getSnapshot(),project)
+        .find(row=>row.sessionId===id);
+      if (!current || (current.projections.values.zmzaiTask?.turn || 0) !== expected.turn) return;
+    }
     if (tracked.has(id) && sessions.getSnapshot().ids.includes(id)
       && !workspaces.getSnapshot().archivedSessionIds.includes(id)) open(id);
   }));
@@ -138,12 +173,12 @@ function selectTasks(rows, pinnedIds = [], filter, workspace, search) {
   return { shown, totals, pinned, query };
 }
 
-function registerTaskCenter(ctx, uiWorkspace, listTasks, project, watch, makeQueue, connectQueue, searchControls, select) {
+function registerTaskCenter(ctx, uiWorkspace, listTasks, project, watch, makeQueue, connectQueue, searchControls, select, snapshot) {
   const h = react.createElement;
   const panel = 'zmzai-tasks';
   if (window.zmzaiTaskAlerts) {
     ctx.effect(() => watch(ctx.get('sessions').list, ctx.get('workspaces').list, ctx.uiSession.sessionStatus,
-      listTasks, project, window.zmzaiTaskAlerts, id => uiWorkspace.openSession(id)), 'zmzai: task alerts');
+      listTasks, project, window.zmzaiTaskAlerts, id => uiWorkspace.openSession(id), snapshot), 'zmzai: task alerts');
   }
   // Keep list controls for the round trip to a conversation, scoped to this
   // workspace service instance. No session titles or searches go to disk.
@@ -360,7 +395,7 @@ function patchTaskCenter(source, required) {
   }
   const install = '(' + registerTaskCenter + ')(ctx,uiWorkspace,' + desktopTasks + ',' + taskRows
     + ',' + watchTaskAlerts + ',' + createQueuePanel + ',' + connectTaskQueue + ',' + (hasSearch ? 'shortcutControls' : 'null')
-    + ',' + selectTasks + ');';
+    + ',' + selectTasks + ',' + catalogSnapshot + ');';
   return source.replace(anchor, () => start + install + end + anchor);
 }
-module.exports = { patchTaskCenter, desktopTasks, selectTasks, watchTaskAlerts, connectTaskQueue };
+module.exports = { catalogSnapshot, patchTaskCenter, desktopTasks, selectTasks, watchTaskAlerts, connectTaskQueue };

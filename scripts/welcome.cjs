@@ -3,7 +3,7 @@
 function zmWelcome({ jsx, jsxs }, title) {
   if (title !== '欢迎使用 ZMZAI Code') return null;
   const steps = [
-    ['打开项目', '在侧栏的「工作区」添加项目文件夹。',
+    ['打开项目', '可以直接对话，也可以在侧栏添加项目文件夹。',
       'M2.5 6A1.5 1.5 0 0 1 4 4.5h5l2.5 2.8H20A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18ZM3 10.5h18'],
     ['描述任务', jsxs('span', { children: ['输入 ', jsx('kbd', {children: '@'}), ' 引用文件，输入 ', jsx('kbd', {children: '/'}), ' 查看命令。'] }),
       'M6 17.5 3 20V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2ZM7.5 9h9M7.5 12.5H13'],

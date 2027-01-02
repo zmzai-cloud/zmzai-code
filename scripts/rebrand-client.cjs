@@ -212,6 +212,60 @@ function customizeWorkbench(name, source, { required = true, appVersion = source
     }
     output = output.replace(from, () => to);
   }
+  if (['dsh-client-ui-workspace', 'dsh-client-ui-conversation'].includes(name) && !output.includes('/* zmzai-code:projectless */')) {
+    const translations = [
+      ['选择工作区', '搜索工作区', '不在项目中工作'],
+      ['Choose workspace', 'Search workspaces', 'Work outside a project'],
+      ['ワークスペースを選択', 'ワークスペースを検索', 'プロジェクト外で作業'],
+      ['Elige espacio de trabajo', 'Buscar espacios de trabajo', 'Trabajar fuera de un proyecto'],
+      ['Choisir un espace de travail', 'Rechercher des espaces de travail', 'Travailler hors projet'],
+      ['Wählen Sie einen Arbeitsbereich', 'Arbeitsbereiche suchen', 'Außerhalb eines Projekts arbeiten'],
+      ['Выбрать рабочее пространство', 'Поиск рабочих пространств', 'Работать вне проекта'],
+      ['Escolha o espaço de trabalho', 'Buscar espaços de trabalho', 'Trabalhar fora de um projeto'],
+    ];
+    const workspace = name === 'dsh-client-ui-workspace';
+    for (const [choose, search, label] of translations) {
+      const key = workspace ? 'picker.search' : 'hero.chooseWorkspace';
+      const entry = '"' + key + '":`' + (workspace ? search : choose) + '`,';
+      edit(entry, entry + '"zm.outside":' + JSON.stringify(label) + ',');
+    }
+    const marker = '/* zmzai-code:projectless */';
+    if (workspace) {
+      // 只扩展首页，侧栏添加目录和自动化任务仍然使用原来的选择器。
+      edit('function surfaceFlow({t,open,', marker + 'function surfaceFlow({zmHero,t,open,');
+      edit('return surfaceFlow(props,owner=>renderSlot(`conversation.hero.workspace.directoryFlow`',
+        'return surfaceFlow({...props,zmHero:true},owner=>renderSlot(`conversation.hero.workspace.directoryFlow`');
+      edit('WorkspacePickFlow,{t,open,anchorRef,useWorkspaces,', 'WorkspacePickFlow,{zmHero,t,open,anchorRef,useWorkspaces,');
+      edit('function WorkspacePickFlow({t,open,', 'function WorkspacePickFlow({zmHero,t,open,');
+      edit('const workspaces=workspaceSnapshot.items;const showSearch=',
+        'const outside=zmHero&&workspaceSnapshot.items.find(w=>w.zmOutside);' +
+        'const workspaces=(0,react.useMemo)(()=>outside?workspaceSnapshot.items.filter(w=>w!==outside):workspaceSnapshot.items,[outside,workspaceSnapshot.items]);const showSearch=');
+      edit('const showSearch=!addOnly&&workspaces.length>1;', 'const showSearch=!addOnly&&workspaces.length>(zmHero?0:1);');
+      edit('open:open&&!addIsTheOnlyEntry&&!menuIsEmpty,anchor:null,', 'open:open&&!addIsTheOnlyEntry&&!menuIsEmpty,minWidthFromAnchor:zmHero,anchor:null,');
+      edit('const pinAdd=!addOnly&&workspaces.length>0;',
+        'if(zmHero)addEntries.push({id:outside?.workspaceId??"zm:outside",label:t(`zm.outside`),icon:(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconCloseOutlineRegular,{size:16}),disabled:flowBusy});' +
+        'const pinAdd=!addOnly&&workspaces.length>0;');
+      edit('const addIsTheOnlyEntry=!pinAdd&&', 'const addIsTheOnlyEntry=!zmHero&&!pinAdd&&');
+      // 默认目录不存在时，在原导航的取消边界内解析，避免慢请求覆盖后选的项目。
+      edit('try{sessionId=await this.connectBlank(workspaceId,reuse)}',
+        'try{if(workspaceId==="zm:outside"){const prepared=await this.workspaces.initializeDefault(navigation);if(navigation.aborted)return;workspaceId=prepared.workspaceId}sessionId=await this.connectBlank(workspaceId,reuse)}');
+      edit('if(target===void 0&&workspaces.items.length===0&&sessions.ids.length===0)', 'if(target===void 0)');
+      edit('if(summary!==void 0&&(!summary.blank||workspace===void 0))', 'if(summary!==void 0&&!summary.blank)');
+      edit('let target=workspace?.workspaceId??recentWorkspace(workspaces.items,sessions.byId);',
+        'let target=workspace?.workspaceId??(summary?void 0:recentWorkspace(workspaces.items,sessions.byId));');
+      edit('previous?.release();this.ctx.layout.selectPanel(null)}',
+        'previous?.release();this.ctx.layout.selectPanel(null);void this.openWorkspace("zm:outside").catch(()=>{})}');
+    }
+    if (name === 'dsh-client-ui-conversation') {
+      // 移除当前空白会话所属的项目时，原会话仍存在，不能只监听 sessionId 为空。
+      edit('const inert=sessionId===void 0||hero&&chipTitle===void 0;',
+        'const orphan=props.variant==="main"&&hero&&sessionId!==void 0&&workspaces.phase==="ready"&&!sessionWorkspace&&!pendingWorkspaceId;' +
+        '(0,react.useEffect)(()=>{if(orphan)void props.onWorkspaceSelected("zm:outside",moveDraft).catch(()=>{})},[orphan,sessionId]);' +
+        'const inert=sessionId===void 0||hero&&chipTitle===void 0;');
+      edit('const chipTitle=storedChipTitle===void 0?', marker +
+        'const chipTitle=(pendingWorkspace??sessionWorkspace)?.zmOutside?t(`zm.outside`):storedChipTitle===void 0?');
+    }
+  }
   // Also upgrade an already branded workspace from an earlier prepare-web run.
   if (name === 'dsh-client-ui-workspace' && !output.includes('zmzai-code:light-handoff')) {
     const anchor = 'const forkInjected=()=>({forkSession:';

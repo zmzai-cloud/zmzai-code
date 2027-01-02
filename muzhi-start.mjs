@@ -1,3 +1,4 @@
+import { choices, ask } from './electron/yunzai/chat.mjs';
 import { prepareWorkspaceMigration } from './workspace-migration.mjs';
 import { accountSettings, writeModelSettings } from './model-settings.mjs';
 import { relayTools } from './relay-mcp.mjs';
@@ -8,7 +9,7 @@ import { realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir, hostname } from 'node:os';
 import { createProxyResolver } from './windows-proxy.mjs';
@@ -156,6 +157,13 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
     { insert: [{ id: 'zmzai-relay-model-refresh', name: pathToFileURL(join(root, 'relay-model-refresh.mjs')).href }] },
     { insert: [{ id: 'zmzai-task-projection', name: pathToFileURL(join(root, 'task-projection.mjs')).href, inject: ['sessionProjections'] }] },
     { insert: [{ id: 'zmzai-conversation', name: pathToFileURL(join(root, 'conversation-options.mjs')).href, inject: ['connection', 'systemPrompt', 'agentPresets', 'sessionProjections', 'settings', 'credentials', 'sessions'] }] },
+    // A separate bundled provider keeps user/project directories and any
+    // DSH_BUNDLED_SKILL_DIR untouched. Only desktop has the studio bridge.
+    ...(liveShare ? [{ insert: [{
+      id: 'zmzai-companion-skills', name: '@deepseek-ai/dsh-skill-filesystem', inject: ['skills'],
+      config: {providerName:'zmzai-companions',includeDefaultRoots:false,watch:false,bundledSkillDir:join(root,'skills')},
+    }] }] : []),
+    ...(liveShare ? [{ insert: [{ id: 'zmzai-yunzai', name: pathToFileURL(join(root, 'electron/yunzai/observer.mjs')).href, inject: ['sessionProjections'] }] }] : []),
     { insert: [{ id: 'zmzai-task-queue', name: pathToFileURL(join(root, 'task-queue.mjs')).href, inject: ['connection', 'sessionController', 'workspaceRegistry', 'sessionProjections', 'typertGateway'] }] },
     ...(repair ? [{ insert: [repair] }] : []),
     ...extraPatch,
@@ -185,7 +193,7 @@ export async function startDsh(catalog, gateway, { modelId, reasoningEffort, hom
   const args = ['--import', pathToFileURL(join(root, 'workspace-bootstrap.mjs')).href, dshPath, 'web', '--port', String(port), '--no-open'];
   const command = sandboxDirs ? '/usr/bin/sandbox-exec' : executable;
   const launchArgs = sandboxDirs ? ['-p', sandboxProfile(sandboxDirs), executable, ...args] : args;
-  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...childEnv, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability, ZMZAI_RELAY_GATEWAY_URL: gateway.url }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, launchArgs, { cwd: process.cwd(), env: { ...childEnv, ...(tempDir ? { TMPDIR: tempDir } : {}), DSH_HOME: homeDir, DSH_TELEMETRY_DISABLED: '1', ZMZAI_WORKSPACE: resolve(workspace), ZMZAI_RELAY_API_KEY: gateway.capability, ZMZAI_RELAY_GATEWAY_URL: gateway.url }, stdio: ['ignore', 'pipe', 'pipe', ...(liveShare ? ['ipc'] : [])] });
   onChild(child);
   const url = await new Promise((resolve, reject) => {
     let output = ''; const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('工作台启动超时')); }, 30000);
@@ -260,7 +268,8 @@ export async function main() {
   }
   const blogUrl = resolveBlogUrl();
   const store = process.platform === 'win32' || process.env.ZMZAI_SESSION_EPHEMERAL === '1' ? undefined : createKeychainStore({ origin: blogUrl, ...(process.env.ZMZAI_KEYCHAIN_NAMESPACE ? { namespace: process.env.ZMZAI_KEYCHAIN_NAMESPACE } : {}) });
-  let activeSettings;
+  let activeSettings, petModels=[], question;
+  function cancelQuestion() { question?.abort(); question=undefined; }
   const start = async (catalog, restored = false) => {
     let profile;
     try {
@@ -274,7 +283,9 @@ export async function main() {
     }
     const settings = await accountSettings(home, blogUrl, profile.id, { restored });
     const custom = await loadCustomProviderConfig(settings.dir) ?? (settings.legacy ? legacyCustom : null);
-    send({type:'profile',profile:{name:profile.name,email:profile.email}});
+    cancelQuestion();
+    petModels=choices(relayModelChoices(catalog),process.env.ZMZAI_CUSTOM_PROVIDERS ?? custom?.providers);
+    send({type:'profile',profile:{name:profile.name,email:profile.email},owner:basename(settings.dir),petModels});
     if (runningUrl && activeSettings?.dir !== settings.dir) {
       await terminateChild(dsh);
       runningUrl = undefined;
@@ -297,6 +308,9 @@ export async function main() {
       ...(comparison ? { sandboxDirs: [process.cwd(), home], tempDir, browserPicker: true } : {}),
     });
     dsh = result.child;
+    result.child.on('message', packet=>{
+      if (dsh===result.child && packet?.type==='yunzai:live') send(packet);
+    });
     goDeviceId = result.go;
     runningUrl = result.url;
     await writeFile(runtimeFile, JSON.stringify({ dshUrl: result.url, model: result.model }) + '\n', { mode: 0o600 });
@@ -316,6 +330,7 @@ export async function main() {
     },
   });
   const onExpired = () => {
+    cancelQuestion();
     gateway.configureCustomProviders(undefined);
     if (!runningUrl || reauthUrl) return;
     reauthUrl = gateway.url + '/#' + handler.renew();
@@ -352,6 +367,23 @@ export async function main() {
   console.log(!store ? '会话仅在本次运行期间有效。' : '会话保存在系统钥匙串中；按 Ctrl+C 结束，使用 --logout 退出登录。');
   const stop = async () => { await terminateChild(dsh); await gateway.close(); await rm(runtimeFile, { force: true }); process.exit(0); };
   process.on('message', async message => {
+    if (message?.type === 'yunzai:observe' || message?.type === 'yunzai:sleep') {
+      if (dsh?.connected) dsh.send(message,()=>{});
+      return;
+    }
+    if (message?.type === 'yunzai:cancel') return cancelQuestion();
+    if (message?.type === 'yunzai:ask') {
+      cancelQuestion();
+      const controller=question=new AbortController();
+      const requestId=message.requestId;
+      try {
+        const reply=await ask(gateway,petModels,message.input,controller.signal);
+        if (question===controller) send({type:'yunzai:answer',requestId,reply});
+      } catch {
+        if (question===controller) send({type:'yunzai:answer',requestId,error:true});
+      } finally { if (question===controller) question=undefined; }
+      return;
+    }
     if (message?.type === 'shutdown') return stop();
     if (message?.type === 'logout') return logoutDesktop(gateway, stop, send);
     if (message?.type === 'share-artifact') {

@@ -6,6 +6,7 @@ const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { stageWindows, discardStage } = require('../electron/windows-install.cjs');
 const { _electron } = require('playwright');
+const { windowsIcon, verifyBrand } = require('./windows-brand.cjs');
 
 async function verify() {
   const { parseTag } = await import('./release.mjs');
@@ -22,6 +23,10 @@ async function verify() {
     assert.equal(pkg.name, 'zmzai-code');
     assert.equal(pkg.version, version);
     assert.equal(pkg.updatePublicKey, process.env.UPDATE_PUBLIC_KEY || undefined);
+    const icon = await windowsIcon();
+    assert.ok(readFileSync(join(bundle, 'resources', 'icon.ico')).equals(icon), '窗口图标与品牌原图不一致');
+    verifyBrand(readFileSync(executablePath), icon, version);
+    if (installed) verifyBrand(readFileSync(join(bundle, '..', 'Uninstall.exe')), icon, version, true);
     for (const path of [executablePath, join(root + '.unpacked', 'node_modules/node-pty/prebuilds/win32-x64/conpty.node'),
       join(root + '.unpacked', 'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node')]) {
       const pe = readFileSync(path);
@@ -55,6 +60,9 @@ async function verify() {
     assert.match(await page.title(), /ZMZAI Code/);
     assert.equal(await page.locator('#password').isVisible(), true);
     assert.equal(await app.evaluate(({ app }) => app.isPackaged && app.getVersion()), version);
+    assert.ok(await app.evaluate(({ nativeImage }, path) =>
+      !nativeImage.createFromPath(path).isEmpty(), join(bundle, 'resources', 'icon.ico')),
+    'Electron 无法加载 Windows 窗口图标');
     assert.ok(await app.evaluate(({Menu}) => {
       const menu = Menu.getApplicationMenu();
       return menu.getMenuItemById('check-updates')?.label === '检查更新' &&

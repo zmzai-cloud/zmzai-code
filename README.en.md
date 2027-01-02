@@ -45,11 +45,19 @@ Most AI coding setups either lock you inside a proprietary IDE fork or run opaqu
 - **Track usage** — Check token counts after each turn and view your Relay balance and tool usage in the app. Paid Relay tools are billed separately. Custom providers apply their own rates.
 - **Safe updates & rollback**: macOS builds verify signature manifests, byte lengths, and SHA-512 before applying updates and keep the previous version for rollback.
 
-## Desktop preview for 1.3.0
+## Desktop companions in 1.4.0
 
-![Example project queue in the desktop candidate. A successful task advances the queue. A failure or interruption pauses it for review.](website/diagram-1.3.png)
+![Nine featured companions in ZMZAI Code](docs/1.4.0-yunzai/studio.png)
 
-Search for an earlier answer in Task Center, zoom in on its Mermaid diagram, switch to a hand-drawn style, copy the image or read the source. The example above comes from the candidate workbench. See the [latest stable release](https://github.com/zmzai-cloud/zmzai-code/releases/latest) for current downloads.
+Open Settings → 云崽 → 管理云崽 to choose a companion. A question mark means a task needs your input. Open the floating panel to return to the conversation, track to-dos across projects, or spend stars earned from work on interactions and room decorations.
+
+Pick a built-in design or import an image locally. To create a companion in chat, type `/yunzai` followed by a description and an optional reference image. You can preview the result before saving. Everyday companion activity runs locally. Chat creation and optional AI answers use your selected model and may incur charges.
+
+## Diagrams and suggested replies
+
+![A successful task advances the queue. A failure or interruption pauses it for review.](website/diagram-1.3.png)
+
+Search for an earlier answer in Task Center, zoom in on its Mermaid diagram, switch to a hand-drawn style, copy the image or read the source.
 
 Suggested replies are on by default. If a suggestion appears in the empty input, click it or press Tab to edit the draft, then send it yourself. The app saves the latest pending suggestion on this device. Generating a suggestion can send relevant text from the last two turns and applicable instructions to the selected provider. You may incur charges even if you ignore the suggestion. Turn it off or change the model under Settings → Conversation. Switching providers requires your confirmation.
 
@@ -74,7 +82,7 @@ Verify the SHA-256 before running or extracting the package. Both Windows editio
 ## Quick Start (3 Steps)
 
 1. Launch **ZMZAI Code** and sign in with a ZMZAI account that has access to at least one Relay model. You can then add a compatible provider under Settings → Models. On macOS, the app stores your session in Keychain and does not save your password.
-2. Open a local project (try a copy of a repo first) or use the default workspace `~/ZMZAI Code/default-workspace`, and confirm directory permissions.
+2. Open a local project (try a copy of a repo first) or select **Work outside a project** to use the shared default folder `~/ZMZAI Code/default-workspace`, and confirm directory permissions.
 3. Run a read-only prompt first: `"Read this repository, list its entry points and test commands, and do not modify files yet."` Once model and permissions look right, ask it to edit code and run tests.
 
 ## Contributing & License

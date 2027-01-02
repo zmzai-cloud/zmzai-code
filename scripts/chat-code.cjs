@@ -2,6 +2,12 @@
 // metadata, selection and clipboard helpers. Math, diffs and custom renderers
 // still take precedence over this ordinary Markdown code fence.
 function ZMChatCode(props) {
+  if (props.lang?.toLowerCase() === 'yunzai' && window.zmzaiPetStudio) {
+    const h = react.createElement;
+    if (props.streaming) return h('details', null, h('summary', null, '伙伴画稿尚未完成 · 查看原文'),
+      h('pre', null, props.code));
+    return h(ZMYunzaiCard, {code:props.code, labels:props.labels, lang:props.lang, key:props.code});
+  }
   if (props.lang?.toLowerCase() === 'mermaid' && !props.streaming && window.zmConversation) {
     return react.createElement(ZMDiagram, props);
   }
@@ -72,7 +78,7 @@ function patchChatCode(source, required) {
   }
   const renderer = 'zmChatCode:ZMChatCode,';
   return base.replace(anchor + renderer, anchor)
-    .replace(anchor, () => start + [ZMChatCode, ZMPlainCode, require('./diagram.cjs').ZMDiagram].join('\n') + end + anchor + renderer);
+    .replace(anchor, () => start + [ZMChatCode, ZMPlainCode, require('./diagram.cjs').ZMDiagram, ...Object.values(require('./yunzai-card.cjs'))].join('\n') + end + anchor + renderer);
 }
 
 function patchFenceRenderer(source, required) {
@@ -81,7 +87,9 @@ function patchFenceRenderer(source, required) {
   // Markdown also parses unfinished fences as code nodes. A closing fence
   // must occupy one more line than the opening marker and the source.
   const seat = 'MarkdownFenceSeat,{lang,authoredLang:language,meta,code:node.value,streaming:context.streaming';
-  const guarded = seat + '||(lang.toLowerCase()==="mermaid"&&node.position&&node.position.end.line-node.position.start.line<=node.value.split("\\n").length)';
+  const legacy = seat + '||(lang.toLowerCase()==="mermaid"&&node.position&&node.position.end.line-node.position.start.line<=node.value.split("\\n").length)';
+  const guarded = legacy.replace('lang.toLowerCase()==="mermaid"', '["mermaid","yunzai"].includes(lang.toLowerCase())');
+  source = source.replace(legacy, guarded);
   if (!source.includes(guarded)) {
     if (required && !source.includes(seat)) throw Error('Markdown 围栏接口发生变化');
     source = source.replace(seat, guarded);

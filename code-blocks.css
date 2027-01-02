@@ -83,3 +83,54 @@ body[data-ds-dark-theme] :is(.zm-chat-code, [data-review-view], [data-changed-fi
   }
   .zm-chat-code [data-line-numbers] pre code > .line::before { padding-inline-end: 7px; }
 }
+
+/* Inert drawing supplied by the yunzai skill. Keep card layout independent
+   of the chat column, the embedded code viewer and the workspace sidebar. */
+[data-yunzai-card] {
+  display: grid; grid-template-columns: 32% minmax(0,1fr);
+  max-width: 550px; margin: 12px 0; border: 1px solid var(--zm-rule);
+  background: var(--zm-paper); color: var(--zm-ink); border-radius: 17px;
+  overflow: hidden; container-type: inline-size;
+}
+[data-yunzai-card] .zm-pet-face {
+  display:flex; align-items:center; justify-content:center;
+  background: radial-gradient(ellipse at 48% 81%, #adbce77d 0%, transparent 28%),
+    linear-gradient(155deg, #d8e7ff, #e7e5ff 54%, #fff1dc);
+}
+body[data-ds-dark-theme] [data-yunzai-card] .zm-pet-face {
+  background:linear-gradient(155deg, #2e415c, #373652 54%, #55424c);
+}
+[data-yunzai-card] canvas {display:block; width:min(96%,175px); aspect-ratio:192/208}
+[data-yunzai-card] .zm-pet-body {min-width:0; padding:17px 19px; align-self:center}
+[data-yunzai-card] .zm-pet-title {font-size:17px; line-height:1.45; font-weight:650; overflow-wrap:anywhere}
+[data-yunzai-card] .zm-pet-title::before {
+  content:'桌面伙伴'; display:block; color:var(--zm-muted); font-size:12px; font-weight:500; margin-bottom:2px
+}
+[data-yunzai-card] .zm-pet-poses, [data-yunzai-card] .zm-pet-actions {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:10px;
+}
+[data-yunzai-card] .zm-pet-poses {width:fit-content; padding:3px; gap:1px; background:var(--zm-secondary); border-radius:9px}
+[data-yunzai-card] :is(.zm-pet-poses,.zm-pet-actions) button {
+  appearance:none !important; -webkit-appearance:none !important;
+  color:var(--zm-muted); font:inherit; font-size:13px; line-height:1.5;
+  white-space:nowrap; padding:5px 10px; min-height:29px; border:0 !important; background:transparent !important;
+  border-radius:7px !important; cursor:pointer
+}
+[data-yunzai-card] .zm-pet-poses button {padding:3px 12px; font-size:12px}
+[data-yunzai-card] .zm-pet-poses button[aria-pressed=true] {
+  color:var(--zm-ink); background:var(--zm-paper) !important; box-shadow:0 1px 3px #1015431f
+}
+[data-yunzai-card] .zm-pet-actions [data-yunzai-preview] {
+  font-weight:550; color:#fff !important; background:#4c56c7 !important; padding-inline:13px;
+}
+[data-yunzai-card] button:focus-visible {outline:2px solid var(--zm-action);outline-offset:1px}
+[data-yunzai-card] button:hover {filter:brightness(.93)}
+[data-yunzai-card] button:disabled {opacity:.62;cursor:default}
+[data-yunzai-card] [role=status] {margin-top:8px; font-size:12px; line-height:1.55; color:var(--zm-muted)}
+[data-yunzai-card] .zm-pet-source {grid-column:1/-1; min-width:0;padding:0 10px}
+@container (max-width:405px) {
+  [data-yunzai-card] .zm-pet-face,[data-yunzai-card] .zm-pet-body {grid-column:1/-1}
+  [data-yunzai-card] .zm-pet-body {padding:12px 14px}
+  [data-yunzai-card] canvas {width:min(90%,137px)}
+  [data-yunzai-card] .zm-pet-poses button {padding-inline:9px}
+}

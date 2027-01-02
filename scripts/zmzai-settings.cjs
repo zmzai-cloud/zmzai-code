@@ -4,6 +4,8 @@ function zmSections() {
     ['usage', '账户与用量', 1, 'M20 21v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
     ['go', 'ZMZAI Go', 2, 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2 M10 18h4'],
     ['alerts', '任务通知', 3, 'M5 10a7 7 0 1 1 14 0c0 4 1 5 2 7H3c1-2 2-3 2-7 M9 20a4 4 0 0 0 6 0'],
+    ...(typeof window!=='undefined' && window.zmzaiTaskAlerts?.catalog ?
+      [['yunzai','云崽',5,'M4 11L5 3L10 7H14L19 3L20 11A8 8 0 1 1 4 11M9 12v1m6-1v1M11 16h2']] : []),
     ['diagnostics', '请求诊断', 100, 'M2 12h5l3-9 4 18 3-9h5'],
     ['updates', '版本更新', 101, 'M21 4v6h-6 M3 20v-6h6 M21 10a9 9 0 0 0-16-4 M3 14a9 9 0 0 0 16 4'],
     ['support', '帮助与反馈', 102, 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 2.83c-1 .4-1 1-1 2.17 M12 17h.01'],
@@ -53,6 +55,7 @@ function useZMSettingsNav(rows, onSelect) {
     'zm-usage': '账号 余额 充值 费用 退出 登录 mcp token',
     'zm-go': '手机 扫码 配对',
     'zm-conversation': '对话 自动展示 mermaid 图表 手绘白板 优先使用视觉化表达 推荐下一条回复 推荐回复模型 glm-5.3-flash',
+    'zm-yunzai':'云崽 桌宠 领养 助理 星星 成长 小屋',
     'zm-alerts': '提醒 授权 交付 失败',
     'zm-diagnostics': '诊断 报告 延迟 推荐失败',
     'zm-updates': '升级 回滚',
@@ -217,6 +220,9 @@ function ZMZAISettings({ id, title }) {
         catch { notice = '复制失败，请手动输入配对码。'; }
         setData(old => ({ ...old, notice }));
       } }, '复制配对码')))),
+    id === 'yunzai' && card(
+      row('云崽 · 桌面伙伴','陪你一起做任务，喂星星、布置小屋，跟进待办。领养后才记录新任务的进度与成果。',button('管理云崽','yunzai')),
+      row('本机数据','日常陪伴不调用模型。工作记忆和可选 AI 对话由你控制，可随时暂停、隐藏或关闭。',null)),
     id === 'alerts' && h(react.Fragment, null,
       card(...[
         ['approval', '待授权', '需要你确认操作时提醒。两秒内已处理的请求会自动跳过。'],
